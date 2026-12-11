@@ -21,7 +21,7 @@ const LEARN_MODES = [['fundamental', 'Fundamentals'], ['docs', 'Official docs'],
   ['qa', 'Top Q&A'], ['latest', 'Latest'], ['todo', 'Not known yet']];
 const TRACKED = new Set(['fundamental', 'docs', 'interview']);   // modes with a "Mark known" button
 const LEVEL_ORDER = { basic: 0, intermediate: 1, advanced: 2 };
-const VIEWS = ['news', 'dotnet', 'learn', 'rising', 'jobs', 'opps', 'saved'];
+const VIEWS = ['news', 'dotnet', 'learn', 'book', 'rising', 'jobs', 'opps', 'saved'];
 
 const urlView = new URLSearchParams(location.search).get('view');
 const state = {
@@ -31,6 +31,7 @@ const state = {
   saved: store.get('saved', {}),
   known: store.get('known', {}),
   learnTopic: store.get('learnTopic', 'csharp'),
+  book: new URLSearchParams(location.search).get('book') || store.get('book', null),
   prevVisit: store.get('lastVisit', null),
   query: '',
   meta: null, news: [], live: store.get('live', []), liveAt: store.get('liveAt', 0), sync: null,
@@ -162,7 +163,7 @@ async function load({ quiet = false, notify = quiet } = {}) {
     return fresh;
   } catch (e) {
     console.error(e);
-    if (!state.news.length) {
+    if (!state.news.length && state.view !== 'book') {
       $('#list').replaceChildren(h('div', { class: 'empty' },
         'Could not load updates. ', navigator.onLine ? 'The first data refresh may still be running — try again in a few minutes.' : 'You are offline.'));
     }
@@ -431,12 +432,16 @@ function markTabs() {
 }
 
 function render() {
+  // keep an open book's frame (and the reader's place in it) across background data refreshes
+  if (state.view === 'book' && openBook() && $('#list iframe.book-frame')?.dataset.book === state.book) { markTabs(); return; }
   markTabs();
   renderChips();
   const main = $('#list');
   main.replaceChildren();
   state.list = [];
   document.body.toggleAttribute('data-guide', state.view === 'learn' && state.learnTopic === GUIDE.id);
+  document.body.toggleAttribute('data-reading', state.view === 'book' && !!openBook());
+  if (state.view === 'book') { main.append(...bookView()); return; }
   if (state.view === 'rising') { renderTrends(main); return; }
   if (state.view === 'learn' && state.learnTopic === GUIDE.id) { main.append(...guideView()); return; }
   if (state.view === 'learn' && !state.learnCache[state.learnTopic]) {
@@ -500,6 +505,57 @@ function guideView() {
   return [
     h('p', { class: 'section-note' }, 'Your complete Azure course: chapters, quizzes, services, glossary, labs, drills and exam. ',
       h('a', { href: GUIDE.src, target: '_blank', rel: 'noopener' }, 'Open full screen ›')),
+    frame,
+  ];
+}
+
+// Book tab: a small library of interactive books (site/book/<id>/). Each book is a self-contained,
+// offline web book shown in a same-origin frame, like the Azure From Zero guide.
+const BOOKS = [
+  { id: 'azure', title: 'Azure', kicker: 'The living book', src: 'book/azure/index.html',
+    blurb: 'How the cloud really works: moving architecture diagrams, step-by-step flows, the best options, live cost calculators and Portal · CLI · Bicep build steps.',
+    tags: ['17 parts', 'Moving diagrams', 'Cost calculator', 'Quizzes', 'Offline'] },
+];
+const openBook = () => BOOKS.find(b => b.id === state.book);
+
+function setBook(id) {
+  state.book = id;
+  store.set('book', id);
+  render();
+  window.scrollTo({ top: 0 });
+}
+
+function bookView() {
+  const b = openBook();
+  if (!b) {
+    return [
+      h('p', { class: 'section-note' }, 'Interactive books that work offline. Pick one to start reading.'),
+      ...BOOKS.map(x => h('button', { class: 'bookcard', onclick: () => setBook(x.id) },
+        h('span', { class: 'bc-art', 'aria-hidden': 'true' }, h('span', null, x.title[0])),
+        h('span', { class: 'bc-body' },
+          h('span', { class: 'bc-kicker' }, x.kicker),
+          h('strong', null, x.title),
+          h('span', { class: 'bc-blurb' }, x.blurb),
+          h('span', { class: 'bc-tags' }, x.tags.map(t => h('span', { class: 'tag' }, t))),
+          h('span', { class: 'btn' }, 'Open book ›')))),
+      h('div', { class: 'card bookcard-soon' }, h('strong', null, 'More books coming'), h('p', { class: 'sum' }, 'The same moving, hands-on format for more topics.')),
+    ];
+  }
+  const frame = h('iframe', { class: 'guide book-frame', 'data-book': b.id, src: b.src, title: `${b.title} book`, loading: 'eager' });
+  const fit = () => {
+    const tabs = $('.tabs').getBoundingClientRect().height;
+    frame.style.height = `${Math.max(320, window.innerHeight - frame.getBoundingClientRect().top - tabs - 8)}px`;
+  };
+  frame.addEventListener('load', () => { syncGuideTheme(frame); fit(); });
+  requestAnimationFrame(fit);
+  window.removeEventListener('resize', guideView.fit || (() => {}));
+  guideView.fit = fit;
+  window.addEventListener('resize', fit);
+  return [
+    h('div', { class: 'bookbar' },
+      h('button', { class: 'link', onclick: () => setBook(null) }, '‹ Library'),
+      h('span', { class: 'spacer' }),
+      h('a', { class: 'link', href: b.src, target: '_blank', rel: 'noopener' }, 'Full screen ›')),
     frame,
   ];
 }
@@ -930,7 +986,11 @@ function setView(v) {
 function init() {
   applyTheme();
   markTabs();
-  document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+  document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+    // tapping Book again while reading goes back to the library
+    if (b.dataset.view === 'book' && state.view === 'book' && state.book) { setBook(null); return; }
+    setView(b.dataset.view);
+  }));
 
   $('#search').addEventListener('input', e => {
     clearTimeout(typing);
@@ -984,7 +1044,8 @@ function init() {
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
-  $('#list').replaceChildren(...Array.from({ length: 5 }, () => h('div', { class: 'skeleton' })));
+  if (state.view === 'book') render();   // books need no feed data: show them straight away
+  else $('#list').replaceChildren(...Array.from({ length: 5 }, () => h('div', { class: 'skeleton' })));
   refresh({ auto: true });
 }
 

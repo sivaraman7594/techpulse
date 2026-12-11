@@ -112,7 +112,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .section-note { font-size: 12px; color: var(--muted); padding: 0 2px; }
 
 .tabs {
-  position: fixed; bottom: 0; left: 0; right: 0; z-index: 5; display: grid; grid-template-columns: repeat(6, 1fr);
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 5; display: grid; grid-template-columns: repeat(7, 1fr);
   background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom);
 }
 .tabs button {
@@ -188,3 +188,31 @@ body[data-guide] .search { display: none; }
 .icon-btn.spin svg { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .skeleton, .icon-btn.spin svg { animation: none; } }
+
+/* Book tab */
+body[data-view="book"] .search { display: none; }
+.bookcard {
+  display: grid; grid-template-columns: 96px 1fr; gap: 14px; width: 100%; text-align: left; padding: 14px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 18px; box-shadow: var(--shadow);
+}
+.bookcard:active { transform: scale(.99); }
+.bc-art {
+  height: 132px; border-radius: 6px 12px 12px 6px; display: grid; place-items: center; position: relative; overflow: hidden;
+  background: radial-gradient(120% 90% at 100% 0%, #50e6ff 0%, #0b6fd6 50%, #0a2a5c 100%);
+  box-shadow: inset 6px 0 0 rgba(0, 0, 0, .18), 0 6px 14px rgba(11, 111, 214, .25);
+}
+.bc-art span { color: #fff; font-size: 52px; font-weight: 800; letter-spacing: -.04em; }
+.bc-art::after { content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: #fff; left: 18%; bottom: 18%; animation: bcdot 2.6s ease-in-out infinite; }
+@keyframes bcdot { 0% { transform: translate(0, 0); opacity: .2; } 50% { opacity: 1; } 100% { transform: translate(52px, -84px); opacity: 0; } }
+.bc-body { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.bc-kicker { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; color: var(--accent); }
+.bc-body strong { font-size: 22px; line-height: 1.1; }
+.bc-blurb { font-size: 13px; color: var(--muted); }
+.bc-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+.bc-body .btn { justify-self: start; }
+.bookcard-soon { opacity: .7; border-style: dashed; }
+.bookbar { display: flex; align-items: center; gap: 8px; padding: 0 2px; }
+.bookbar .link { padding: 4px 0; text-decoration: none; }
+body[data-reading] .list { max-width: 900px; }
+.book-frame { border-radius: 12px; }
+@media (prefers-reduced-motion: reduce) { .bc-art::after { animation: none; } }

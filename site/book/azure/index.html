@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Azure Living Book</title>
+  <meta name="description" content="Azure explained with moving architecture diagrams, step-by-step flows, options, costs and build steps.">
+  <meta name="theme-color" content="#0b6fd6">
+  <link rel="stylesheet" href="book.css">
+</head>
+<body>
+  <main id="app" aria-live="polite"><p class="muted" style="padding:40px 0;text-align:center">Opening the book…</p></main>
+
+  <dialog id="sheet" class="sheet">
+    <form method="dialog" class="sheet-head">
+      <h2 id="sheetTitle"></h2>
+      <button aria-label="Close">✕</button>
+    </form>
+    <div id="sheetBody" class="sheet-body"></div>
+  </dialog>
+
+  <script src="engine.js"></script>
+  <!-- chapters: one file per part; order inside the book comes from part/order fields -->
+  <script src="chapters/01-foundations.js"></script>
+  <script src="chapters/02-identity.js"></script>
+  <script src="chapters/03-networking.js"></script>
+  <script src="chapters/04-entry.js"></script>
+  <script src="chapters/05-compute.js"></script>
+  <script src="chapters/06-integration.js"></script>
+  <script src="chapters/07-messaging.js"></script>
+  <script src="chapters/08-data.js"></script>
+  <script src="chapters/09-security.js"></script>
+  <script src="chapters/10-observability.js"></script>
+  <script src="chapters/11-reliability.js"></script>
+  <script src="chapters/12-scale.js"></script>
+  <script src="chapters/13-cost.js"></script>
+  <script src="chapters/14-devops.js"></script>
+  <script src="chapters/15-governance.js"></script>
+  <script src="chapters/16-ai.js"></script>
+  <script src="chapters/17-cases.js"></script>
+  <script>BOOK.start();</script>
+</body>
+</html>
