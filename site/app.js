@@ -514,7 +514,10 @@ function guideView() {
 const BOOKS = [
   { id: 'azure', title: 'Azure', kicker: 'The living book', src: 'book/azure/index.html',
     blurb: 'How the cloud really works: moving architecture diagrams, step-by-step flows, the best options, live cost calculators and Portal · CLI · Bicep build steps.',
-    tags: ['17 parts', 'Moving diagrams', 'Cost calculator', 'Quizzes', 'Offline'] },
+    tags: ['18 parts', 'Moving diagrams', 'Cost calculator', 'Connector catalog', 'Offline'] },
+  { id: 'react', title: 'React', kicker: 'The living book', src: 'book/react/index.html', art: 'react',
+    blurb: 'Modern React from JSX to Server Components: live diagrams of renders and data, code you can edit and run, library comparisons, testing and deployment.',
+    tags: ['19 parts', 'Live code', 'Live diagrams', 'Hooks catalog', 'Offline'] },
 ];
 const openBook = () => BOOKS.find(b => b.id === state.book);
 
@@ -531,7 +534,7 @@ function bookView() {
     return [
       h('p', { class: 'section-note' }, 'Interactive books that work offline. Pick one to start reading.'),
       ...BOOKS.map(x => h('button', { class: 'bookcard', onclick: () => setBook(x.id) },
-        h('span', { class: 'bc-art', 'aria-hidden': 'true' }, h('span', null, x.title[0])),
+        h('span', { class: 'bc-art' + (x.art ? ` bc-${x.art}` : ''), 'aria-hidden': 'true' }, h('span', null, x.art === 'react' ? '⚛' : x.title[0])),
         h('span', { class: 'bc-body' },
           h('span', { class: 'bc-kicker' }, x.kicker),
           h('strong', null, x.title),

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>React Living Book</title>
+  <meta name="description" content="Modern React explained with live diagrams, runnable code, library comparisons and real build steps.">
+  <meta name="theme-color" content="#087ea4">
+  <link rel="stylesheet" href="../book.css">
+</head>
+<body>
+  <main id="app" aria-live="polite"><p class="muted" style="padding:40px 0;text-align:center">Opening the book…</p></main>
+
+  <dialog id="sheet" class="sheet">
+    <form method="dialog" class="sheet-head">
+      <h2 id="sheetTitle"></h2>
+      <button aria-label="Close">✕</button>
+    </form>
+    <div id="sheetBody" class="sheet-body"></div>
+  </dialog>
+
+  <script src="../engine.js"></script>
+  <script src="book.config.js"></script>
+  <!-- chapters: one file per part; order inside the book comes from part/order fields -->
+  <script src="chapters/01-foundations.js"></script>
+  <script src="chapters/02-components.js"></script>
+  <script src="chapters/03-state.js"></script>
+  <script src="chapters/04-rendering.js"></script>
+  <script src="chapters/05-hooks.js"></script>
+  <script src="chapters/06-sharing-state.js"></script>
+  <script src="chapters/07-data.js"></script>
+  <script src="chapters/08-routing.js"></script>
+  <script src="chapters/09-forms.js"></script>
+  <script src="chapters/10-styling.js"></script>
+  <script src="chapters/11-performance.js"></script>
+  <script src="chapters/12-modern.js"></script>
+  <script src="chapters/13-typescript.js"></script>
+  <script src="chapters/14-testing.js"></script>
+  <script src="chapters/15-quality.js"></script>
+  <script src="chapters/16-architecture.js"></script>
+  <script src="chapters/17-deploy.js"></script>
+  <script src="chapters/18-cases.js"></script>
+  <script src="chapters/19-reference.js"></script>
+  <script>BOOK.start();</script>
+</body>
+</html>

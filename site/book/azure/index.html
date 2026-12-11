@@ -6,7 +6,7 @@
   <title>Azure Living Book</title>
   <meta name="description" content="Azure explained with moving architecture diagrams, step-by-step flows, options, costs and build steps.">
   <meta name="theme-color" content="#0b6fd6">
-  <link rel="stylesheet" href="book.css">
+  <link rel="stylesheet" href="../book.css">
 </head>
 <body>
   <main id="app" aria-live="polite"><p class="muted" style="padding:40px 0;text-align:center">Opening the book…</p></main>
@@ -19,7 +19,7 @@
     <div id="sheetBody" class="sheet-body"></div>
   </dialog>
 
-  <script src="engine.js"></script>
+  <script src="../engine.js"></script>
   <!-- chapters: one file per part; order inside the book comes from part/order fields -->
   <script src="chapters/01-foundations.js"></script>
   <script src="chapters/02-identity.js"></script>
@@ -38,6 +38,9 @@
   <script src="chapters/15-governance.js"></script>
   <script src="chapters/16-ai.js"></script>
   <script src="chapters/17-cases.js"></script>
+  <script src="chapters/18-ref-services.js"></script>
+  <script src="chapters/18-ref-integration.js"></script>
+  <script src="chapters/18-ref-functions-apim.js"></script>
   <script>BOOK.start();</script>
 </body>
 </html>

@@ -216,3 +216,5 @@ body[data-view="book"] .search { display: none; }
 body[data-reading] .list { max-width: 900px; }
 .book-frame { border-radius: 12px; }
 @media (prefers-reduced-motion: reduce) { .bc-art::after { animation: none; } }
+.bc-art.bc-react { background: radial-gradient(120% 90% at 100% 0%, #9be7f7 0%, #087ea4 50%, #0b2533 100%); box-shadow: inset 6px 0 0 rgba(0,0,0,.18), 0 6px 14px rgba(8,126,164,.25); }
+.bc-art.bc-react span { font-size: 58px; font-weight: 400; }
