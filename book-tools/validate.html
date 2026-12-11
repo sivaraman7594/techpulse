@@ -1,0 +1,109 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>validate</title>
+<link rel="stylesheet" href="../site/book/azure/book.css"></head>
+<body>
+<main id="app"></main>
+<dialog id="sheet"><h2 id="sheetTitle"></h2><div id="sheetBody"></div></dialog>
+<pre id="out">running</pre>
+<script>
+  window.__errs = [];
+  window.addEventListener('error', e => __errs.push(`${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}`));
+</script>
+<script src="../site/book/azure/engine.js"></script>
+<script>
+  const files = ['01-foundations','02-identity','03-networking','04-entry','05-compute','06-integration','07-messaging','08-data',
+    '09-security','10-observability','11-reliability','12-scale','13-cost','14-devops','15-governance','16-ai','17-cases'];
+  const only = new URLSearchParams(location.search).get('only');
+  for (const f of files) if (!only || only.split(',').includes(f)) document.write(`<script src="../site/book/azure/chapters/${f}.js"><\/script>`);
+</script>
+<script>
+(async function () { try {
+  const out = [], err = (c, m) => out.push(`ERR [${c}] ${m}`), warn = (c, m) => out.push(`warn [${c}] ${m}`);
+  const raf = () => new Promise(r => setTimeout(r, 40));
+  const { drawDiagram, Sim, PARTS, HAS } = BOOK._test;
+  const ids = new Set(); BOOK.start();
+  const fileErrs = __errs.slice();
+  fileErrs.forEach(e => out.push('ERR [load] ' + e));
+  for (const c of BOOK.chapters) {
+    const C = c.id || '?';
+    if (ids.has(c.id)) err(C, 'duplicate chapter id'); ids.add(c.id);
+    if (!PARTS.some(([n]) => n === c.part)) err(C, 'bad part ' + c.part);
+    for (const k of ['title', 'summary', 'icon']) if (!c[k]) err(C, 'missing ' + k);
+    if (!(c.read && c.read.length >= 3)) warn(C, 'read sections < 3');
+    if (!(c.terms && c.terms.length >= 5)) warn(C, 'terms < 5');
+    if (!(c.quiz && c.quiz.length >= 4)) warn(C, 'quiz < 4');
+    for (const [i, q] of (c.quiz || []).entries()) if (!(q.c >= 0 && q.c < q.a.length)) err(C, `quiz ${i} bad answer index`);
+    const dgs = c.arch || [];
+    for (const d of dgs) {
+      const N = new Set();
+      for (const n of d.nodes) {
+        if (N.has(n.id)) err(C, `${d.id}: dup node ${n.id}`); N.add(n.id);
+        const [W, H] = d.vb || [360, 560], w = n.w || 100, hh = n.h || 44;
+        if (n.x - w / 2 < 0 || n.x + w / 2 > W || n.y - hh / 2 < 0 || n.y + hh / 2 > H) err(C, `${d.id}: node ${n.id} outside viewBox`);
+        if ((n.label || '').length > 15 && !n.w) warn(C, `${d.id}: long label "${n.label}"`);
+        if ((n.sub || '').length > 22 && !n.w) warn(C, `${d.id}: long sub "${n.sub}"`);
+      }
+      // overlap
+      const arr = d.nodes.map(n => ({ id: n.id, x: n.x, y: n.y, w: n.w || 100, h: n.h || 44 }));
+      for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) {
+        const a = arr[i], b = arr[j];
+        if (Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 4 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 4) err(C, `${d.id}: nodes overlap ${a.id}/${b.id}`);
+      }
+      for (const l of d.links) if (!N.has(l.from) || !N.has(l.to)) err(C, `${d.id}: link ${l.from}>${l.to} unknown node`);
+      if (!d.nodes.some(n => n.rate)) err(C, `${d.id}: no source with rate`);
+      // simulate each scenario
+      for (const sc of [{ id: 'normal' }].concat(d.scenarios || [])) {
+        try {
+          const host = document.createElement('div'); document.body.append(host);
+          const D = drawDiagram(d); host.append(D.svg); D.measure();
+          const sim = new Sim(D, d); sim.setScenario(sc); sim.load = sc.load || 1;
+          for (let i = 0; i < 1200; i++) sim.tick(0.05);
+          const t = sim.totals();
+          if (sc.id === 'normal' && t.done < 5) err(C, `${d.id}/normal: only ${t.done} delivered (sent ${t.sent})`);
+          if (sc.id === 'normal' && (t.dlq || t.failed)) warn(C, `${d.id}/normal: dlq ${t.dlq} lost ${t.failed}`);
+          out.push(`  sim ${C}/${d.id}/${sc.id}: sent ${t.sent} done ${t.done} wait ${t.waiting} retry ${t.retry} dlq ${t.dlq} lost ${t.failed}`);
+          host.remove();
+        } catch (e) { err(C, `${d.id}/${sc.id} sim crash: ${e.message}`); }
+      }
+    }
+    for (const f of c.flows || []) {
+      const d = dgs.find(x => x.id === f.diagram) || dgs[0];
+      if (!d) { err(C, 'flow without diagram'); continue; }
+      if (f.diagram && !dgs.some(x => x.id === f.diagram)) err(C, `flow "${f.title}" diagram ${f.diagram} missing`);
+      const N = new Set(d.nodes.map(n => n.id));
+      const L = new Set(d.links.map(l => `${l.from}>${l.to}`));
+      for (const s of f.steps) {
+        for (const n of s.nodes || []) if (!N.has(n)) err(C, `flow step "${s.t}" node ${n} missing`);
+        for (const k of s.links || []) { const [a, b] = k.split('>'); if (!L.has(k) && !L.has(`${b}>${a}`)) err(C, `flow step "${s.t}" link ${k} missing`); }
+      }
+    }
+    if (c.decide) {
+      const t = c.decide;
+      if (!t.nodes[t.start]) err(C, 'decide start missing');
+      for (const [k, n] of Object.entries(t.nodes)) for (const [, nx] of n.a || []) if (!t.nodes[nx]) err(C, `decide ${k} -> ${nx} missing`);
+    }
+    if (c.cost) {
+      const v = {}; for (const i of c.cost.inputs) v[i.id] = i.val;
+      for (const p of c.cost.plans) for (const it of p.items) { try { const q = it.qty(v); if (!isFinite(q)) err(C, `cost ${p.name}/${it.label} not finite`); } catch (e) { err(C, `cost ${p.name}/${it.label}: ${e.message}`); } }
+    }
+    // render every tab
+    for (const [tab] of [['read'], ['arch'], ['flow'], ['options'], ['cost'], ['build'], ['issues'], ['quiz']]) {
+      if (!HAS[tab](c)) continue;
+      const before = __errs.length;
+      location.hash = `#/c/${c.id}/${tab}`;
+      await raf(); await raf();
+      if (__errs.length > before) err(C, `tab ${tab}: ${__errs.slice(before).join(' | ')}`);
+      if (!document.querySelector('.cbody') || !document.querySelector('.cbody').childElementCount) err(C, `tab ${tab} empty`);
+    }
+  }
+  location.hash = '#/'; await raf();
+  location.hash = '#/glossary'; await raf();
+  location.hash = '#/search/queue'; await raf();
+  const total = BOOK.chapters.length;
+  const terms = BOOK.chapters.reduce((a, c) => a + (c.terms || []).length, 0);
+  out.unshift(`chapters ${total}, terms ${terms}, errors ${out.filter(x => x.startsWith('ERR')).length}, warnings ${out.filter(x => x.startsWith('warn')).length}`);
+  document.getElementById('out').textContent = out.join('\n');
+  document.title = 'done';
+ } catch (e) { document.getElementById('out').textContent = 'CRASH ' + e.stack; } })();
+</script>
+</body></html>
