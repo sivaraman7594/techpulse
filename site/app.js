@@ -518,6 +518,9 @@ const BOOKS = [
   { id: 'react', title: 'React', kicker: 'The living book', src: 'book/react/index.html', art: 'react',
     blurb: 'Modern React from JSX to Server Components: live diagrams of renders and data, code you can edit and run, library comparisons, testing and deployment.',
     tags: ['19 parts', 'Live code', 'Live diagrams', 'Hooks catalog', 'Offline'] },
+  { id: 'angular', title: 'Angular', kicker: 'The living book', src: 'book/angular/index.html', art: 'angular',
+    blurb: 'Modern Angular inside out: signals, change detection, DI and the router as live diagrams, real Angular code you can edit and run, every approach compared, testing and deployment.',
+    tags: ['20 parts', 'Live Angular code', 'Architecture deep dives', 'Approaches compared', 'Offline'] },
 ];
 const openBook = () => BOOKS.find(b => b.id === state.book);
 
@@ -534,7 +537,7 @@ function bookView() {
     return [
       h('p', { class: 'section-note' }, 'Interactive books that work offline. Pick one to start reading.'),
       ...BOOKS.map(x => h('button', { class: 'bookcard', onclick: () => setBook(x.id) },
-        h('span', { class: 'bc-art' + (x.art ? ` bc-${x.art}` : ''), 'aria-hidden': 'true' }, h('span', null, x.art === 'react' ? '⚛' : x.title[0])),
+        h('span', { class: 'bc-art' + (x.art ? ` bc-${x.art}` : ''), 'aria-hidden': 'true' }, h('span', null, x.art === 'react' ? '⚛' : x.art === 'angular' ? 'A' : x.title[0])),
         h('span', { class: 'bc-body' },
           h('span', { class: 'bc-kicker' }, x.kicker),
           h('strong', null, x.title),

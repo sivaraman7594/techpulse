@@ -1,8 +1,9 @@
 // Offline support: app shell is served cache-first and refreshed in the background;
 // data/*.json is network-first so updates always win when online.
-const VERSION = 'tp-v7';
+const VERSION = 'tp-v8';
 // Books: the shared engine plus each book's chapters are cached up front. The React playground runtime
-// (book/react/vendor/*, ~3 MB with Babel) is cached on first use by the fetch handler below instead.
+// (book/react/vendor/*, ~3 MB with Babel) and the Angular runtime (book/angular/vendor/*, ~3.5 MB) are cached on
+// first use by the fetch handler below instead.
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icons/icon.svg',
   'icons/icon-192.png', 'icons/icon-512.png',
   'azure-from-zero/index.html', 'azure-from-zero/chapters.js', 'azure-from-zero/services.js', 'azure-from-zero/extras.js',
@@ -14,7 +15,12 @@ const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest
   ...['01-foundations', '02-components', '03-state', '04-rendering', '05-hooks', '06-sharing-state', '07-data', '08-routing',
     '09-forms', '10-styling', '11-performance', '12-modern', '13-typescript', '14-testing', '15-quality', '16-architecture',
     '17-deploy', '18-cases', '19-reference']
-    .map(f => `book/react/chapters/${f}.js`)];
+    .map(f => `book/react/chapters/${f}.js`),
+  'book/angular/index.html', 'book/angular/book.config.js',
+  ...['01-foundations', '02-components', '03-signals', '04-rxjs', '05-change-detection', '06-di', '07-directives', '08-state',
+    '09-http', '10-routing', '11-forms', '12-styling', '13-performance', '14-ssr', '15-testing', '16-quality', '17-architecture',
+    '18-deploy', '19-cases', '20-reference', '20-reference-libs']
+    .map(f => `book/angular/chapters/${f}.js`)];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

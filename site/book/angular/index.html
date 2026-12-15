@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Angular Living Book</title>
+  <meta name="description" content="Modern Angular explained with live diagrams, runnable code, approach comparisons and real build steps.">
+  <meta name="theme-color" content="#c3002f">
+  <link rel="stylesheet" href="../book.css">
+</head>
+<body>
+  <main id="app" aria-live="polite"><p class="muted" style="padding:40px 0;text-align:center">Opening the book…</p></main>
+
+  <dialog id="sheet" class="sheet">
+    <form method="dialog" class="sheet-head">
+      <h2 id="sheetTitle"></h2>
+      <button aria-label="Close">✕</button>
+    </form>
+    <div id="sheetBody" class="sheet-body"></div>
+  </dialog>
+
+  <script src="../engine.js"></script>
+  <script src="book.config.js"></script>
+  <!-- chapters: one file per part; order inside the book comes from part/order fields -->
+  <script src="chapters/01-foundations.js"></script>
+  <script src="chapters/02-components.js"></script>
+  <script src="chapters/03-signals.js"></script>
+  <script src="chapters/04-rxjs.js"></script>
+  <script src="chapters/05-change-detection.js"></script>
+  <script src="chapters/06-di.js"></script>
+  <script src="chapters/07-directives.js"></script>
+  <script src="chapters/08-state.js"></script>
+  <script src="chapters/09-http.js"></script>
+  <script src="chapters/10-routing.js"></script>
+  <script src="chapters/11-forms.js"></script>
+  <script src="chapters/12-styling.js"></script>
+  <script src="chapters/13-performance.js"></script>
+  <script src="chapters/14-ssr.js"></script>
+  <script src="chapters/15-testing.js"></script>
+  <script src="chapters/16-quality.js"></script>
+  <script src="chapters/17-architecture.js"></script>
+  <script src="chapters/18-deploy.js"></script>
+  <script src="chapters/19-cases.js"></script>
+  <script src="chapters/20-reference.js"></script>
+  <script src="chapters/20-reference-libs.js"></script>
+  <script>BOOK.start();</script>
+</body>
+</html>

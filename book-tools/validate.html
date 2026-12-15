@@ -1,6 +1,6 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>validate</title>
-<link rel="stylesheet" href="../site/book/azure/book.css"></head>
+<link rel="stylesheet" href="../site/book/book.css"></head>
 <body>
 <main id="app"></main>
 <dialog id="sheet"><h2 id="sheetTitle"></h2><div id="sheetBody"></div></dialog>
@@ -9,14 +9,45 @@
   window.__errs = [];
   window.addEventListener('error', e => __errs.push(`${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}`));
 </script>
-<script src="../site/book/azure/engine.js"></script>
+<script src="../site/book/engine.js"></script>
 <script>
-  const files = ['01-foundations','02-identity','03-networking','04-entry','05-compute','06-integration','07-messaging','08-data',
-    '09-security','10-observability','11-reliability','12-scale','13-cost','14-devops','15-governance','16-ai','17-cases'];
-  const only = new URLSearchParams(location.search).get('only');
-  for (const f of files) if (!only || only.split(',').includes(f)) document.write(`<script src="../site/book/azure/chapters/${f}.js"><\/script>`);
+  // ?book=azure|react (default azure) &only=file1,file2 (chapter file names without .js)
+  // The chapter list comes from the book's own index.html, so there is one source of truth.
+  const P = new URLSearchParams(location.search);
+  const BK = P.get('book') || 'azure';
+  const base = `../site/book/${BK}/`;
+  const x = new XMLHttpRequest(); x.open('GET', base + 'index.html', false); x.send();
+  const srcs = [...x.responseText.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]).filter(s => !s.includes('engine.js'));
+  const only = P.get('only');
+  for (const s of srcs) {
+    const name = s.split('/').pop().replace(/\.js$/, '');
+    if (!s.startsWith('chapters/') || !only || only.split(',').includes(name)) document.write(`<script src="${base}${s}"><\/script>`);
+  }
+  window.__playgroundScripts = () => ((BOOK._test.CFG.playground || {}).scripts || []).map(u => base + u);
 </script>
 <script>
+async function runEsmExample(code) {
+  const PG = BOOK._test.CFG.playground;
+  const rt = await BOOK._test.esmRuntime(Object.assign({}, PG, { manifest: base + PG.manifest, babelSrc: base + PG.babelSrc }));
+  let js;
+  try { js = Babel.transform((PG.prelude || '') + code, PG.babel).code; } catch (e) { return { compile: e.message.split('\n')[0] }; }
+  const f = document.createElement('iframe'); f.setAttribute('sandbox', 'allow-scripts'); document.body.append(f);
+  return new Promise(res => {
+    const r = { errors: [], logs: [], done: false, text: '' };
+    let t;
+    const fin = () => { clearTimeout(t); removeEventListener('message', on); f.remove(); res(r); };
+    const on = e => {
+      if (e.source !== f.contentWindow || !e.data) return;
+      const d = e.data; (r.trace = r.trace || []).push(Object.keys(d).join('/'));
+      if (d.pgready) f.contentWindow.postMessage({ pgrun: 1, files: rt.files, classic: rt.classic, map: rt.map, code: js + '\n' + (PG.boot || '') }, '*');
+      else if (d.pg) (d.k === 'error' ? r.errors : r.logs).push(d.m);
+      else if (d.pgdone) { r.done = true; r.failed = d.failed; r.text = d.text || ''; setTimeout(fin, 300); }
+    };
+    addEventListener('message', on);
+    t = setTimeout(fin, 20000);
+    f.srcdoc = BOOK._test.esmFrame(PG);
+  });
+}
 (async function () { try {
   const out = [], err = (c, m) => out.push(`ERR [${c}] ${m}`), warn = (c, m) => out.push(`warn [${c}] ${m}`);
   const raf = () => new Promise(r => setTimeout(r, 40));
@@ -86,8 +117,49 @@
       const v = {}; for (const i of c.cost.inputs) v[i.id] = i.val;
       for (const p of c.cost.plans) for (const it of p.items) { try { const q = it.qty(v); if (!isFinite(q)) err(C, `cost ${p.name}/${it.label} not finite`); } catch (e) { err(C, `cost ${p.name}/${it.label}: ${e.message}`); } }
     }
+    if (c.catalog) {
+      const k = c.catalog, seen = new Set();
+      if (!k.items || !k.items.length) err(C, 'catalog has no items');
+      for (const [i, it] of (k.items || []).entries()) {
+        if (!it.name) err(C, `catalog item ${i} has no name`);
+        if (!(it.purpose || it.short)) warn(C, `catalog "${it.name}" has no purpose/short`);
+        const key = `${it.name}|${k.groupBy ? it[k.groupBy] : ''}`;
+        if (seen.has(key)) warn(C, `catalog duplicate "${it.name}"`); seen.add(key);
+        if (it.see && !BOOK.get(it.see)) err(C, `catalog "${it.name}" see -> unknown chapter ${it.see}`);
+      }
+      for (const f of k.filters || []) if (!(k.items || []).some(it => it[f])) err(C, `catalog filter ${f} unused`);
+    }
+    for (const r of c.related || []) if (!BOOK.get(r)) err(C, `related -> unknown chapter ${r}`);
+    for (const dg of c.arch || []) for (const n of dg.nodes) if (n.info && n.info.see && !BOOK.get(n.info.see)) warn(C, `${dg.id}: node ${n.id} see -> unknown chapter ${n.info.see}`);
+    const PG = BOOK._test.CFG.playground || {};
+    if (c.playground && c.playground.length && PG.mode === 'esm') {
+      // Module runtimes (Angular): transpile, then really run each example in a sandboxed frame.
+      for (const ex of c.playground) {
+        if (!ex.code) { err(C, `playground "${ex.title}" has no code`); continue; }
+        if (!/class\s+App\b/.test(ex.code) || !/selector:\s*['"]app-root['"]/.test(ex.code)) err(C, `playground "${ex.title}": needs a component class App with selector 'app-root'`);
+        if (/bootstrapApplication\s*\(|platformBrowserDynamic/.test(ex.code)) err(C, `playground "${ex.title}": do not bootstrap — the runner does it`);
+        const r = await runEsmExample(ex.code);
+        if (r.compile) { err(C, `playground "${ex.title}" does not compile: ${r.compile}`); continue; }
+        if (!r.done) err(C, `playground "${ex.title}" did not finish booting (${r.errors.join(' | ') || 'timeout'}) trace=${(r.trace||[]).join(',')}`);
+        else if (r.failed || r.errors.length) err(C, `playground "${ex.title}" runtime error: ${r.errors.join(' | ').slice(0, 300)}`);
+        else if (!r.text.trim() && !ex.blank) warn(C, `playground "${ex.title}" rendered no text`);
+        out.push(`  play ${C}/${ex.title}: ${(r.text || '').replace(/\s+/g, ' ').slice(0, 70)}${r.logs.length ? ' | log: ' + r.logs[0].slice(0, 40) : ''}`);
+      }
+    } else if (c.playground && c.playground.length) {
+      if (!window.Babel) {
+        const scripts = __playgroundScripts().filter(u => /babel/i.test(u));
+        for (const u of scripts) await new Promise(r => { const s = document.createElement('script'); s.src = u; s.onload = r; s.onerror = r; document.head.append(s); });
+      }
+      for (const ex of c.playground) {
+        if (!ex.code) { err(C, `playground "${ex.title}" has no code`); continue; }
+        if (!/function\s+App\b|const\s+App\s*=/.test(ex.code)) err(C, `playground "${ex.title}" defines no App component`);
+        if (/ReactDOM\.(createRoot|render)|^\s*import\s|^\s*export\s/m.test(ex.code)) err(C, `playground "${ex.title}": no imports/exports/createRoot — the runner adds them`);
+        if (window.Babel) { try { Babel.transform(ex.code, { presets: ['react'] }); } catch (e) { err(C, `playground "${ex.title}" does not compile: ${e.message.split('\n')[0]}`); } }
+        else warn(C, 'Babel not loaded; playground not compiled');
+      }
+    }
     // render every tab
-    for (const [tab] of [['read'], ['arch'], ['flow'], ['options'], ['cost'], ['build'], ['issues'], ['quiz']]) {
+    for (const [tab] of [['read'], ['arch'], ['flow'], ['play'], ['options'], ['catalog'], ['cost'], ['build'], ['issues'], ['quiz']]) {
       if (!HAS[tab](c)) continue;
       const before = __errs.length;
       location.hash = `#/c/${c.id}/${tab}`;

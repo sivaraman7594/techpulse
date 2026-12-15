@@ -31,6 +31,9 @@ site/data/*.json ──► GitHub Pages ──► app on your phone (cached for 
   and .NET / ASP.NET Core / EF Core / MAUI / Aspire releases.
 - **Learn:** pick a language (23 of them, including C#/.NET, ASP.NET Core, Azure, React, Angular,
   Python, Java, SQL, Go and more), then a mode:
+  - **★ Azure From Zero:** the first chip in Learn opens the full interactive Azure guide
+    (`site/azure-from-zero/`) inside the app: chapters, quizzes, service explorer, glossary and
+    flashcards, labs, drills, final exam and learning plan. It works offline once opened.
   - **Fundamentals:** a complete course from basics to advanced, chapter by chapter
     (`fundamentals/<topic>--NN.md`). Each concept has an explanation, example code, pitfalls and a
     link to the official docs.
@@ -44,6 +47,37 @@ site/data/*.json ──► GitHub Pages ──► app on your phone (cached for 
     votes and license (CC BY-SA 4.0).
   - **Latest:** answered Stack Overflow questions from the past 30 days.
   - Mark questions as **known** to track your interview prep.
+- **Book:** a library of interactive books (`site/book/<id>/`), sharing one engine
+  (`site/book/engine.js`, `book.css`).
+  - **Azure — The Living Book:** 18 parts, from foundations to case studies. Part 18 is a searchable
+    reference:
+    - 293 Azure services;
+    - 246 Logic Apps connectors and built-ins;
+    - 140 workflow expression functions;
+    - Functions bindings and settings;
+    - 70 API Management policies.
+  - **React — The Living Book:** 19 parts. It includes **Try it** playgrounds where you edit and run
+    code offline (React 18.3 + Babel in a sandboxed frame, loaded on first use). It also has a reference
+    part: every React API, about 250 libraries, and 84 common errors with fixes.
+  - **Angular — The Living Book:** 20 parts. It goes deep into architecture (signals graph, change detection,
+    the compiler, DI, router), and its Approaches tab compares the different ways to solve each problem. Its
+    **Try it** playgrounds run real Angular 22.3 offline (JIT compiler, zoneless) in a sandboxed frame, loaded on
+    first use. The reference part covers every public API, template syntax and CLI, NG error codes, libraries and RxJS.
+    The runtime in `site/book/angular/vendor/` is rebuilt with `book-tools/vendor_angular.py <version>`.
+
+  Each book chapter can have:
+  - Read: plain-English explanation, analogy, key ideas and glossary terms.
+  - Architecture: moving diagrams where messages travel between services, with "what if" scenarios
+    (outage, slow system, traffic spike) and a load slider. Tap any box for details.
+  - Flow: a step-by-step player that walks through one request or message.
+  - Options: a comparison table and a decision tree.
+  - Cost: a live calculator with editable unit prices, in USD or INR.
+  - Build: Portal, CLI and Bicep steps.
+  - Pitfalls, checklist and quiz.
+
+  It works offline and progress stays on the device. Deep link:
+  `?view=book&book=azure` (or `react`, `angular`). Tap **Book** again while reading to return to the library. Chapter authoring
+  rules and a validator live in `book-tools/` (not deployed).
 - **Source health:** the Settings screen lists every source as live or failing. A source that
   breaks never stops the others.
 

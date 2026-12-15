@@ -299,3 +299,9 @@ body.book-react { --accent: #087ea4; --accent-2: #58c4dc; --accent-soft: #e6f7fb
 body.book-react .cover { background: radial-gradient(120% 90% at 100% 0%, #58c4dc 0%, #087ea4 45%, #0b2533 100%); }
 body.book-react .ring::before { background: #0a5670; }
 body.book-react .cover .cta { color: #075e7a; }
+body.book-angular { --accent: #c3002f; --accent-2: #ff5c85; --accent-soft: #fdeaf0; --pt: #c3002f; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) body.book-angular { --accent: #ff6b8f; --accent-2: #ffa3ba; --accent-soft: #3a0f1c; --pt: #ff6b8f; } }
+:root[data-theme="dark"] body.book-angular { --accent: #ff6b8f; --accent-2: #ffa3ba; --accent-soft: #3a0f1c; --pt: #ff6b8f; }
+body.book-angular .cover { background: radial-gradient(120% 90% at 100% 0%, #ff5c85 0%, #c3002f 45%, #2a0712 100%); }
+body.book-angular .ring::before { background: #8a0021; }
+body.book-angular .cover .cta { color: #a00027; }

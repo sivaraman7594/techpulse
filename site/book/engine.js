@@ -676,8 +676,10 @@
       const runBtn = h('button', { class: 'cta small' }, '▶ Run');
       const resetBtn = h('button', { class: 'ctl' }, 'Reset');
       const abs = u => new URL(u, location.href).href;
+      let pending = null;
       function run() {
         con.textContent = '';
+        if (P.mode === 'esm') return runEsm();
         const code = ta.value.replace(/<\/script/gi, '<\\/script');
         const boot = P.boot || '';
         out.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -692,8 +694,24 @@ ${code}
 ${boot}
 <\/script></body></html>`;
       }
+      // ES-module runtimes (Angular): the page transpiles the code with Babel, then hands the runtime files
+      // (fetched same-origin, so the service worker caches them for offline use) to the sandboxed frame,
+      // which turns them into blob: URLs behind an import map and runs the code as a module.
+      function runEsm() {
+        con.append(h('div', { class: 'cl-info' }, 'Loading runtime…'));
+        esmRuntime(P).then(rt => {
+          let js;
+          try { js = Babel.transform((P.prelude || '') + ta.value, P.babel).code; }
+          catch (err) { con.replaceChildren(h('div', { class: 'cl-error' }, 'error: ' + String(err.message || err).replace(/^\/?app\.ts: /, ''))); out.srcdoc = ''; return; }
+          con.textContent = '';
+          pending = { pgrun: 1, files: rt.files, classic: rt.classic, map: rt.map, code: js + '\n' + (P.boot || '') };
+          out.srcdoc = esmFrame(P);
+        }).catch(err => con.replaceChildren(h('div', { class: 'cl-error' }, 'Could not load the runtime (open this once while online): ' + (err.message || err))));
+      }
       const onMsg = e => {
-        if (!e.data || !e.data.pg || e.source !== out.contentWindow) return;
+        if (e.source !== out.contentWindow || !e.data) return;
+        if (e.data.pgready && pending) { out.contentWindow.postMessage(pending, '*'); return; }
+        if (!e.data.pg) return;
         if (/in-browser Babel transformer/.test(e.data.m)) return;
         con.append(h('div', { class: 'cl-' + e.data.k }, (e.data.k === 'log' ? '' : e.data.k + ': ') + e.data.m));
       };
@@ -711,6 +729,45 @@ ${boot}
           h('div', { class: 'prevlabel' }, 'Result'), out, h('div', { class: 'prevlabel' }, 'Console'), con),
         ex.try ? h('div', { class: 'card' }, h('h3', null, 'Try this'), h('ul', { class: 'points' }, ex.try.map(t => h('li', { html: t })))) : null];
     });
+  }
+
+  // The sandboxed frame for ES-module runtimes. It reports console output with postMessage and waits for
+  // { pgrun, files, classic, map, code } from the page.
+  function esmFrame(P) {
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font:15px/1.5 system-ui,sans-serif;margin:12px;color:#111}button{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid #ccc;background:#f4f6fa;margin:2px}input,select,textarea{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid #ccc}${P.css || ''}</style>
+<script>(function(){var send=function(k,a){try{parent.postMessage({pg:1,k:k,m:Array.prototype.map.call(a,function(x){try{return x instanceof Error?(x.message||String(x)):typeof x==='object'?JSON.stringify(x):String(x)}catch(e){return String(x)}}).join(' ')},'*')}catch(e){}};
+['log','info','warn','error'].forEach(function(k){var o=console[k];console[k]=function(){send(k,arguments);o.apply(console,arguments)}});
+window.onerror=function(m,s,l){send('error',[m])};window.addEventListener('unhandledrejection',function(e){send('error',[(e.reason&&e.reason.message)||e.reason])});
+addEventListener('message',function(e){var d=e.data;if(!d||!d.pgrun)return;
+d.classic.forEach(function(t){(0,eval)(t)});
+var u=function(t){return URL.createObjectURL(new Blob([t],{type:'text/javascript'}))},b={},im={};
+for(var f in d.files)b[f]=u(d.files[f]);for(var s in d.map)im[s]=b[d.map[s]];
+var m=document.createElement('script');m.type='importmap';m.textContent=JSON.stringify({imports:im});document.head.appendChild(m);
+var c=document.createElement('script');c.type='module';c.onerror=function(){send('error',['The code module failed to load (check import names).'])};c.src=u(d.code);document.body.appendChild(c);});
+parent.postMessage({pgready:1},'*');})();<\/script>
+</head><body>${P.body || '<div id="root"></div>'}</body></html>`;
+  }
+
+  // Loads (once per page) Babel plus the module runtime listed in P.manifest: { modules: {specifier: file}, classic: [file] }.
+  let esmCache = null;
+  function esmRuntime(P) {
+    if (esmCache) return esmCache;
+    const base = new URL(P.manifest, location.href);
+    const get = f => fetch(new URL(f, base)).then(r => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.text(); });
+    const babel = window.Babel ? Promise.resolve() : new Promise((ok, bad) => {
+      const s = document.createElement('script'); s.src = P.babelSrc; s.onload = ok; s.onerror = () => bad(new Error('Babel'));
+      document.head.append(s);
+    });
+    esmCache = Promise.all([babel, fetch(base).then(r => r.json())]).then(async ([, man]) => {
+      const names = [...new Set(Object.values(man.modules))];
+      const texts = await Promise.all(names.map(get));
+      const files = {}; names.forEach((n, i) => files[n] = texts[i]);
+      const classic = await Promise.all((man.classic || []).map(get));
+      return { files, classic, map: man.modules, version: man.version };
+    });
+    esmCache.catch(() => { esmCache = null; });
+    return esmCache;
   }
 
   function diagramPicker(list, render) {
@@ -1060,5 +1117,5 @@ ${boot}
     window.addEventListener('hashchange', route);
     route();
   };
-  BOOK._test = { drawDiagram, Sim, HAS, get PARTS() { return PARTS; }, CFG, applyExtensions };
+  BOOK._test = { esmFrame, esmRuntime, drawDiagram, Sim, HAS, get PARTS() { return PARTS; }, CFG, applyExtensions };
 })();
