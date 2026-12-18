@@ -231,6 +231,301 @@ Mirror the source layout inside `tests/`, keep configuration in the environment 
 - Treating coverage percentage as the goal rather than a signal.
 - Keeping dependencies only in a hand-edited `requirements.txt` with no lockfile or pinned versions.
 
+## Going deeper
+
+### What a failing pytest assertion looks like
+
+Pytest rewrites `assert` statements at import time so failures show the intermediate values, with no `assertEqual` family needed:
+
+```text
+    def test_total():
+>       assert total([1, 2, 3]) == 7
+E       assert 6 == 7
+E        +  where 6 = total([1, 2, 3])
+```
+
+Useful flags beyond `-x` and `-k`:
+
+| Flag | Effect | Typical use |
+|---|---|---|
+| `--lf` / `--ff` | Run last failures only / failures first | Fast fix loop |
+| `-m "not slow"` | Select by marker | Skip slow or integration tests locally |
+| `--durations=10` | Print the slowest tests | Hunt slow tests |
+| `-vv` | Full diffs of long structures | Debug dict or list mismatches |
+| `--tb=short` / `--tb=no` | Shorter tracebacks | CI logs |
+| `-n auto` (pytest-xdist) | Run in parallel on all cores | Big suites; tests must be independent |
+| `--pdb` | Drop into the debugger on failure | Inspect state |
+| `-p no:randomly` | Disable a plugin | Reproduce an order-dependent failure |
+| `--strict-markers` | Unknown markers are errors | Catch typos |
+
+Register markers and defaults once in `pyproject.toml`:
+
+```toml
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: long-running tests",
+    "integration: needs a real database",
+]
+```
+
+### Parametrization, marks and fixtures in depth
+
+```python
+import pytest
+
+def parse_qty(raw: str) -> int:
+    return int(raw.strip())
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        pytest.param("42", 42, id="plain"),
+        pytest.param(" 7 ", 7, id="padded"),
+        pytest.param("abc", None, id="invalid", marks=pytest.mark.xfail(raises=ValueError)),
+    ],
+)
+def test_parse_qty(raw, expected):
+    assert parse_qty(raw) == expected
+# test_parse_qty[plain] PASSED, [padded] PASSED, [invalid] XFAIL
+```
+
+`skip`, `skipif(sys.platform == "win32", reason=...)` and `xfail` document known gaps without hiding them. A **parametrized fixture** runs every dependent test once per parameter, which is how you test the same behaviour against several backends:
+
+```python
+class MemoryRepo: ...
+class SqliteRepo: ...
+
+@pytest.fixture(params=[MemoryRepo, SqliteRepo], ids=["memory", "sqlite"])
+def repo(request):
+    return request.param()
+
+def test_roundtrip(repo):          # runs as test_roundtrip[memory] and [sqlite]
+    ...
+
+@pytest.fixture
+def make_user():                   # factory fixture: tests choose the arguments
+    def _make(name="ada", admin=False):
+        return {"name": name, "admin": admin}
+    return _make
+
+def test_admin(make_user):
+    assert make_user(admin=True)["admin"]
+```
+
+`autouse=True` fixtures apply to every test in scope (for example freezing the environment); use them sparingly because they hide dependencies. Fixture lookup follows the directory tree, so a `conftest.py` in `tests/api/` overrides one in `tests/`. A narrower fixture may depend on a wider one (`function` on `session`), not the reverse.
+
+```mermaid
+flowchart TD
+    S["session fixture: created once per run"] --> M["module fixture: once per file"]
+    M --> C["class fixture: once per class"]
+    C --> F["function fixture: once per test"]
+    F --> T["Test body"]
+    T --> D["Teardown runs in reverse order"]
+```
+
+### Test pitfalls: what does this do?
+
+```python
+def test_raises_block():
+    with pytest.raises(ValueError):
+        int("x")
+        assert False, "never reached"     # the block ends at the first exception
+
+def test_tuple_assert():
+    assert (1 == 2, "message")            # always true: a non-empty tuple (pytest warns)
+
+def test_approx():
+    assert 0.1 + 0.2 == pytest.approx(0.3)        # passes: default relative tolerance 1e-6
+    assert [0.1 + 0.2, 1] == pytest.approx([0.3, 1])
+```
+
+Other classic traps: a `session`-scoped fixture returning a mutable object that tests mutate (state leaks between tests); tests that pass alone but fail together because of shared module-level state; `match=` in `raises` is a **regex**, so escape `(` and `.`; and time-dependent code that fails only at midnight. Fix the last by injecting the clock:
+
+```python
+from datetime import datetime, timedelta, UTC
+
+def is_expired(issued: datetime, ttl: timedelta, now: datetime | None = None) -> bool:
+    now = now or datetime.now(UTC)
+    return now - issued > ttl
+
+def test_expired():
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    assert is_expired(t0, timedelta(hours=1), now=t0 + timedelta(hours=2))
+```
+
+### Mocking toolbox
+
+| Tool | Purpose | One-line sample |
+|---|---|---|
+| `Mock()` / `MagicMock()` | Flexible fake; `MagicMock` supports dunder methods | `m = MagicMock(); len(m)` gives `0` |
+| `return_value` / `side_effect` | Fixed result, sequence, or exception | `m.get.side_effect = [ConnectionError(), {"ok": 1}]` |
+| `create_autospec(cls, instance=True)` | Mock that enforces the real signature | rejects wrong arguments |
+| `patch("pkg.mod.name")` | Replace a name where it is looked up | context manager or decorator |
+| `patch.object(obj, "attr")` | Replace one attribute | `patch.object(svc, "send")` |
+| `patch.dict(os.environ, {...})` | Temporary dictionary edit | `patch.dict("os.environ", {"MODE": "test"})` |
+| `mock_open(read_data=...)` | Fake `open()` | `patch("builtins.open", mock_open(read_data="a=1"))` |
+| `AsyncMock` | Awaitable mock | `client.fetch = AsyncMock(return_value=3)` |
+| `assert_called_once_with`, `call_args_list` | Verify interaction | `m.send.assert_called_once_with("x")` |
+
+```python
+import pytest
+from unittest.mock import Mock, create_autospec
+
+class Client:
+    def get(self, path: str) -> dict: ...
+
+def test_retry_then_success():
+    m = Mock()
+    m.get.side_effect = [ConnectionError("down"), {"ok": True}]
+    with pytest.raises(ConnectionError):
+        m.get()
+    assert m.get() == {"ok": True}
+    assert m.get.call_count == 2
+
+def test_autospec_catches_misuse():
+    fake = create_autospec(Client, instance=True)
+    fake.get.return_value = {}
+    fake.get("/users")
+    with pytest.raises(TypeError):
+        fake.get()                    # missing required argument 'path'
+    with pytest.raises(AttributeError):
+        fake.delete                   # the real class has no delete
+```
+
+Test-double vocabulary for interviews: a **dummy** fills a parameter, a **stub** returns canned answers, a **spy** records calls, a **mock** asserts on calls, and a **fake** is a working lightweight implementation such as an in-memory repository. Prefer fakes and stubs; assert on observable results first and calls second.
+
+### Property-based testing
+
+`hypothesis` generates many inputs and shrinks failures to a minimal case. It is excellent for parsers, serializers and invariants:
+
+```python
+from hypothesis import given, strategies as st
+
+@given(st.lists(st.integers()))
+def test_sort_is_idempotent(xs):
+    assert sorted(sorted(xs)) == sorted(xs)
+
+@given(st.text())
+def test_json_roundtrip(s):
+    import json
+    assert json.loads(json.dumps(s)) == s
+```
+
+### Quality gates in CI
+
+```yaml
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5      # use the current major versions of both actions
+      - run: uv python install ${{ matrix.python }}
+      - run: uv sync --frozen            # fail if uv.lock is out of date
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy src
+      - run: uv run pytest --cov --cov-branch --cov-fail-under=85
+```
+
+A local **pre-commit** configuration runs the quick checks before every commit:
+
+```yaml
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: vX.Y.Z            # pin to a current release
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+```
+
+### Packaging in more detail
+
+```mermaid
+flowchart LR
+    A["src and pyproject.toml"] --> B["Build backend"]
+    B --> C["sdist: source archive"]
+    B --> D["wheel: ready to unpack"]
+    C --> E["Index such as PyPI"]
+    D --> E
+    E --> F["pip or uv install"]
+    F --> G["site-packages in a venv"]
+```
+
+A **wheel** is a zip with a standardized layout, installed without running arbitrary build code, which is why pip prefers it. An **sdist** contains source and is built on the user's machine when no suitable wheel exists. Versions follow PEP 440 (`1.2.0`, `1.2.0rc1`, `1.2.0.post1`, `1.2.0.dev3`) and are usually treated as semantic versions.
+
+```toml
+[project]
+name = "myapp"
+dynamic = ["version"]                 # single source of truth below
+license = "MIT"                       # SPDX expression (PEP 639)
+readme = "README.md"
+classifiers = ["Programming Language :: Python :: 3.12"]
+
+[dependency-groups]                   # PEP 735: dev-only, never published
+dev = ["pytest>=8", "pytest-cov", "ruff", "mypy"]
+docs = ["mkdocs"]
+
+[tool.hatch.version]
+path = "src/myapp/__init__.py"
+```
+
+```python
+# src/myapp/__init__.py
+__version__ = "0.1.0"
+
+# Read the installed version from metadata, not from a file path:
+from importlib.metadata import version
+print(version("myapp"))        # 0.1.0
+```
+
+| Command | Purpose |
+|---|---|
+| `uv lock` / `uv sync --frozen` | Resolve dependencies / install exactly what the lock says |
+| `uv sync --group docs` | Include an extra dependency group |
+| `uv build` or `python -m build` | Produce `dist/*.whl` and `dist/*.tar.gz` |
+| `uv run python -m myapp` | Run a package with a `__main__.py` |
+| `pip install -e .` | Editable install: code changes apply immediately |
+| `pip install "myapp[dev]"` | Install an optional-dependency extra |
+| `python -m pip check` | Verify installed dependencies are consistent |
+
+Libraries should declare **ranges** (`pydantic>=2,<3`) and test against the oldest and newest; applications pin through the lockfile. Add `py.typed` so users get your annotations, and consider a `__main__.py` so `python -m myapp` works next to the console script.
+
+### Idiomatic versus non-idiomatic
+
+| Non-idiomatic | Idiomatic |
+|---|---|
+| `unittest.TestCase` with `self.assertEqual` for new code | Plain functions with `assert` |
+| Copy-pasted tests with different numbers | `@pytest.mark.parametrize` |
+| `setUp`/`tearDown` boilerplate | Fixtures with `yield` |
+| `try/except` plus `fail()` | `pytest.raises` |
+| Patching internals of the code under test | Inject dependencies, or fake at the boundary |
+| `requirements.txt` edited by hand | `pyproject.toml` plus a lockfile |
+| `setup.py` for new projects | `pyproject.toml` with a build backend |
+| `black`, `isort`, `flake8` as three tools | `ruff format` and `ruff check` |
+
+### Version notes
+
+- **3.11**: `tomllib`, so tools can read `pyproject.toml` with no dependency. **3.12**: `setuptools` is no longer installed in new venvs, so rely on declared build requirements; removed deprecated `unittest` aliases such as `assertEquals`.
+- **3.12** also added `sys.monitoring`, a low-overhead event API that coverage tools can use to cut measurement cost.
+- **3.14**: `unittest` output is colorized by default. PEP 735 dependency groups and the `uv_build` backend are mainstream tooling by now.
+
+### Senior interview angles
+
+- "How do you test code that calls the network or the clock?" Inject the collaborator, replace it with a fake or autospecced mock at the boundary, and keep a few real integration tests.
+- "What is wrong with a mock-heavy suite?" It couples tests to implementation, so refactors break tests while real bugs slip through; prefer behaviour assertions.
+- "How do you deal with flaky tests?" Reproduce with the seed and order (`-p randomly`, `--lf`), remove time and randomness, isolate shared state, quarantine with a marker and a ticket, never blindly rerun.
+- "What does 90 percent coverage tell you?" Lines executed, not correctness; combine branch coverage with mutation testing (for example `mutmut`) on critical code.
+- "Wheel versus sdist, and why a lockfile?" Wheels install without a build step; the lockfile gives reproducible environments including transitive dependencies.
+
 ## Key points
 - Pytest finds `test_*` functions, uses plain `assert`, and offers `parametrize` and `raises`.
 - Fixtures give reusable setup and teardown via `yield`; share them in `conftest.py`.
@@ -269,3 +564,17 @@ Q: What is the role of the `[project]` table in `pyproject.toml`?
 - [ ] It configures only pytest
 
 Why: `[project]` defines name, version, requires-python and dependencies; the backend is chosen in `[build-system]`.
+
+Q: What happens to the second line inside `with pytest.raises(ValueError):` after `int("x")` raises?
+- [ ] It runs, then the context manager checks the exception
+- [x] It never runs, because the block exits at the first exception
+- [ ] It runs only if `match=` is given
+
+Why: An exception ends the `with` body immediately, so any statements after the raising line are skipped.
+
+Q: What advantage does `create_autospec(Client, instance=True)` have over a plain `Mock()`?
+- [ ] It runs faster
+- [ ] It records no calls
+- [x] It rejects calls and attributes that the real class does not have
+
+Why: Autospec copies the real signatures, so mistaken arguments or misspelled methods fail in the test instead of passing silently.

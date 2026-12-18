@@ -207,6 +207,230 @@ Protocols are checked by tools like mypy and pyright, not at runtime, unless dec
 - Deep inheritance trees where composition is clearer.
 - Writing getters and setters for everything; plain attributes are fine until validation is needed.
 
+## Going deeper
+
+### Attribute lookup, step by step
+
+`obj.name` runs `type(obj).__getattribute__`, which follows a precise order. Data descriptors (those defining `__set__`, such as properties) beat the instance dictionary, while plain functions and other non-data descriptors lose to it.
+
+```mermaid
+flowchart TD
+    A["obj.name"] --> B{"Data descriptor on the type?"}
+    B -->|"yes"| C["Call its __get__"]
+    B -->|"no"| D{"name in obj.__dict__?"}
+    D -->|"yes"| E["Return the instance value"]
+    D -->|"no"| F{"Found on class or bases?"}
+    F -->|"function or non-data descriptor"| G["Bind via __get__, for example a bound method"]
+    F -->|"plain value"| H["Return the class attribute"]
+    F -->|"no"| I["Try __getattr__, else AttributeError"]
+```
+
+`__getattr__` is only a **fallback** for missing names (good for proxies and lazy attributes); `__getattribute__` intercepts every access and is easy to get wrong with infinite recursion. Methods are just functions stored on the class; accessing one through an instance calls `function.__get__`, which returns a bound method with `self` pre-filled.
+
+A user-written descriptor makes the mechanism visible, and is the reusable form of a property:
+
+```python
+class Positive:
+    def __set_name__(self, owner, name):      # called once at class creation
+        self.name = "_" + name
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return self                       # access through the class
+        return getattr(obj, self.name)
+    def __set__(self, obj, value):
+        if value <= 0:
+            raise ValueError(f"{self.name[1:]} must be positive")
+        setattr(obj, self.name, value)
+
+class Item:
+    price = Positive()
+    qty = Positive()
+    def __init__(self, price, qty):
+        self.price, self.qty = price, qty
+
+it = Item(5, 2)
+print(it.price, it.__dict__)    # 5 {'_price': 5, '_qty': 2}
+try:
+    it.qty = 0
+except ValueError as e:
+    print(e)                    # qty must be positive
+```
+
+### Puzzles: what does this print?
+
+```python
+class Counter:
+    count = 0
+c1, c2 = Counter(), Counter()
+c1.count += 1                 # read class value 0, then WRITE an instance attribute
+print(c1.count, c2.count, Counter.count)    # 1 0 0
+
+class Bag:
+    items = []                # shared mutable class attribute
+b1, b2 = Bag(), Bag()
+b1.items.append("x")
+print(b2.items)               # ['x']
+
+class Secret:
+    def __init__(self):
+        self.__token = 1      # mangled to _Secret__token
+print(Secret().__dict__)      # {'_Secret__token': 1}
+
+class A:
+    def hi(self): print("A")
+class B(A):
+    def hi(self): print("B"); super().hi()
+class C(A):
+    def hi(self): print("C"); super().hi()
+class D(B, C):
+    def hi(self): print("D"); super().hi()
+
+D().hi()                                  # D B C A  (A runs once, after both parents)
+print([k.__name__ for k in D.__mro__])    # ['D', 'B', 'C', 'A', 'object']
+```
+
+Cooperative multiple inheritance only works if every class calls `super()` and accepts `**kwargs` it does not recognise; one class that skips `super()` silently cuts the chain.
+
+### Customizing creation: `__new__`, `__init_subclass__`, `type`
+
+`__new__` allocates and returns the object; `__init__` then configures it. Override `__new__` for immutable built-ins or to return cached instances:
+
+```python
+class Upper(str):
+    def __new__(cls, value):
+        return super().__new__(cls, value.upper())
+
+print(Upper("abc"), isinstance(Upper("x"), str))    # ABC True
+```
+
+`__init_subclass__` runs when a subclass is defined, which replaces most metaclass use cases such as plugin registries:
+
+```python
+class Plugin:
+    registry: dict[str, type] = {}
+    def __init_subclass__(cls, /, key: str, **kwargs):
+        super().__init_subclass__(**kwargs)
+        Plugin.registry[key] = cls
+
+class CsvPlugin(Plugin, key="csv"): ...
+print(Plugin.registry)       # {'csv': <class '__main__.CsvPlugin'>}
+
+Dyn = type("Dyn", (), {"x": 1})     # classes are made by calling their metaclass
+print(Dyn().x)                      # 1
+```
+
+A **metaclass** is the class of a class (`type` by default). You will rarely need one; reach for `__init_subclass__`, class decorators or descriptors first, since multiple metaclasses conflict.
+
+### `__slots__`: memory and its limits
+
+A normal instance holds a `__dict__`. `__slots__` replaces it with fixed storage, typically saving 40-60 percent memory for millions of small objects and slightly speeding attribute access.
+
+```python
+import sys
+
+class Plain:
+    def __init__(self): self.x, self.y = 1, 2
+
+class Slim:
+    __slots__ = ("x", "y")
+    def __init__(self): self.x, self.y = 1, 2
+
+p, s = Plain(), Slim()
+print(hasattr(p, "__dict__"), hasattr(s, "__dict__"))   # True False
+try:
+    s.z = 3
+except AttributeError as e:
+    print(type(e).__name__)      # AttributeError
+```
+
+Trade-offs: no dynamic attributes, no `weakref` unless you add `"__weakref__"`, and inheritance needs care because a subclass without `__slots__` gets a `__dict__` again.
+
+### Dataclasses beyond the basics
+
+```python
+from dataclasses import dataclass, field, InitVar, KW_ONLY, asdict, replace, fields
+
+@dataclass
+class User:
+    name: str
+    _: KW_ONLY                              # everything after is keyword-only
+    admin: bool = False
+    password: InitVar[str | None] = None    # passed to __post_init__, not stored
+    digest: str = field(init=False, repr=False, default="")
+
+    def __post_init__(self, password):
+        self.digest = f"h({password})" if password else ""
+
+u = User("ada", admin=True, password="s3")
+print(u)                  # User(name='ada', admin=True)
+print(asdict(u))          # {'name': 'ada', 'admin': True, 'digest': 'h(s3)'}
+print(replace(u, name="bo").name)       # bo
+print([f.name for f in fields(u)])      # ['name', 'admin', 'digest']
+try:
+    hash(u)
+except TypeError as e:
+    print(e)              # unhashable type: 'User'
+```
+
+A dataclass with `eq=True` (the default) and `frozen=False` sets `__hash__` to `None`, because mutable objects should not be hashed by value. `frozen=True` makes it hashable. Dataclasses also provide `__match_args__`, so they work in `match` statements: `case Point(x, y):`. Remember that `slots=True` makes the decorator build a *new* class, so references to the original class captured earlier (for example in registries or `super(Class, self)` calls) point at the wrong object.
+
+### Reference table: built-ins for classes and objects
+
+| Built-in / module | Purpose | One-line sample |
+|---|---|---|
+| `isinstance(o, (A, B))` | Type check including subclasses | `isinstance(3, (int, float))` |
+| `issubclass(C, Base)` | Class relationship | `issubclass(bool, int)` is `True` |
+| `getattr(o, "n", default)` | Dynamic attribute access | `getattr(cfg, "debug", False)` |
+| `setattr` / `delattr` / `hasattr` | Dynamic mutation and test | `setattr(o, "x", 1)` |
+| `vars(o)` | The `__dict__` | `vars(u)` |
+| `dir(o)` | Names available | `[n for n in dir(o) if not n.startswith("_")]` |
+| `type(o)` / `type(n, b, ns)` | Class of an object, or create a class | `type(3)` |
+| `super()` | Next in MRO | `super().__init__(**kw)` |
+| `copy.copy` / `copy.deepcopy` | Shallow / deep copy | `copy.copy(order)` |
+| `functools.total_ordering` | Derive comparisons from `__eq__` and one of `<`, `>` | `@total_ordering` |
+| `enum.Enum`, `StrEnum` | Named constants | `class S(StrEnum): ON = auto()` gives `"on"` |
+| `abc.ABC`, `abstractmethod` | Enforced interfaces | `class Repo(ABC):` |
+| `object.__repr__` | Default repr with address | `<Item object at 0x...>` |
+| `__call__` | Make instances callable | `class Adder: def __call__(self, x): ...` |
+
+```python
+from enum import StrEnum, auto
+
+class Status(StrEnum):
+    ACTIVE = auto()           # value is the lowercase name: "active"
+    BANNED = auto()
+
+print(Status("active") is Status.ACTIVE, Status.ACTIVE == "active")   # True True
+print(list(Status))           # [<Status.ACTIVE: 'active'>, <Status.BANNED: 'banned'>]
+```
+
+### Idiomatic versus non-idiomatic
+
+| Non-idiomatic | Idiomatic |
+|---|---|
+| `get_x()` / `set_x()` pairs | Public attribute, upgrade to `@property` later |
+| `if type(a) == Dog:` | `isinstance(a, Dog)`, or better, rely on polymorphism |
+| Class full of static methods | A module with functions |
+| Inheriting to reuse one method | Composition: hold the object and delegate |
+| Manual `__init__`, `__repr__`, `__eq__` | `@dataclass` |
+| String constants `"active"` scattered around | `StrEnum` |
+| `raise NotImplementedError` in every base method | `ABC` with `@abstractmethod`, or a `Protocol` |
+
+### Version notes
+
+- **3.7**: dataclasses; **3.10**: `match` statement, `kw_only` and `slots` options for dataclasses.
+- **3.11**: `StrEnum`, `typing.Self`, `enum.verify`; **3.12**: `@override`, generic class syntax `class Box[T]:`.
+- **3.13**: `copy.replace()` generalizes `dataclasses.replace` to many types, and `__static_attributes__` records attributes assigned via `self`.
+- **3.14**: annotations on classes are lazy, which makes self-referential dataclass fields work without quotes.
+
+### Senior interview angles
+
+- "Explain MRO and what `super()` returns." Walk the diamond above; mention C3 and that `super()` depends on the instance's class, not the defining class.
+- "Why does a mutable default on a dataclass raise?" The shared-default bug is caught at class creation; use `default_factory`.
+- "ABC versus Protocol: when each?" ABC when you own the hierarchy and want runtime enforcement; Protocol for third-party types and structural contracts checked statically.
+- "What is a descriptor and where do you meet one?" Functions (binding), `property`, `classmethod`, `staticmethod`, `__slots__` members, and ORM fields.
+- "Why avoid deep inheritance?" Fragile base classes, tangled MRO, and tests that need the whole chain; favour small composed collaborators.
+
 ## Key points
 - `__init__` initializes an instance; `self` is explicit and attribute lookup goes instance, class, bases.
 - Use `@classmethod` for alternative constructors and `@staticmethod` for namespaced helpers.
@@ -245,3 +469,17 @@ Q: What is a `@property` best used for?
 - [x] Adding validation or computed values behind normal attribute syntax
 
 Why: Properties let callers keep using `obj.attr` while logic runs behind the scenes.
+
+Q: Given `class Counter: count = 0` and `c = Counter()`, what does `c.count += 1` do?
+- [ ] Increments the class attribute for all instances
+- [x] Creates an instance attribute `count` set to 1 and leaves the class attribute at 0
+- [ ] Raises `AttributeError`
+
+Why: The augmented assignment reads through to the class value but stores the result on the instance.
+
+Q: What does `__slots__` change about instances?
+- [ ] It makes attributes immutable
+- [x] It removes the per-instance `__dict__`, saving memory and blocking undeclared attributes
+- [ ] It makes the class abstract
+
+Why: Slots allocate fixed storage for the named attributes instead of a dictionary.

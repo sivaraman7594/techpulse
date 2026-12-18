@@ -1,0 +1,117 @@
+{
+  "id": "graphql",
+  "title": "GraphQL: Complete Guide",
+  "subtitle": "Schema, operations, execution, production, federation and GraphQL on Azure",
+  "parts": [
+    {
+      "title": "Foundations",
+      "chapters": [
+        {
+          "file": "01-what-is-graphql.md",
+          "title": "What Is GraphQL",
+          "mins": 12
+        },
+        {
+          "file": "02-schema-and-types.md",
+          "title": "Schema and the Type System",
+          "mins": 13
+        },
+        {
+          "file": "03-queries.md",
+          "title": "Queries in Depth",
+          "mins": 14
+        },
+        {
+          "file": "04-mutations.md",
+          "title": "Mutations",
+          "mins": 13
+        }
+      ]
+    },
+    {
+      "title": "Execution",
+      "chapters": [
+        {
+          "file": "05-subscriptions.md",
+          "title": "Subscriptions and Real-Time",
+          "mins": 13
+        },
+        {
+          "file": "06-resolvers-and-execution.md",
+          "title": "Resolvers and the Execution Model",
+          "mins": 12
+        },
+        {
+          "file": "07-dataloader.md",
+          "title": "DataLoader and the N+1 Problem",
+          "mins": 14
+        },
+        {
+          "file": "08-pagination-filtering.md",
+          "title": "Pagination, Filtering and Sorting",
+          "mins": 14
+        },
+        {
+          "file": "09-schema-design.md",
+          "title": "Schema Design",
+          "mins": 14
+        }
+      ]
+    },
+    {
+      "title": "Production",
+      "chapters": [
+        {
+          "file": "10-errors.md",
+          "title": "Error Handling",
+          "mins": 16
+        },
+        {
+          "file": "11-auth.md",
+          "title": "Authentication and Authorization",
+          "mins": 14
+        },
+        {
+          "file": "12-security-performance.md",
+          "title": "Security and Performance Hardening",
+          "mins": 14
+        },
+        {
+          "file": "13-servers.md",
+          "title": "Building GraphQL Servers",
+          "mins": 17
+        },
+        {
+          "file": "14-clients.md",
+          "title": "GraphQL Clients",
+          "mins": 14
+        }
+      ]
+    },
+    {
+      "title": "Architecture & ecosystem",
+      "chapters": [
+        {
+          "file": "15-federation.md",
+          "title": "Federation and Schema Composition",
+          "mins": 14
+        },
+        {
+          "file": "16-caching.md",
+          "title": "Caching",
+          "mins": 13
+        },
+        {
+          "file": "17-testing-tooling.md",
+          "title": "Testing and Tooling",
+          "mins": 14
+        },
+        {
+          "file": "18-graphql-on-azure.md",
+          "title": "GraphQL on Azure",
+          "mins": 18
+        }
+      ]
+    }
+  ]
+}

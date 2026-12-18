@@ -184,6 +184,165 @@ if __name__ == "__main__":
 - Mutable default arguments, as shown above.
 - Forgetting to activate (or `uv run`) and installing into the wrong interpreter.
 
+## Going deeper
+
+### Peeking inside a code object
+
+Compilation produces a **code object**: bytecode plus the constants and names it needs. The compiler also does some work for you, such as constant folding.
+
+```python
+code = compile("x = 1 + 2\nprint(x)", "<demo>", "exec")
+print(code.co_consts)    # (3, None)  1 + 2 was folded to 3 at compile time
+print(code.co_names)     # ('x', 'print')
+
+def add(a, b, scale=2):
+    total = a + b
+    return total * scale
+
+print(add.__code__.co_varnames)   # ('a', 'b', 'scale', 'total')
+print(add.__code__.co_argcount)   # 3
+print(add.__defaults__)           # (2,)
+print(add.__code__.co_filename.endswith(".py"))
+```
+
+`exec(code)` runs a code object, which is all that `python app.py` and `import` ultimately do. Since Python 3.11 the interpreter is **adaptive**: hot bytecode is rewritten in place into specialized instructions (for example a generic `BINARY_OP` becomes an integer-add fast path once the same types keep appearing). That is why a loop gets faster after a few iterations, and why micro-benchmarks need warm-up.
+
+### Reference table: runtime introspection tools
+
+| Tool | What it does | One-line sample |
+|---|---|---|
+| `dis.dis(f)` | Disassemble bytecode | `dis.dis(add)` |
+| `compile(src, name, mode)` | Source to code object | `compile("1+2", "<s>", "eval")` |
+| `sys.getrefcount(o)` | Current reference count (+1 for the argument) | `sys.getrefcount(x)` |
+| `sys.getsizeof(o)` | Shallow size in bytes | `sys.getsizeof([])` (56 on 3.12, 64-bit) |
+| `sys.intern(s)` | Force string interning | `a is sys.intern(b)` |
+| `sys.modules` | Cache of imported modules | `"json" in sys.modules` |
+| `sys.path` | Import search path | `print(sys.path[0])` |
+| `gc.collect()` | Run the cycle collector now | `gc.collect()` returns number found |
+| `gc.get_threshold()` | Collector tuning | `(700, 10, 10)` on older releases; design differs between versions |
+| `weakref.ref(o)` | Reference that does not keep `o` alive | `r = weakref.ref(obj); r()` |
+| `tracemalloc` | Where memory is allocated | `tracemalloc.start()` |
+| `id(o)` | Identity (an address in CPython) | `id(a) == id(b)` |
+| `python -X importtime` | Per-import time to stderr | `python -X importtime -c "import json"` |
+| `python -O` | Strip `assert` and `__debug__` code | `python -O app.py` |
+| `python -I` | Isolated mode, ignores env vars and cwd | `python -I script.py` |
+| `python -m compileall` | Pre-build `.pyc` files | `python -m compileall src` |
+
+### The import system
+
+`import foo` is not "run the file". It first checks `sys.modules`; only on a miss does it search `sys.path`, create a module object, **store it in `sys.modules`**, and then execute the module body once. Every later import returns the cached object.
+
+```mermaid
+flowchart TD
+    A["import foo"] --> B{"foo in sys.modules?"}
+    B -->|"yes"| C["Return cached module"]
+    B -->|"no"| D["Search sys.path finders"]
+    D --> E{"Found?"}
+    E -->|"no"| F["ModuleNotFoundError"]
+    E -->|"yes"| G["Create module, add to sys.modules"]
+    G --> H["Execute module body once"]
+    H --> C
+```
+
+Because the module is registered *before* its body finishes, circular imports see a half-built module:
+
+```python
+# a.py
+import b
+x = 1
+
+# b.py
+from a import x      # a is only partially initialized here
+
+# python a.py  ->
+# ImportError: cannot import name 'x' from partially initialized module 'a'
+# (most likely due to a circular import)
+```
+
+Fixes, in order of preference: move shared code to a third module, import inside the function that needs it, or use `import a` and access `a.x` later. Remember that `python a.py` runs the file as `__main__`, so a second `import a` would load it again under another name, which is another classic duplicate-execution bug.
+
+### Identity puzzles: what does this print?
+
+```python
+a = 256; b = 256
+print(a is b)                  # True: small ints (-5 to 256) are cached
+
+a = int("257"); b = int("257")
+print(a is b)                  # False: two separate objects at runtime
+
+s = "hel"
+print(("hel" + "lo") is "hello")   # usually True: folded at compile time (SyntaxWarning)
+print((s + "lo") is "hello")       # False: built at runtime
+import sys
+print(sys.intern(s + "lo") is sys.intern("hello"))   # True
+```
+
+Never rely on any of this: caching is an optimization that differs between versions and implementations, and Python 3.8+ warns when you write `is` with a literal. Another puzzle, about in-place operators:
+
+```python
+a = [1, 2]
+b = a
+a += [3]          # list.__iadd__ mutates in place
+print(b)          # [1, 2, 3]
+a = a + [4]       # builds a NEW list and rebinds a
+print(b)          # [1, 2, 3]
+print(a)          # [1, 2, 3, 4]
+
+x = (1, 2)
+y = x
+x += (3,)         # tuples are immutable: += rebinds x to a new tuple
+print(y)          # (1, 2)
+```
+
+### Memory, immortality and weak references
+
+Every CPython object carries a header with a reference count and a type pointer, so even `1` costs about 28 bytes. Python 3.12 made `None`, `True`, small ints and interned strings **immortal** (their count never changes), which removed writes to shared memory and was a prerequisite for per-interpreter GILs and free threading. Consequently `sys.getrefcount(None)` returns a huge constant, not a real count.
+
+A **weak reference** observes an object without keeping it alive. It is the right tool for caches and registries that must not cause leaks:
+
+```python
+import weakref
+
+class Blob:
+    pass
+
+obj = Blob()
+ref = weakref.ref(obj)
+print(ref() is obj)    # True
+del obj                # last strong reference gone, freed immediately
+print(ref())           # None
+
+cache = weakref.WeakValueDictionary()
+```
+
+`__del__` is also a trap in cycles: since Python 3.4 objects with finalizers in cycles are collectable, but order is unspecified, so keep finalizers trivial. Prefer `weakref.finalize(obj, callback)` or context managers.
+
+### Idiomatic versus non-idiomatic
+
+| Non-idiomatic | Idiomatic | Why |
+|---|---|---|
+| `if x == None:` | `if x is None:` | `None` is a singleton; `==` can be overridden |
+| `if type(x) == list:` | `if isinstance(x, list):` | Respects subclasses |
+| `pip install` (bare) | `python -m pip install` or `uv add` | Targets the right interpreter |
+| `import os; os.system("rm x")` | `pathlib` / `subprocess.run([...], check=True)` | No shell injection, real errors |
+| Editing `sys.path` in scripts | Install the project (`uv sync`, `pip install -e .`) | Imports behave like production |
+| Relying on `__del__` | `with` / `weakref.finalize` | Deterministic cleanup |
+
+### Version notes
+
+- **3.11**: faster CPython through the specializing adaptive interpreter, and zero-cost `try` blocks when nothing is raised.
+- **3.12**: immortal objects, per-interpreter GIL groundwork, and the new f-string grammar.
+- **3.13**: experimental copy-and-patch JIT (opt-in at build time) and the experimental free-threaded build; the interactive REPL was rewritten with multi-line editing.
+- **3.14**: free-threaded build officially supported, lazy annotations, and further interpreter speedups. Check release notes before depending on any JIT behaviour: it is still evolving.
+
+### Senior interview angles
+
+- "Is Python pass-by-value or by reference?" Neither: names are bound to objects (call by object reference). Explain with the `a += [3]` versus `a = a + [4]` puzzle.
+- "Why is `import` fast the second time?" `sys.modules`, plus cached `.pyc` for the first import in a new process.
+- "How would you find a memory leak?" `tracemalloc` snapshots compared over time, `gc.get_objects()` counts by type, `objgraph`, and checking for unintended strong references in globals, caches and closures.
+- "What does the GIL protect?" Interpreter state such as reference counts, not your data; compound operations like `x += 1` are still not atomic.
+- "Why prefer a lockfile for applications?" Reproducible resolution, including transitive dependencies; libraries instead publish compatible ranges.
+
 ## Key points
 - CPython compiles source to bytecode, caches it in `__pycache__`, and runs it on a stack-based virtual machine.
 - Variables are names bound to objects; assignment copies references, not data.
@@ -222,3 +381,17 @@ Q: What is the main benefit of a virtual environment?
 - [x] It isolates each project's installed packages from others and from the system
 
 Why: Each venv has its own site-packages, preventing version conflicts between projects.
+
+Q: A module is imported from three different files in one process. How many times does its top-level code run?
+- [ ] Three times, once per import statement
+- [x] Once, because later imports return the cached entry in `sys.modules`
+- [ ] Once per thread
+
+Why: The import system stores the module in `sys.modules` and reuses it for every later import.
+
+Q: After `a = [1, 2]; b = a; a += [3]`, what is `b`?
+- [ ] `[1, 2]`
+- [x] `[1, 2, 3]`
+- [ ] A `TypeError` is raised
+
+Why: `+=` on a list extends it in place, so every name bound to that list sees the change.

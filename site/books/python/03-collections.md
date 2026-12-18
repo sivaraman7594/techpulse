@@ -161,6 +161,200 @@ flowchart LR
 - Using mutable objects, like lists, as dict keys.
 - Using list membership tests on large data.
 
+## Going deeper
+
+### How a list really grows
+
+A list stores a pointer array plus a spare capacity. When it fills, CPython reallocates with roughly 12.5 percent extra room, which makes `append` amortized `O(1)` but occasionally costly. You can see the over-allocation:
+
+```python
+import sys
+
+lst, last = [], None
+for i in range(33):
+    lst.append(i)
+    size = sys.getsizeof(lst)
+    if size != last:
+        print(len(lst), size)
+        last = size
+# 1 88 | 5 120 | 9 184 | 17 248 | 25 312 | 33 376   (64-bit CPython 3.12)
+```
+
+A list of a million ints therefore holds a million pointers *and* a million int objects (about 28 bytes each beyond the small-int cache). When memory or cache locality matters, use `array.array("i", ...)`, `bytes`/`bytearray`, `memoryview` (zero-copy slices) or NumPy.
+
+### Dict internals
+
+Since 3.6 a dict is a **compact** hash table: a small sparse `indices` array holds positions into a dense `entries` array of `(hash, key, value)` triples stored in insertion order. That gives ordering for free and uses 20-25 percent less memory than the old layout.
+
+```mermaid
+flowchart LR
+    K["key"] --> H["hash(key) masked to table size"]
+    H --> I["indices array: small ints"]
+    I --> E["entries array: hash, key, value in insertion order"]
+    E --> C{"hash and key equal?"}
+    C -->|"yes"| V["Return value"]
+    C -->|"no"| P["Probe next index"]
+    P --> I
+```
+
+Lookups compare the stored hash first and only then call `__eq__`, so a bad `__hash__` (all instances returning the same number) degrades a dict to `O(n)` per lookup. Deleting leaves a dummy marker; the table is rebuilt on resize, which is why `del` in a loop followed by inserts can still trigger a resize. Instances of ordinary classes use **key-sharing dictionaries** for `__dict__`, storing the key layout once per class.
+
+```python
+d = {"a": 1, "b": 2, "c": 3}
+print(d.popitem())            # ('c', 3)  LIFO since 3.7
+print(list(reversed(d)))      # ['b', 'a']  reversible since 3.8
+print(d.keys() & {"b", "z"})  # {'b'}  keys() and items() views behave like sets
+d |= {"a": 10, "x": 0}        # in-place merge (3.9+)
+print(d)                      # {'a': 10, 'b': 2, 'x': 0}
+
+try:
+    for k in d:
+        d[k + "!"] = 0
+except RuntimeError as e:
+    print(e)                  # dictionary changed size during iteration
+
+shared = dict.fromkeys(range(3), [])   # ONE list shared by all values
+shared[0].append("x")
+print(shared)                 # {0: ['x'], 1: ['x'], 2: ['x']}
+```
+
+### Reference table: built-ins and standard-library helpers
+
+| Tool | Purpose | One-line sample |
+|---|---|---|
+| `enumerate(it, start=1)` | Index plus item | `for i, x in enumerate(items, 1):` |
+| `zip(a, b, strict=True)` | Parallel iteration, errors on length mismatch (3.10+) | `dict(zip(keys, values, strict=True))` |
+| `sorted(it, key=, reverse=)` | New sorted list | `sorted(rows, key=itemgetter("age"))` |
+| `min/max(it, key=, default=)` | Extremes, safe on empty | `max(xs, default=0)` |
+| `any` / `all` | Short-circuit tests | `all(x > 0 for x in xs)` |
+| `bisect.bisect_left(a, x)` | Binary search position, `O(log n)` | `bisect_left([1, 3, 5], 3)` gives `1` |
+| `bisect.insort(a, x)` | Insert keeping order, `O(n)` shift | `insort(a, 4)` |
+| `heapq.heappush/heappop` | Priority queue, `O(log n)` | `heappush(h, (prio, item))` |
+| `heapq.nsmallest(n, it)` | Top-n without full sort | `nsmallest(2, [5, 1, 4, 2])` gives `[1, 2]` |
+| `collections.deque(maxlen=n)` | Ring buffer | `deque([1, 2, 3], maxlen=3)` |
+| `collections.Counter` | Multiset arithmetic | `Counter("aab") + Counter("bcc")` |
+| `collections.ChainMap` | Layered lookups, no copying | `ChainMap(cli, env, defaults)["port"]` |
+| `collections.namedtuple` | Lightweight record | `P = namedtuple("P", "x y")` |
+| `itertools.pairwise(it)` | Overlapping pairs (3.10+) | `list(pairwise("abc"))` gives `[('a', 'b'), ('b', 'c')]` |
+| `itertools.batched(it, n)` | Chunks (3.12+) | `list(batched(range(5), 2))` |
+| `copy.deepcopy(x)` | Recursive copy | `deepcopy(config)` |
+| `array.array(code, it)` | Compact typed numbers | `array("d", [1.0, 2.0])` |
+
+```python
+from collections import Counter, deque, ChainMap
+print(Counter("aab") + Counter("bcc"))        # Counter({'a': 2, 'b': 2, 'c': 2})
+print(Counter("aab").total())                 # 3  (3.10+)
+buf = deque([1, 2, 3], maxlen=3)
+buf.append(4)
+print(buf)                                    # deque([2, 3, 4], maxlen=3)
+buf.rotate(1)
+print(buf)                                    # deque([4, 2, 3], maxlen=3)
+print(ChainMap({"a": 1}, {"a": 2, "b": 3})["a"])   # 1  first mapping wins
+```
+
+### Slicing, unpacking and edge cases
+
+Slices never raise `IndexError` for out-of-range bounds, and slice assignment can resize a list:
+
+```python
+a = [1, 2, 3, 4, 5]
+print(a[10:], a[-100:2])      # [] [1, 2]
+a[1:3] = [9]                  # replace two items by one
+print(a)                      # [1, 9, 4, 5]
+a = [1, 2, 3, 4, 5]
+a[::2] = [0, 0, 0]            # extended slices must match in length
+print(a)                      # [0, 2, 0, 4, 0]
+del a[::2]
+print(a)                      # [2, 4]
+first, *middle, last = range(5)
+print(first, middle, last)    # 0 [1, 2, 3] 4
+(a1, b1), c1 = (1, 2), 3      # nested unpacking
+```
+
+Puzzles worth memorising:
+
+```python
+t = ([1], 2)
+try:
+    t[0] += [3]
+except TypeError as e:
+    print(e)        # 'tuple' object does not support item assignment
+print(t)            # ([1, 3], 2)  the list was mutated BEFORE the assignment failed
+
+print(sorted(["b", "A", "c"], key=str.lower))   # ['A', 'b', 'c']
+print(sorted([3, 1, 2], reverse=True) == [3, 2, 1])
+try:
+    sorted([1, None])
+except TypeError as e:
+    print(e)        # '<' not supported between instances of 'NoneType' and 'int'
+
+x = [1, 2, 3, 4]
+for item in x:
+    if item % 2 == 0:
+        x.remove(item)
+print(x)            # [1, 3]  the iterator skipped an element; build a new list instead
+
+print([n for n in range(3)], "n" in dir())   # [0, 1, 2] False  loop variable did not leak
+```
+
+`+=` on a tuple element works in two steps (read, `__iadd__` in place, then store back), which is why the list changes even though the store fails. Python 3.12 inlined comprehensions (PEP 709), making them noticeably faster, while still keeping the isolated-scope behaviour. The walrus operator lets you reuse a computed value: `[y for x in data if (y := f(x)) is not None]`.
+
+### Complexity: beyond the cheat sheet
+
+| Operation | Cost | Note |
+|---|---|---|
+| `list.sort()` on already sorted data | `O(n)` | Timsort detects runs |
+| `list.remove(x)`, `list.index(x)` | `O(n)` | Linear scan with `==` |
+| `a + b` for lists | `O(len(a) + len(b))` | New list; repeated `+` in a loop is quadratic |
+| `list.extend(b)` | `O(len(b))` | Amortized |
+| `dict.update(other)` | `O(len(other))` | |
+| `set1 & set2` | `O(min(len1, len2))` | Iterates the smaller one |
+| `deque[i]` in the middle | `O(n)` | Linked blocks, not an array |
+| `heapq.heapify(xs)` | `O(n)` | Cheaper than n pushes |
+| `bisect.insort` | `O(log n)` search, `O(n)` shift | Fine for small lists only |
+
+### Idiomatic versus non-idiomatic
+
+```python
+# Non-idiomatic
+result = []
+for i in range(len(names)):
+    result.append((i, names[i].upper()))
+if key in d.keys():
+    ...
+for k in d.keys():
+    ...
+count = {}
+for w in words:
+    if w in count:
+        count[w] += 1
+    else:
+        count[w] = 1
+
+# Idiomatic
+result = [(i, n.upper()) for i, n in enumerate(names)]
+if key in d:
+    ...
+for k in d:
+    ...
+count = Counter(words)
+```
+
+### Version notes
+
+- **3.9**: `dict | dict`, builtin generics (`list[int]`), `str.removeprefix`.
+- **3.10**: `zip(strict=True)`, `itertools.pairwise`, `match` statement for structural pattern matching on lists, tuples and dicts.
+- **3.12**: `itertools.batched`, inlined comprehensions.
+- **3.13/3.14**: free-threaded builds make built-in containers thread-safe at the operation level through per-object locks, but compound check-then-act sequences still need your own lock; `batched(..., strict=True)` arrived in 3.13.
+
+### Senior interview angles
+
+- "Why is dict lookup `O(1)` on average and what is the worst case?" Hash collisions; adversarial keys give `O(n)`, which is why string hashing is randomized per process (`PYTHONHASHSEED`).
+- "Why can't a list be a dict key, and what would break?" Mutation would change the hash after insertion and strand the entry.
+- "How do you remove duplicates while preserving order?" `list(dict.fromkeys(items))`.
+- "Design an LRU cache." `OrderedDict.move_to_end` or `functools.lru_cache`; know that a plain dict plus `deque` is `O(n)` on reorder.
+- "Top-k of a stream of a billion items?" A bounded min-heap of size k, `O(n log k)` time and `O(k)` memory.
+
 ## Key points
 - Lists are dynamic arrays: fast append and index, slow front insertion and membership.
 - Tuples are immutable records, hashable when their items are, and support unpacking.
@@ -199,3 +393,17 @@ Q: Which structure gives O(1) insertion and removal at both ends?
 - [x] `collections.deque`
 
 Why: A deque is a double-ended queue, while list front operations shift all elements.
+
+Q: What does `dict.fromkeys(range(3), [])` produce?
+- [ ] Three independent empty lists
+- [x] Three keys that all refer to the same single list object
+- [ ] A `TypeError`, because lists are unhashable
+
+Why: The default value is evaluated once and shared, so appending through one key changes every value.
+
+Q: Which expression removes duplicates from `items` while keeping first-seen order?
+- [ ] `list(set(items))`
+- [x] `list(dict.fromkeys(items))`
+- [ ] `sorted(items)`
+
+Why: Dict keys are unique and ordered by insertion, whereas a set does not guarantee order.

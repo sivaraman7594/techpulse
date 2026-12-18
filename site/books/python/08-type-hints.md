@@ -200,6 +200,215 @@ Adopt gradually: start with annotations on public functions, enable stricter fla
 - Annotating parameters with concrete `list` when `Sequence` or `Iterable` is enough.
 - Over-annotating local variables the checker can already infer.
 
+## Going deeper
+
+### Reading annotations at runtime
+
+Annotations live in `__annotations__`, and string (forward) references are resolved by `typing.get_type_hints`. `get_origin` and `get_args` take a generic apart, which is how Pydantic and FastAPI discover that a parameter is `list[int] | None`.
+
+```python
+from typing import get_type_hints, get_origin, get_args
+
+def f(a: int, b: "str" = "", *items: float) -> bool: ...
+
+print(f.__annotations__)
+# {'a': <class 'int'>, 'b': 'str', 'items': <class 'float'>, 'return': <class 'bool'>}
+print(get_type_hints(f)["b"])                  # <class 'str'>
+
+print(get_origin(list[int]), get_args(dict[str, int]))
+# <class 'list'> (<class 'str'>, <class 'int'>)
+print(get_args(int | None))                    # (<class 'int'>, <class 'NoneType'>)
+```
+
+Since 3.14, annotations are evaluated lazily, and the new `annotationlib.get_annotations(obj, format=...)` can return real objects, forward-reference stand-ins, or source strings, which makes libraries more robust against names that do not exist yet. Also in 3.14, `typing.Union[int, str]` and `int | str` produce the same kind of object, so code that inspects unions with `get_origin` should handle both spellings.
+
+### Variance: why `list[Dog]` is not a `list[Animal]`
+
+```python
+from collections.abc import Sequence
+
+class Animal: ...
+class Dog(Animal): ...
+
+def feed(animals: list[Animal]) -> None:
+    animals.append(Animal())          # legal for list[Animal]
+
+def count(animals: Sequence[Animal]) -> int:
+    return len(animals)
+
+dogs: list[Dog] = [Dog()]
+feed(dogs)    # mypy: Argument 1 to "feed" has incompatible type "list[Dog]"; expected "list[Animal]"
+count(dogs)   # fine: Sequence is read-only, hence covariant
+```
+
+`list` and `dict` values are **invariant** because they can be written to; read-only protocols (`Sequence`, `Mapping` values, `Iterable`) are **covariant**; consumers such as `Callable` parameters are **contravariant**. With PEP 695 syntax (`class Box[T]:`) the checker infers variance from how `T` is used, so you no longer declare `covariant=True` by hand.
+
+```mermaid
+flowchart TD
+    A["Parameter holds a collection"] --> B{"Only iterate once?"}
+    B -->|"yes"| C["Iterable"]
+    B -->|"no"| D{"Need len or indexing?"}
+    D -->|"yes"| E["Sequence"]
+    D -->|"no"| F{"Key lookup only?"}
+    F -->|"yes"| G["Mapping"]
+    F -->|"no, must mutate"| H["list, dict, MutableSequence"]
+```
+
+### Typed decorators with ParamSpec
+
+Without `ParamSpec`, decorating a function erases its signature in the checker's eyes. With it, the wrapper keeps the original parameters and return type:
+
+```python
+from collections.abc import Callable
+from functools import wraps
+
+def logged[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    @wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        print(f"calling {func.__name__}")
+        return func(*args, **kwargs)
+    return wrapper
+
+@logged
+def add(a: int, b: int = 0) -> int:
+    return a + b
+
+print(add(1, b=2))      # calling add
+                        # 3
+# add("x")              # mypy still reports: Argument 1 has incompatible type "str"
+```
+
+On Python before 3.12 write `P = ParamSpec("P")` and `R = TypeVar("R")` at module level. `Concatenate[Request, P]` describes decorators that inject a leading argument, which is exactly what dependency-style helpers do.
+
+### Reference table: typing constructs
+
+| Construct | Meaning | One-line sample |
+|---|---|---|
+| `Any` / `object` | Opt out / accept anything but use nothing | `def log(x: object) -> None` |
+| `Never`, `NoReturn` | Function never returns, or unreachable code | `def fail() -> NoReturn: raise SystemExit` |
+| `Literal["a", "b"]` | Exact values | `mode: Literal["r", "w"]` |
+| `Final`, `@final` | Constant or non-overridable | `MAX: Final = 10` |
+| `ClassVar[T]` | Class-level attribute | `registry: ClassVar[dict[str, int]]` |
+| `NewType` | Distinct type, zero runtime cost | `UserId = NewType("UserId", int)` |
+| `type X = ...` | Alias statement (3.12) | `type Json = dict[str, "Json"] \| list["Json"] \| str` |
+| `Self` | Return the instance's own class | `def with_x(self) -> Self` |
+| `TypeGuard` / `TypeIs` | User-defined narrowing (`TypeIs` in 3.13) | `def is_str(x: object) -> TypeIs[str]` |
+| `Required`, `NotRequired`, `ReadOnly` | TypedDict key rules (`ReadOnly` 3.13) | `id: ReadOnly[int]` |
+| `Unpack[TD]` | Type `**kwargs` from a TypedDict | `**opts: Unpack[Options]` |
+| `ParamSpec`, `Concatenate` | Signature-preserving wrappers | `Callable[P, R]` |
+| `TypeVarTuple` | Variadic generics | `def f[*Ts](*args: *Ts)` |
+| `assert_never` | Exhaustiveness check | `case _: assert_never(x)` |
+| `assert_type`, `reveal_type` | Test or print the inferred type | `reveal_type(x)` |
+| `TYPE_CHECKING` | Import only for the checker | `if TYPE_CHECKING: from m import U` |
+| `warnings.deprecated` (3.13) | Mark API deprecated, checkers warn too | `@deprecated("use g")` |
+| `cast(T, x)` | Assert a type without checking | `cast(int, value)` |
+
+```python
+from typing import Literal, NewType, TypeIs, assert_never
+
+UserId = NewType("UserId", int)
+uid = UserId(5)
+print(uid, type(uid))                # 5 <class 'int'>  zero runtime overhead
+
+def area(shape: Literal["circle", "square"], x: float) -> float:
+    match shape:
+        case "circle":
+            return 3.14159 * x * x
+        case "square":
+            return x * x
+        case _:
+            assert_never(shape)      # adding "triangle" to the Literal makes the checker fail here
+
+def is_str_list(v: list[object]) -> TypeIs[list[str]]:
+    return all(isinstance(i, str) for i in v)
+
+def shout(v: list[object]) -> list[str]:
+    if is_str_list(v):
+        return [s.upper() for s in v]     # narrowed to list[str] in this branch
+    return []
+```
+
+`TypeIs` narrows in both branches (the `else` branch knows the value is *not* that type), while the older `TypeGuard` only narrows the positive branch, so prefer `TypeIs` unless the guard is not a true subtype check.
+
+### Circular imports and forward references
+
+```python
+from __future__ import annotations      # annotations become strings (pre-3.14 workaround)
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:                       # never executed at runtime
+    from myapp.models import User
+
+def load(uid: int) -> User: ...         # no quotes needed, no runtime import
+```
+
+Caution: libraries that read annotations at runtime (Pydantic, FastAPI) must be able to resolve those names. A type imported only under `TYPE_CHECKING` cannot be resolved by `get_type_hints`, so FastAPI path-operation parameters and Pydantic fields need real imports.
+
+### Protocol details and `runtime_checkable` limits
+
+```python
+from typing import Protocol, runtime_checkable
+
+@runtime_checkable
+class SupportsClose(Protocol):
+    def close(self) -> None: ...
+
+class Wrong:
+    def close(self, force: bool) -> None: ...     # incompatible signature
+
+print(isinstance(Wrong(), SupportsClose))   # True: only method NAMES are checked at runtime
+
+class Handler(Protocol):                     # "callback protocol": types a callable precisely
+    def __call__(self, event: str, *, retries: int = ...) -> bool: ...
+```
+
+Use the runtime check for dispatch, never as validation; the static checker is what compares signatures. Python 3.13 added type-parameter defaults (PEP 696), so you can write `class Box[T = int]:` and an unparameterized `Box` means `Box[int]`.
+
+### Gradual typing in practice
+
+Typing is **gradual**: unannotated code is treated as `Any`, and errors only appear where annotated code meets annotated code. Typical mypy results look like this:
+
+```python
+def parse(s: str) -> int:
+    if s.isdigit():
+        return int(s)
+# error: Missing return statement  [return]
+
+def take(n: int) -> None: ...
+take("3")
+# error: Argument 1 to "take" has incompatible type "str"; expected "int"  [arg-type]
+```
+
+Useful flags, set in `[tool.mypy]`: `disallow_untyped_defs`, `warn_return_any`, `warn_unused_ignores`, `no_implicit_optional`. Use `# type: ignore[arg-type]` rather than a blanket ignore, and `reveal_type(x)` to ask the checker what it believes.
+
+### Idiomatic versus non-idiomatic
+
+| Non-idiomatic | Idiomatic |
+|---|---|
+| `Optional[str]`, `Union[int, str]`, `List[int]` | `str \| None`, `int \| str`, `list[int]` |
+| `def f(x: list) -> list:` | `def f(x: Sequence[int]) -> list[int]:` |
+| `x: Any` to silence an error | `object`, a Protocol, or `cast` with a comment |
+| `TypeVar("T")` plus `Generic[T]` on 3.12+ | `class Box[T]:` |
+| `dict` for fixed-shape records | `TypedDict`, dataclass or Pydantic model |
+| String constants `"asc"` / `"desc"` | `Literal["asc", "desc"]` or `StrEnum` |
+| Casting after every call | Fix the declared return type once |
+
+### Version notes
+
+- **3.9**: builtin generics (`list[int]`), `Annotated`. **3.10**: `X | Y`, `ParamSpec`, `TypeAlias`, `TypeGuard`.
+- **3.11**: `Self`, `LiteralString`, `Never`, `assert_never`, `Required`/`NotRequired`, `TypeVarTuple`.
+- **3.12**: PEP 695 syntax (`def f[T]`, `class C[T]`, `type X = ...`) with inferred variance, `@override`.
+- **3.13**: `TypeIs`, `ReadOnly`, `warnings.deprecated`, type parameter defaults.
+- **3.14**: deferred annotation evaluation (PEP 649/749) and `annotationlib`.
+
+### Senior interview angles
+
+- "Are type hints checked at runtime?" No; explain who reads them (checker, FastAPI, Pydantic, dataclasses).
+- "Why is `list[int]` not a subtype of `list[float]`?" Invariance; passing it would allow appending a float to a list of ints.
+- "`Any` versus `object`?" `Any` disables checking both ways; `object` is the top type and allows only operations every object supports.
+- "How do you type a decorator that preserves the signature?" `ParamSpec` and `Callable[P, R]`, as above.
+- "How would you introduce typing to a legacy codebase?" Annotate public boundaries first, enable `disallow_untyped_defs` per package, track an error baseline, and keep CI green throughout.
+
 ## Key points
 - Hints are ignored by CPython, but checkers and libraries like Pydantic and FastAPI read them.
 - Use `list[int]`, `dict[str, int]` and `X | None`; prefer abstract parameter types.
@@ -237,3 +446,17 @@ Q: What is the benefit of a `Protocol`?
 - [ ] It generates the class's `__init__`
 
 Why: Protocols provide structural typing, also called static duck typing.
+
+Q: Why does a type checker reject passing a `list[Dog]` where `list[Animal]` is expected?
+- [ ] Because `Dog` does not inherit from `Animal`
+- [x] Because `list` is invariant: the callee could append a non-`Dog` animal
+- [ ] Because lists cannot be generic
+
+Why: Mutable containers are invariant, whereas read-only types like `Sequence` are covariant and would be accepted.
+
+Q: What does `ParamSpec` let a decorator do?
+- [ ] Validate arguments at runtime
+- [x] Give the wrapper the same parameter types and return type as the wrapped function
+- [ ] Make the wrapped function asynchronous
+
+Why: `Callable[P, R]` carries the original signature through the decorator so callers stay fully type-checked.

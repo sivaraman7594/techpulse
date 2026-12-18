@@ -186,6 +186,249 @@ Measure before choosing: concurrency adds complexity, and a plain sequential pro
 - Using threads for CPU-bound Python on the default build and expecting speedups.
 - Mixing `asyncio.run()` calls inside code that already runs in a loop.
 
+## Going deeper
+
+### What the GIL does, precisely
+
+The interpreter asks the running thread to release the GIL every 5 ms (`sys.getswitchinterval()` returns `0.005`), and a thread also releases it voluntarily around blocking system calls. Switching can therefore occur between almost any two bytecodes, which is why unsynchronized read-modify-write code breaks:
+
+```python
+import dis
+
+def bump(box):
+    box["n"] += 1
+
+dis.dis(bump)
+# ... BINARY_SUBSCR (load box["n"]), LOAD_CONST 1, BINARY_OP +=, STORE_SUBSCR ...
+# A thread switch between the load and the store loses an update.
+```
+
+Single bytecode operations such as `list.append` or `dict[key] = value` are effectively atomic in the default build, but sequences of them are not, so "check then act" always needs a lock.
+
+```mermaid
+sequenceDiagram
+    participant T1 as "Thread 1"
+    participant G as "GIL"
+    participant T2 as "Thread 2"
+    T1->>G: "acquire"
+    T1->>T1: "run bytecode"
+    T1->>G: "release on blocking I/O"
+    T2->>G: "acquire"
+    T2->>T2: "run bytecode"
+    T1->>G: "I/O finished, request GIL"
+    G-->>T1: "granted when T2 releases or the switch interval expires"
+```
+
+### Reference table: threading and futures
+
+| Tool | Purpose | One-line sample |
+|---|---|---|
+| `threading.Lock` | Mutual exclusion | `with lock: counter += 1` |
+| `threading.RLock` | Re-entrant lock for the same thread | recursive methods that lock |
+| `threading.Event` | One-shot signal | `stop = Event(); stop.wait(1.0)` |
+| `threading.Condition` | Wait for a state change | `with cond: cond.wait_for(pred)` |
+| `threading.Semaphore(n)` | Limit concurrent access | `with sem:` around a connection |
+| `threading.Barrier(n)` | Rendezvous point | `barrier.wait()` |
+| `threading.local()` | Per-thread storage | `local.conn = connect()` |
+| `queue.Queue(maxsize)` | Thread-safe FIFO with back-pressure | `q.put(x)` blocks when full |
+| `Executor.submit(f, *a)` | Returns a `Future` | `fut = pool.submit(f, 1)` |
+| `as_completed(futs)` | Iterate as results finish | `for f in as_completed(futs):` |
+| `Future.result(timeout)` | Value or re-raised exception | `fut.result(timeout=2)` |
+| `multiprocessing.shared_memory` | Share buffers without pickling | `SharedMemory(create=True, size=1024)` |
+
+A producer/consumer pair, with a sentinel to stop, shows back-pressure through a bounded queue:
+
+```python
+import queue, threading
+
+q = queue.Queue(maxsize=2)           # producer blocks when 2 items are waiting
+DONE = object()
+
+def producer():
+    for i in range(4):
+        q.put(i)
+    q.put(DONE)
+
+def consumer():
+    while (item := q.get()) is not DONE:
+        print("got", item)
+
+t1, t2 = threading.Thread(target=producer), threading.Thread(target=consumer)
+t1.start(); t2.start(); t1.join(); t2.join()
+# got 0
+# got 1
+# got 2
+# got 3
+```
+
+Futures carry exceptions across the thread boundary, so handle them where you collect results:
+
+```python
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+def work(n):
+    time.sleep(n / 10)
+    if n == 3:
+        raise ValueError("bad 3")
+    return n
+
+with ThreadPoolExecutor() as pool:
+    futs = {pool.submit(work, n): n for n in (3, 1, 2)}
+    for f in as_completed(futs):
+        try:
+            print(futs[f], f.result())
+        except ValueError as e:
+            print(futs[f], "failed:", e)
+# 1 1
+# 2 2
+# 3 failed: bad 3
+```
+
+**Deadlock** needs a cycle: thread A holds lock 1 and wants lock 2 while B holds 2 and wants 1. Prevent it by always acquiring locks in one global order, using timeouts (`lock.acquire(timeout=1)`), or avoiding shared locks through queues.
+
+### Processes: start methods and costs
+
+| Start method | Default on | How it works | Caveat |
+|---|---|---|---|
+| `spawn` | Windows, macOS | Fresh interpreter imports your module | Needs the `__main__` guard, picklable targets |
+| `fork` | Linux before 3.14 | Copies the parent process | Unsafe with threads; deprecated warning in 3.12+ when threads exist |
+| `forkserver` | Linux from 3.14 | A clean helper process forks workers | Slightly slower start |
+
+Pass big data through `shared_memory` or memory-mapped files rather than pickling it for every task; use `chunksize` in `pool.map` to reduce per-item overhead; and remember that returning huge results also costs a pickle round trip.
+
+### asyncio behaviours you must know
+
+```python
+import asyncio
+
+async def a():
+    print("a1"); await asyncio.sleep(0); print("a2")
+
+async def b():
+    print("b1"); await asyncio.sleep(0); print("b2")
+
+async def main():
+    await asyncio.gather(a(), b())      # a1 b1 a2 b2: sleep(0) yields to the loop
+
+asyncio.run(main())
+```
+
+`gather` preserves argument order in its results. By default the first exception propagates (other awaitables keep running); `return_exceptions=True` returns them as values:
+
+```python
+async def ok():
+    await asyncio.sleep(0.01); return "ok"
+
+async def boom():
+    await asyncio.sleep(0.02); raise ValueError("x")
+
+async def main():
+    print(await asyncio.gather(ok(), boom(), return_exceptions=True))
+    # ['ok', ValueError('x')]
+
+asyncio.run(main())
+```
+
+**Cancellation** is delivered as `CancelledError` at the next `await`. Clean up, then **re-raise**; swallowing it breaks timeouts and `TaskGroup`:
+
+```python
+async def worker():
+    try:
+        await asyncio.sleep(10)
+    except asyncio.CancelledError:
+        print("cleaning up")
+        raise
+
+async def main():
+    t = asyncio.create_task(worker())
+    await asyncio.sleep(0.01)
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        print("cancelled", t.cancelled())
+    # cleaning up
+    # cancelled True
+
+asyncio.run(main())
+```
+
+More puzzles:
+
+```python
+async def one():
+    return 1
+
+async def main():
+    c = one()
+    print(await c)                # 1
+    try:
+        await c
+    except RuntimeError as e:
+        print(e)                  # cannot reuse already awaited coroutine
+
+# asyncio.run(main()) called inside a running loop (a notebook, or a callback):
+# RuntimeError: asyncio.run() cannot be called from a running event loop
+```
+
+Bound concurrency with a semaphore so a thousand tasks do not open a thousand sockets, and give producers back-pressure with a bounded `asyncio.Queue` (3.13 adds `Queue.shutdown()` for clean termination):
+
+```python
+async def fetch_all(urls, limit=10):
+    sem = asyncio.Semaphore(limit)
+    async def one(u):
+        async with sem:
+            await asyncio.sleep(0.01)      # stands in for an HTTP call
+            return u.upper()
+    async with asyncio.TaskGroup() as tg:
+        tasks = [tg.create_task(one(u)) for u in urls]
+    return [t.result() for t in tasks]
+
+print(asyncio.run(fetch_all(["a", "b", "c"])))   # ['A', 'B', 'C']
+```
+
+Request-scoped data (a request ID) should use `contextvars.ContextVar`, which each task inherits and can change without affecting siblings, unlike a global or `threading.local`. Turn on `asyncio.run(main(), debug=True)` to log slow callbacks that block the loop, and in 3.14 inspect live tasks with `python -m asyncio ps PID` or `pstree PID`. A faster loop (uvloop) is an optional drop-in on Linux and macOS.
+
+### Choosing and measuring
+
+| Workload | Default build | Free-threaded build |
+|---|---|---|
+| 10,000 concurrent sockets | asyncio | asyncio |
+| 20 blocking DB calls | Threads | Threads |
+| CPU-bound pure Python | `ProcessPoolExecutor` | Threads can scale; measure |
+| CPU-bound with NumPy | Threads often fine (C code releases the GIL) | Threads |
+| Isolation or crash containment | Processes | Processes |
+
+Always measure with `time.perf_counter()` over realistic data; a thread pool of size 5 on a task that takes 2 ms may be slower than a plain loop because of coordination overhead.
+
+### Idiomatic versus non-idiomatic
+
+| Non-idiomatic | Idiomatic |
+|---|---|
+| Manual `Thread` objects and shared lists | `ThreadPoolExecutor` and `Future` results |
+| `time.sleep` in `async def` | `await asyncio.sleep` or `to_thread` |
+| `asyncio.create_task(f())` and discard it | Keep the reference, or use `TaskGroup` |
+| `asyncio.wait_for` wrapped around everything | `async with asyncio.timeout(...)` scope |
+| Catch `Exception` and swallow `CancelledError` | Let cancellation propagate |
+| `global` counters with locks everywhere | Queues or immutable messages |
+| Creating a new `ProcessPoolExecutor` per call | One pool, reused |
+
+### Version notes
+
+- **3.9**: `asyncio.to_thread`. **3.11**: `TaskGroup`, `asyncio.timeout`, `ExceptionGroup`, `asyncio.Runner`.
+- **3.12**: eager task factory (`asyncio.eager_task_factory`) lets coroutines that finish without suspending skip the scheduling cost; `fork` with live threads warns.
+- **3.13**: experimental free-threaded build, `asyncio.Queue.shutdown`.
+- **3.14**: supported free-threaded build, `concurrent.interpreters` and `InterpreterPoolExecutor` for isolated subinterpreters with their own GIL, forkserver default on Linux, and asyncio task introspection tools.
+
+### Senior interview angles
+
+- "How does `await` work internally?" Coroutines are generator-like frames; `await` suspends the frame and returns control to the loop, which resumes it when the future completes.
+- "Threads or asyncio for 5,000 slow HTTP calls?" asyncio: memory per task is a few KB against roughly 8 MB of reserved stack per thread (virtual), and no lock bugs for simple flows.
+- "What are the four conditions for deadlock?" Mutual exclusion, hold and wait, no preemption, circular wait; break any one.
+- "Is the GIL going away?" Optional free-threaded builds exist; libraries must be audited and lock-free assumptions revisited.
+- "How do you apply back-pressure?" Bounded queues, semaphores, and rejecting or slowing producers rather than buffering without limit.
+
 ## Key points
 - Concurrency overlaps waiting; parallelism uses several cores at once.
 - The GIL lets one thread run bytecode at a time, but is released during blocking I/O.
@@ -224,3 +467,17 @@ Q: Why is `time.sleep(5)` inside an `async def` handler harmful?
 - [ ] It cancels the task
 
 Why: The loop is single-threaded, so a blocking call stops every task until it returns.
+
+Q: What should a coroutine do after catching `asyncio.CancelledError` to run cleanup code?
+- [ ] Swallow it and return normally
+- [x] Re-raise it once cleanup is done
+- [ ] Convert it to `TimeoutError`
+
+Why: Swallowing cancellation breaks timeouts and TaskGroups, which rely on the exception propagating.
+
+Q: Which prevents deadlock between two threads that each need locks A and B?
+- [ ] Taking the locks in a different order in each thread
+- [x] Always acquiring the locks in the same global order
+- [ ] Using more threads
+
+Why: A consistent lock order removes the circular wait that deadlock requires.

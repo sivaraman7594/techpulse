@@ -280,6 +280,199 @@ A session holds its connection only while a transaction is active, but a request
 - Forgetting the connection arithmetic across workers and replicas.
 - Running a sync driver inside `async def` endpoints.
 
+## Going deeper
+
+### A complete async CRUD service with keyset pagination and optimistic concurrency
+
+This runs on SQLite as written; to target SQL Server change only `DATABASE_URL` (shown later). A `version` column implements optimistic concurrency, which maps onto SQL Server's `rowversion` in production.
+
+```python
+# catalog.py
+from collections.abc import AsyncIterator
+from decimal import Decimal
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import Numeric, String, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+DATABASE_URL = "sqlite+aiosqlite:///./catalog.db"
+engine = create_async_engine(DATABASE_URL, pool_pre_ping=True)
+Session = async_sessionmaker(engine, expire_on_commit=False)
+
+
+class Base(DeclarativeBase): ...
+
+
+class Product(Base):
+    __tablename__ = "products"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sku: Mapped[str] = mapped_column(String(32), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    version: Mapped[int] = mapped_column(default=1)
+
+
+class ProductIn(BaseModel):
+    sku: str = Field(min_length=3, max_length=32)
+    name: str
+    price: Decimal = Field(gt=0, decimal_places=2)
+
+
+class ProductOut(ProductIn):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    version: int
+
+
+async def get_session() -> AsyncIterator[AsyncSession]:
+    async with Session() as s:
+        yield s
+
+
+Db = Annotated[AsyncSession, Depends(get_session)]
+app = FastAPI()
+
+
+@app.on_event("startup")   # kept short for the demo; prefer lifespan in real code
+async def init() -> None:
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+
+@app.post("/products", response_model=ProductOut, status_code=201)
+async def create(body: ProductIn, db: Db):
+    p = Product(**body.model_dump())
+    db.add(p)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "SKU already exists")
+    return p
+
+
+@app.get("/products", response_model=list[ProductOut])
+async def page(db: Db, after: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(le=100)] = 20):
+    stmt = select(Product).where(Product.id > after).order_by(Product.id).limit(limit)
+    return (await db.scalars(stmt)).all()
+
+
+@app.put("/products/{pid}", response_model=ProductOut)
+async def replace(pid: int, body: ProductIn, db: Db, response: Response,
+                  if_match: Annotated[int, Header()]):
+    result = await db.execute(
+        update(Product).where(Product.id == pid, Product.version == if_match)
+        .values(**body.model_dump(), version=Product.version + 1)
+    )
+    if result.rowcount == 0:
+        exists = await db.get(Product, pid)
+        raise HTTPException(404 if exists is None else 412,
+                            "Not found" if exists is None else "Version mismatch")
+    await db.commit()
+    return await db.get(Product, pid, populate_existing=True)
+```
+
+```bash
+curl -s -X POST localhost:8000/products -H "Content-Type: application/json" \
+  -d '{"sku":"KB-100","name":"Keyboard","price":"49.90"}'
+# {"sku":"KB-100","name":"Keyboard","price":"49.90","id":1,"version":1}
+
+curl -s -X PUT localhost:8000/products/1 -H "If-Match: 7" -H "Content-Type: application/json" \
+  -d '{"sku":"KB-100","name":"Keyboard v2","price":"54.00"}'
+# 412 {"detail":"Version mismatch"}
+```
+
+Duplicate `sku` returns `409`. Keyset paging (`?after=20`) costs the same on page 10,000 as on page 1, whereas `OFFSET 200000` makes SQL Server read and discard 200,000 rows.
+
+### Reference: SQLAlchemy 2.0 calls you will use
+
+| API | One-line usage |
+|---|---|
+| `select(M).where(...).order_by(...)` | Build a query; execute with `await session.scalars(stmt)` |
+| `session.get(M, pk, populate_existing=True)` | Primary key lookup via identity map; force refresh |
+| `session.add_all([...])`, `await session.flush()` | Stage objects; send SQL without committing (gets identities) |
+| `insert(M).values([...])`, `update(M)`, `delete(M)` | Bulk statements that bypass per-object tracking |
+| `selectinload`, `joinedload`, `contains_eager` | Eager relationship loading strategies |
+| `session.begin()` / `begin_nested()` | Transaction block / SAVEPOINT |
+| `await session.refresh(obj)` | Reload an object's columns |
+| `with_for_update(skip_locked=True)` | Row locks (`UPDLOCK, READPAST` on SQL Server) for queue-like tables |
+| `engine.execution_options(isolation_level="SNAPSHOT")` | Per-engine or per-connection isolation |
+| `await conn.run_sync(Base.metadata.create_all)` | Run sync-only DDL helpers inside an async connection |
+| `event.listens_for(engine.sync_engine, "do_connect")` | Hook to inject tokens or tweak connection args |
+
+### How it works internally
+
+An `AsyncSession` is a thin proxy over a normal `Session`. Every awaited method calls `greenlet_spawn`, which runs the synchronous ORM code in a greenlet and switches back to the event loop whenever the driver would block (`await_only`). That is why lazy loading fails: attribute access happens outside any `greenlet_spawn`, so there is no way to suspend, producing `MissingGreenlet`. `await session.run_sync(fn)` lets you run sync-style ORM code intentionally inside that bridge.
+
+The Unit of Work tracks objects in the identity map. On `flush` it topologically sorts pending inserts, updates, and deletes by foreign-key dependencies and emits batched statements; `commit` flushes then commits the DBAPI transaction. SQLAlchemy "autobegin"s a transaction on first use, so a session that only read data still holds a connection until `close()` or `rollback()`, which is why the context manager in `get_session` matters. The pool uses a `QueuePool`; `pool_pre_ping` issues a lightweight `SELECT 1` (or ODBC ping) when checking a connection out.
+
+```mermaid
+flowchart TD
+    Call["await session.execute(stmt)"] --> GS["greenlet_spawn"]
+    GS --> Sync["Sync ORM code runs"]
+    Sync --> Drv["Async driver call"]
+    Drv --> Sw["Greenlet switches back to loop"]
+    Sw --> Db[("Database")]
+    Db --> Sw
+    Sw --> Sync
+    Sync --> Res["Result returned to coroutine"]
+```
+
+### Production recipes
+
+- **SQL Server with Entra token auth (no password)**:
+
+```python
+import struct
+
+from azure.identity import DefaultAzureCredential
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import create_async_engine
+
+cred = DefaultAzureCredential()
+engine = create_async_engine(
+    "mssql+aioodbc:///?odbc_connect=Driver%3D%7BODBC+Driver+18+for+SQL+Server%7D%3B"
+    "Server%3Dtcp%3Amysrv.database.windows.net%2C1433%3BDatabase%3Dappdb%3BEncrypt%3Dyes",
+    pool_pre_ping=True, pool_recycle=1800,
+)
+
+
+@event.listens_for(engine.sync_engine, "do_connect")
+def inject_token(dialect, conn_rec, cargs, cparams):
+    token = cred.get_token("https://database.windows.net/.default").token.encode("utf-16-le")
+    cparams["attrs_before"] = {1256: struct.pack(f"<I{len(token)}s", len(token), token)}   # SQL_COPT_SS_ACCESS_TOKEN
+```
+
+Tokens last about an hour, so keep `pool_recycle` well below that; each new physical connection fetches a fresh one.
+- **Transient fault retry**: Azure SQL returns error codes 40613, 40197, 40501, 49918, and deadlock 1205. Wrap idempotent units of work in a retry helper (for example `tenacity` with `wait_exponential_jitter`) that catches `sqlalchemy.exc.OperationalError` and checks `exc.orig.args[0]` against that set.
+- **Isolation**: enable `READ_COMMITTED_SNAPSHOT` on the database so readers stop blocking writers; use `SNAPSHOT` explicitly only for long reports.
+- **Read replicas**: create a second engine pointing at the readable secondary (`ApplicationIntent=ReadOnly`) and expose a `ReadSessionDep` for query-only endpoints.
+- **Redis cache-aside**: check Redis for `product:{id}` JSON before querying; invalidate (or bump a version key) in the same service method that commits the write.
+- **Alembic in CI/CD**: run `alembic upgrade head` as a pipeline job or an init container with a migration-only identity (DDL rights), while the app identity holds only data read/write.
+
+### Common errors and fixes
+
+| Message | Cause | Fix |
+|---|---|---|
+| `sqlalchemy.exc.MissingGreenlet: greenlet_spawn has not been called` | Lazy load or expired attribute accessed in async code | Eager load, `expire_on_commit=False`, or `await session.refresh(obj)` |
+| `InterfaceError: ('IM002', ... Data source name not found and no default driver specified)` | ODBC Driver 18 not installed in the image | Install `msodbcsql18` and `unixodbc` in the Dockerfile |
+| `OperationalError: ... SSL Provider: certificate verify failed` | Driver 18 encrypts by default; self-signed dev cert | Use a trusted cert; for local dev only `TrustServerCertificate=yes` |
+| `QueuePool limit of size 10 overflow 5 reached, connection timed out` | Sessions held open too long or leaked | Shorten transactions, close sessions via the dependency, size the pool |
+| `StatementError: ... A transaction is already begun` / `InvalidRequestError: This session is in 'prepared' state` | Mixed autobegin and explicit `begin()` calls | Use one style per unit of work |
+| `ProgrammingError: Invalid usage of the option NEXT in the FETCH statement` | `OFFSET/FETCH` without `ORDER BY` | Add `order_by` |
+| `DetachedInstanceError` | Accessing unloaded attributes after the session closed | Load what the response needs before returning |
+
+### Senior interview angles
+
+- **N+1 detection**: turn on `echo=True` or the `sqlalchemy.engine` logger and count statements per request; fix with `selectinload` (one extra `IN` query) versus `joinedload` (one wide join, good for many-to-one).
+- **Async versus sync SQLAlchemy**: aioodbc still uses threads internally, so async brings little throughput gain on SQL Server compared with sync under the threadpool; choose it for consistency with other async I/O, not for speed.
+- **Isolation and locking**: explain `READ COMMITTED SNAPSHOT`, lost updates, and how `If-Match` plus a version column returns `412` instead of silently overwriting.
+- **Repository versus plain session**: SQLAlchemy's Session already implements Unit of Work and identity map; a repository earns its keep only when it hides non-trivial queries or enables fast unit tests.
+
 ## Key points
 - Engine is created once per process; sessions are created per request and are never shared.
 - SQLAlchemy 2.0 uses `select()`, `Mapped`, and `mapped_column` with `session.execute` or `session.scalars`.
@@ -314,3 +507,15 @@ Q: Which tool applies versioned schema changes to a SQLAlchemy database?
 - [x] Alembic
 - [ ] Pydantic
 Why: Alembic records and applies migrations in order, with upgrade and downgrade support.
+
+Q: Why is keyset pagination (`WHERE id > :last ORDER BY id LIMIT n`) preferred over large OFFSET values?
+- [ ] It returns rows in random order
+- [x] Its cost stays constant per page, while OFFSET makes the database read and discard all skipped rows
+- [ ] It removes the need for an index
+Why: A seek on an indexed key avoids scanning the skipped rows, so deep pages stay fast.
+
+Q: What internal mechanism lets AsyncSession reuse synchronous ORM code, and why does lazy loading break it?
+- [ ] A background thread pool; lazy loads are too slow
+- [x] greenlet_spawn bridges sync code to awaits; attribute access outside it cannot suspend, so MissingGreenlet is raised
+- [ ] A separate async ORM; lazy loading is not implemented
+Why: Awaited session methods run ORM code in a greenlet that can switch to the loop, but plain attribute access has no such bridge.

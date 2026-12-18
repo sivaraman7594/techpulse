@@ -245,6 +245,229 @@ Because the key is the function object, always import the very same callable use
 - Creating circular dependencies; FastAPI cannot resolve a cycle.
 - Using a blocking call in an `async def` dependency.
 
+## Going deeper
+
+### A layered example: settings, session, repository, service
+
+Real applications chain several dependencies so endpoints receive a ready-made service. The file below is runnable with SQLite (swap the URL for SQL Server later) and shows factory dependencies, a repository, and a service built from them.
+
+```python
+# app.py
+from collections.abc import AsyncIterator
+from functools import lru_cache
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from pydantic import BaseModel
+from pydantic_settings import BaseSettings
+from sqlalchemy import String, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Settings(BaseSettings):
+    database_url: str = "sqlite+aiosqlite:///./demo.db"
+    max_page: int = 50
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+class Base(DeclarativeBase): ...
+
+
+class Note(Base):
+    __tablename__ = "notes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    text: Mapped[str] = mapped_column(String(200))
+
+
+class NoteOut(BaseModel):
+    id: int
+    text: str
+    model_config = {"from_attributes": True}
+
+
+async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
+    async with request.app.state.sessions() as session:   # factory built in lifespan
+        yield session
+
+
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+
+class NoteRepo:
+    def __init__(self, session: SessionDep):
+        self.session = session
+
+    async def add(self, text: str) -> Note:
+        note = Note(text=text)
+        self.session.add(note)
+        await self.session.flush()          # assigns the primary key
+        return note
+
+    async def list(self, limit: int) -> list[Note]:
+        return list((await self.session.scalars(select(Note).limit(limit))).all())
+
+
+class NoteService:
+    def __init__(self, repo: Annotated[NoteRepo, Depends()],
+                 settings: Annotated[Settings, Depends(get_settings)]):
+        self.repo, self.settings = repo, settings
+
+    async def create(self, text: str) -> Note:
+        if not text.strip():
+            raise HTTPException(422, "text must not be blank")
+        return await self.repo.add(text.strip())
+
+
+ServiceDep = Annotated[NoteService, Depends()]
+
+
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    engine = create_async_engine(get_settings().database_url)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
+    yield
+    await engine.dispose()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.post("/notes", response_model=NoteOut, status_code=201)
+async def create(body: dict[str, str], svc: ServiceDep, session: SessionDep):
+    note = await svc.create(body.get("text", ""))
+    await session.commit()                  # explicit commit before the response is built
+    return note
+
+
+@app.get("/notes", response_model=list[NoteOut])
+async def list_notes(svc: ServiceDep):
+    return await svc.repo.list(svc.settings.max_page)
+```
+
+`session: SessionDep` in the endpoint and inside `NoteRepo` is the same dependency, so both receive the **same** `AsyncSession` thanks to per-request caching; this is what makes a unit-of-work spanning several classes work. A class dependency with `Depends()` and no argument uses the annotation as the callable.
+
+```bash
+curl -s -X POST localhost:8000/notes -H "Content-Type: application/json" -d '{"text":"buy milk"}'
+# {"id":1,"text":"buy milk"}
+curl -s localhost:8000/notes
+# [{"id":1,"text":"buy milk"}]
+```
+
+### A parameterized dependency factory and a test with overrides
+
+```python
+# permissions.py
+from typing import Annotated, Callable
+
+from fastapi import Depends, Header, HTTPException
+
+
+def require_scope(scope: str) -> Callable[..., str]:
+    async def checker(x_scopes: Annotated[str, Header()] = "") -> str:
+        if scope not in x_scopes.split():
+            raise HTTPException(403, f"missing scope: {scope}")
+        return scope
+    return checker
+
+
+# usage: @app.get("/x", dependencies=[Depends(require_scope("reports:read"))])
+```
+
+```python
+# test_notes.py
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app import app, get_settings, Settings
+
+
+@pytest.fixture
+def override_settings():
+    app.dependency_overrides[get_settings] = lambda: Settings(database_url="sqlite+aiosqlite:///:memory:", max_page=1)
+    yield
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.anyio
+async def test_page_limit(override_settings):
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+            for t in ("a", "b"):
+                await c.post("/notes", json={"text": t})
+            assert len((await c.get("/notes")).json()) == 1
+```
+
+A factory returns a *new function object per call*, so each `Depends(require_scope("x"))` is an independent dependency and cache entry. If you want to override such a dependency in a test you must keep a reference to that exact function object.
+
+### Reference: dependency-related APIs
+
+| API | One-line usage |
+|---|---|
+| `Depends(fn, use_cache=False)` | Call again even if already resolved in this request |
+| `Depends()` (no arg) | Use the annotated class as the callable |
+| `Security(fn, scopes=[...])` | Like `Depends` but records OAuth2 scopes for `SecurityScopes` and OpenAPI |
+| `SecurityScopes` | Dependency parameter that collects every scope required down the graph |
+| `fastapi.Request` / `WebSocket` / `BackgroundTasks` / `Response` | Special parameters injected without `Depends` |
+| `app.dependency_overrides` | `dict[callable, callable]`; replacement gets its own sub-dependencies resolved |
+| `contextlib.asynccontextmanager` | Alternative way to write reusable resource scopes inside a dependency |
+| `Annotated[T, Depends(f)]` | Reusable alias so signatures stay short |
+
+### How it works internally
+
+At decoration time `get_dependant` builds a `Dependant` dataclass tree: each node has the `call`, lists of path/query/header/cookie/body parameters, and `dependencies` (child nodes). At request time `solve_dependencies` walks that tree recursively. For each child it computes a cache key `(call, tuple(sorted(oauth_scopes)))`, returns the cached value if present, otherwise runs the callable. Generator and async-generator callables are wrapped with `contextmanager_in_threadpool` or `asynccontextmanager` and **entered on an `AsyncExitStack`** stored in the request scope; when the request finishes, FastAPI closes that stack, which resumes each generator after its `yield` in reverse order. Plain `def` callables are executed with `run_in_threadpool`; `async def` are awaited. Errors raised by parameter validation inside the tree are collected, not raised immediately, so a single 422 can report problems from several dependencies at once.
+
+```mermaid
+flowchart TD
+    Req["Request"] --> Solve["solve_dependencies(dependant)"]
+    Solve --> Key{"cache key already resolved?"}
+    Key -->|"yes"| Reuse["Reuse value"]
+    Key -->|"no"| Kind{"callable kind"}
+    Kind -->|"async def"| A["await call"]
+    Kind -->|"def"| T["run in threadpool"]
+    Kind -->|"generator"| G["enter on AsyncExitStack"]
+    A --> Store["store in cache"]
+    T --> Store
+    G --> Store
+    Store --> Endpoint["call endpoint"]
+    Endpoint --> Exit["close exit stack in reverse order"]
+```
+
+### Production recipes
+
+- **SQL Server**: engine URL `mssql+aioodbc://user:pass@host/db?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=no`, created once in `lifespan`; `pool_size=10, max_overflow=5, pool_pre_ping=True, pool_recycle=1800` to survive Azure SQL idle disconnects.
+- **Azure managed identity**: a dependency (or the engine's `do_connect` event) that obtains a token with `DefaultAzureCredential` and passes it through `attrs_before={1256: token_struct}`, so no password lives in settings.
+- **Redis**: `async def get_redis(request: Request) -> Redis: return request.app.state.redis`; the client owns its pool, so the dependency just returns it (no `yield` needed).
+- **Per-request context**: set a `contextvars.ContextVar` (tenant id, correlation id) inside a dependency to make it visible to logging filters and deep service code without threading parameters.
+- **Commit strategy**: commit inside the endpoint or service (explicit unit of work). Committing after `yield` runs after the response body may be streamed, so a failed commit cannot return an error status.
+
+### Common errors and fixes
+
+| Message | Cause | Fix |
+|---|---|---|
+| `fastapi.exceptions.FastAPIError: Invalid args for response field! ... Pydantic field` | A dependency class or `AsyncSession` ended up as a body/response field because `Depends` was missing | Wrap with `Annotated[..., Depends(...)]` |
+| `TypeError: get_db() missing 1 required positional argument` | Called a dependency function manually | Never call it; let FastAPI inject it |
+| `RuntimeError: Task ... attached to a different loop` | Engine or client created at import time, used under another loop (tests) | Create inside lifespan or per-test fixture |
+| `sqlalchemy.exc.MissingGreenlet` | Lazy load in async session after commit | `selectinload`, `expire_on_commit=False`, or fetch explicitly |
+| Override has no effect | Overrode a different function object (re-imported module, factory result) | Import the same callable; keep factory output in a variable |
+| `ExceptionGroup` / `anyio` errors from deep yield dependencies | Exception raised in teardown after the response started | Move fallible work before `yield` returns control |
+
+### Senior interview angles
+
+- **Depends versus a global object**: contrast testability, lifecycle, and request scoping; explain that FastAPI has no container, so `Depends` is a per-request resolver, not a singleton registry. Singletons live in `lifespan`/`app.state`.
+- **Why classes as dependencies?** The signature doubles as the parameter spec for OpenAPI, and the instance bundles related inputs.
+- **Where does the unit of work live?** The session dependency is request-scoped and shared via cache; discuss explicit commit versus commit-on-exit and error visibility.
+- **Thread safety**: `def` dependencies run in worker threads, so a shared mutable object they touch needs locking; `async` code is single-threaded but interleaves at every `await`.
+
 ## Key points
 - A dependency is any callable whose own parameters FastAPI resolves like endpoint parameters.
 - Sub-dependencies form a per-request graph; identical dependencies run once and are cached for that request.
@@ -279,3 +502,15 @@ Q: Which declaration runs a dependency for every route in a feature without inje
 - [x] `APIRouter(dependencies=[Depends(...)])`
 - [ ] `lru_cache`
 Why: Router-level dependencies run for each route and are ideal for authorization-style checks.
+
+Q: Why do an endpoint and a repository class that both declare `session: SessionDep` receive the same session in one request?
+- [ ] Because the session is a global singleton
+- [x] Because identical dependencies are cached per request, keyed by callable and scopes
+- [ ] Because FastAPI copies the session between them
+Why: solve_dependencies reuses the cached result for the same cache key within a single request.
+
+Q: A test overrides a dependency created by a factory call such as `Depends(require_scope("x"))`, but the override is ignored. Why?
+- [ ] Factories cannot be overridden
+- [x] The factory returns a new function each call, so the override key is a different object
+- [ ] Overrides only work for async dependencies
+Why: dependency_overrides is keyed by the exact callable object, so keep a reference to the function the route actually uses.

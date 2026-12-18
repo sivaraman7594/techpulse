@@ -311,6 +311,161 @@ To attach a completely separate ASGI app (an admin UI, a static site), use `app.
 - Forgetting `python-multipart`, which produces a startup error for form routes.
 - Putting a trailing-slash mismatch in URLs; FastAPI redirects `/items` to `/items/` with a 307 when the route was declared with a slash, which some clients mishandle.
 
+## Going deeper
+
+### A complete paginated, filtered endpoint with reusable types
+
+This single file combines reusable `Annotated` aliases, a query-parameter model, a `Response` header, and a generic page envelope. It is runnable as-is with `fastapi dev orders.py`.
+
+```python
+# orders.py
+from datetime import date
+from typing import Annotated, Generic, Literal, TypeVar
+
+from fastapi import APIRouter, FastAPI, HTTPException, Path, Query, Response
+from pydantic import BaseModel, Field
+
+T = TypeVar("T")
+OrderId = Annotated[int, Path(ge=1, description="Order primary key")]
+
+
+class Filters(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    limit: int = Field(20, ge=1, le=100)
+    offset: int = Field(0, ge=0)
+    status: Literal["new", "paid", "shipped"] | None = None
+    placed_after: date | None = None
+
+
+class Order(BaseModel):
+    id: int
+    customer: str
+    status: Literal["new", "paid", "shipped"]
+    placed: date
+
+
+class Page(BaseModel, Generic[T]):
+    total: int
+    items: list[T]
+
+
+DB = [
+    Order(id=i, customer=f"cust-{i % 3}", status=s, placed=date(2026, 1, i))
+    for i, s in enumerate(["new", "paid", "shipped", "paid", "new"], start=1)
+]
+
+router = APIRouter(prefix="/orders", tags=["orders"])
+
+
+@router.get("", response_model=Page[Order])
+async def list_orders(f: Annotated[Filters, Query()], response: Response):
+    rows = [o for o in DB if (f.status is None or o.status == f.status)
+            and (f.placed_after is None or o.placed > f.placed_after)]
+    response.headers["X-Total-Count"] = str(len(rows))
+    return Page[Order](total=len(rows), items=rows[f.offset : f.offset + f.limit])
+
+
+@router.get("/{order_id}", response_model=Order)
+async def get_order(order_id: OrderId):
+    for o in DB:
+        if o.id == order_id:
+            return o
+    raise HTTPException(404, "Order not found")
+
+
+app = FastAPI()
+app.include_router(router, prefix="/v1")
+```
+
+```bash
+curl -s "http://127.0.0.1:8000/v1/orders?status=paid&limit=1"
+```
+
+```json
+{"total": 2, "items": [{"id": 2, "customer": "cust-2", "status": "paid", "placed": "2026-01-02"}]}
+```
+
+```bash
+curl -s "http://127.0.0.1:8000/v1/orders?limit=500&colour=red"
+```
+
+```json
+{"detail": [
+  {"type": "less_than_equal", "loc": ["query", "limit"], "msg": "Input should be less than or equal to 100", "input": "500", "ctx": {"le": 100}},
+  {"type": "extra_forbidden", "loc": ["query", "colour"], "msg": "Extra inputs are not permitted", "input": "red"}
+]}
+```
+
+The same checks from Python with `httpx`:
+
+```python
+import httpx
+
+r = httpx.get("http://127.0.0.1:8000/v1/orders", params={"status": "new", "offset": 1})
+print(r.status_code, r.headers["x-total-count"], r.json()["items"])   # 200 2 [{'id': 5, ...}]
+```
+
+### Reference: parameter and routing APIs
+
+| API | Use |
+|---|---|
+| `Path(ge=, le=, pattern=)` | Constrain a path segment; always required |
+| `Query(alias=, deprecated=, include_in_schema=)` | Rename (`item-query`), deprecate, or hide a query parameter |
+| `Header(convert_underscores=False)` | Read a header whose name contains real underscores |
+| `Body(embed=True, examples=[...])` | Wrap a single body model in a key; add schema examples |
+| `Form()` / `File()` / `UploadFile` | `multipart/form-data` and `application/x-www-form-urlencoded` input |
+| `Response` / `JSONResponse` / `ORJSONResponse` | Set headers and status, or return a fully custom response |
+| `RedirectResponse(url, status_code=303)` | Redirect after a POST |
+| `StreamingResponse(async_gen, media_type=)` | Send large or incremental bodies without buffering |
+| `FileResponse(path, filename=)` | Serve a file with range and content-disposition support |
+| `APIRouter(prefix, tags, dependencies, responses, route_class)` | Group routes; `route_class` swaps the `APIRoute` implementation |
+| `app.add_api_route(path, fn, methods=[...])` | Register a route imperatively |
+| `app.url_path_for("name", **params)` / `request.url_for` | Reverse routing by endpoint name |
+
+### How it works internally
+
+Path templates are compiled by `starlette.routing.compile_path` into a regex such as `^/orders/(?P<order_id>[0-9]+)$` when a convertor is declared (`{order_id:int}`); plain `{order_id}` uses the `str` convertor `[^/]+`. FastAPI always converts the matched string through the annotation again with Pydantic, so `{order_id}` plus `int` yields a 422 for `abc` rather than a 404. If you declare `{order_id:int}` in the template, Starlette itself refuses to match `abc` and the response is a 404, which is sometimes the better contract.
+
+`include_router` does not nest routers at runtime. It iterates the child router's routes and calls `add_api_route` on the parent with the combined prefix, tags, dependencies and responses, producing new `APIRoute` objects. Consequences: routes added to a child router after `include_router` was called are silently missing, and a router-level dependency is simply prepended to each route's dependency list.
+
+Parameter classification happens in `analyze_param`: if the annotation has `Depends` metadata it becomes a sub-dependency; if it has a `FieldInfo` (`Query`, `Header`, ...) that decides the source; otherwise the name is looked up in the path template; scalar types fall to query; and anything else (a `BaseModel`, `dict`, `list` without `Query`) is body. When the endpoint ends up with more than one body field FastAPI automatically embeds them under their names.
+
+### Production recipes
+
+- **Versioned routers**: `app.include_router(v1.router, prefix="/v1")` and `v2` side by side; keep shared business logic in services so versions differ only in schemas. Mark retired routes `deprecated=True` and add a `Sunset` header via a router dependency.
+- **Large uploads to Azure Blob Storage**: stream rather than `await doc.read()`. Read chunks (`while chunk := await doc.read(1024 * 1024)`) and call `blob_client.stage_block` from `azure.storage.blob.aio`; enforce a size limit at the reverse proxy (`client_max_body_size` in nginx, request size limit in Application Gateway) because FastAPI itself imposes none.
+- **Downloads**: return `StreamingResponse` from an async generator that pulls from Blob Storage so memory stays flat, and set `Content-Disposition` for the filename.
+- **Cache headers**: for read-heavy lookups add `response.headers["Cache-Control"] = "public, max-age=60"` and an `ETag`; Azure Front Door honors them.
+- **Custom route class** for cross-cutting behavior (gzip request bodies, timing) without middleware: subclass `APIRoute`, override `get_route_handler`, and pass `route_class=` to the router.
+
+### Common errors and fixes
+
+| Symptom or message | Cause | Fix |
+|---|---|---|
+| `RuntimeError: Form data requires "python-multipart" to be installed` | Form or File parameter without the package | `pip install python-multipart` |
+| `AssertionError: Path parameter {id} must be required` (older) / `Path parameters cannot have default values` | Gave a path param a default | Remove the default |
+| `422 {"type":"model_attributes_type","loc":["body"]}` | Body is not a JSON object (a list or form data was sent) | Send `application/json` with an object, or change the annotation to `list[Model]` |
+| `405 Method Not Allowed` with an `Allow` header | Path fits, method does not | Check the decorator verb; add `OPTIONS` handling via CORS middleware |
+| Query list arrives as one string | Sent `tag=a,b` instead of repeating | Repeat the key, or parse a comma-separated string yourself |
+| `Non-body parameters cannot use Body` style startup error with a `dict` in GET | Complex type on a GET without a source | Wrap in `Query()` as a model or use POST |
+
+### Senior interview angles
+
+- **Query model versus many parameters**: models make pagination reusable and allow `extra="forbid"`, but the OpenAPI output flattens into individual parameters, so clients see no difference.
+- **Why 422 and not 400?** FastAPI follows semantic validation status (`Unprocessable Entity`); you can remap it with a `RequestValidationError` handler if your contract demands 400.
+- **Offset versus keyset pagination**: offset is simple but scans and skips rows (O(offset) on SQL Server with `OFFSET ... FETCH`); keyset (`WHERE id > :last ORDER BY id`) stays constant. Expose a `next_cursor` for large tables.
+- **Route order problems in production**: explain Starlette's first-match rule and how `{id:int}` convertors reduce collisions.
+
+```mermaid
+flowchart TD
+    Req["GET /v1/orders/abc"] --> Match["Route.matches against compiled regex"]
+    Match -->|"template uses str convertor"| Pyd["Pydantic int validation fails"]
+    Pyd --> R422["422 response"]
+    Match -->|"template uses int convertor"| None["Match.NONE"]
+    None --> R404["404 response"]
+```
+
 ## Key points
 - Parameter source is inferred from the name (path) and annotation (query, body) or declared with `Path`, `Query`, `Header`, `Cookie`, `Body`, `Form`, `File`.
 - `Annotated[type, Query(...)]` is the modern style and keeps real Python defaults.
@@ -345,3 +500,15 @@ Q: What does `dependencies=[Depends(...)]` on an APIRouter do?
 - [ ] Adds the dependency's return value to every function signature
 - [x] Runs the dependency for every route in the router
 Why: Router-level dependencies execute for each route, making them ideal for shared authentication.
+
+Q: A route is declared as `/orders/{order_id:int}` and the client calls `/orders/abc`. What is returned?
+- [ ] 422 with a Pydantic error for order_id
+- [x] 404, because the int convertor makes the path pattern not match at all
+- [ ] 500, because the convertor raises
+Why: Starlette's compiled regex for the int convertor rejects "abc" before FastAPI validation runs, so no route matches.
+
+Q: What happens to routes added to a child `APIRouter` after `parent.include_router(child)` has been called?
+- [ ] They are picked up automatically at request time
+- [x] They are not registered on the parent, because include_router copies the routes at call time
+- [ ] FastAPI raises an error at startup
+Why: include_router iterates the child's current routes and re-adds them to the parent, so later additions are missed.

@@ -276,6 +276,207 @@ schemathesis run http://localhost:8000/openapi.json --checks all --max-examples 
 - Relying exclusively on SQLite for an app that runs on SQL Server.
 - Hitting real third-party services in unit tests.
 
+## Going deeper
+
+### Testing code that calls other services: MockTransport and an overridable client
+
+The chapter overrides the database and user. Outbound HTTP needs the same seam. Expose the `httpx.AsyncClient` through a dependency, then swap its transport in tests with `httpx.MockTransport`, so no network is touched and no extra library is needed.
+
+```python
+# app/main.py
+from typing import Annotated
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException
+
+app = FastAPI()
+
+
+def get_rates_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(base_url="https://rates.example.com", timeout=3)
+
+
+Rates = Annotated[httpx.AsyncClient, Depends(get_rates_client)]
+
+
+@app.get("/convert")
+async def convert(amount: float, to: str, rates: Rates):
+    try:
+        r = await rates.get("/v1/latest", params={"symbol": to})
+        r.raise_for_status()
+    except httpx.TimeoutException:
+        raise HTTPException(504, "rates service timed out")
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, f"rates service returned {exc.response.status_code}")
+    return {"amount": amount, "to": to, "result": round(amount * r.json()["rate"], 2)}
+```
+
+```python
+# tests/test_convert.py
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app, get_rates_client
+
+
+def override_with(handler):
+    def factory() -> httpx.AsyncClient:
+        return httpx.AsyncClient(base_url="https://rates.example.com", transport=httpx.MockTransport(handler))
+    app.dependency_overrides[get_rates_client] = factory
+
+
+@pytest.fixture(autouse=True)
+def reset():
+    yield
+    app.dependency_overrides.clear()
+
+
+def test_happy_path():
+    override_with(lambda req: httpx.Response(200, json={"rate": 1.1}))
+    r = TestClient(app).get("/convert", params={"amount": 10, "to": "EUR"})
+    assert r.status_code == 200 and r.json() == {"amount": 10.0, "to": "EUR", "result": 11.0}
+
+
+def test_upstream_timeout_maps_to_504():
+    def boom(req):
+        raise httpx.ReadTimeout("slow", request=req)
+    override_with(boom)
+    assert TestClient(app).get("/convert", params={"amount": 1, "to": "EUR"}).status_code == 504
+
+
+@pytest.mark.parametrize("status,expected", [(500, 502), (429, 502), (404, 502)])
+def test_upstream_errors_map_to_502(status, expected):
+    override_with(lambda req: httpx.Response(status))
+    assert TestClient(app).get("/convert", params={"amount": 1, "to": "EUR"}).status_code == expected
+```
+
+Testing the failure modes of a dependency (timeouts, 5xx, malformed JSON) is where API tests earn their keep, because those paths are almost never exercised manually. The same technique works with `respx` (`respx.mock` routes) if you prefer a declarative style.
+
+### A reusable conftest with factories, auth tokens, and time control
+
+```python
+# tests/conftest.py
+import itertools
+from datetime import datetime, timedelta, timezone
+
+import jwt
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.settings import get_settings, Settings
+
+_ids = itertools.count(1)
+
+
+@pytest.fixture(scope="session")
+def settings() -> Settings:
+    return Settings(database_url="sqlite+aiosqlite:///:memory:", jwt_secret="test-secret", environment="test")
+
+
+@pytest.fixture
+def client(settings):
+    app.dependency_overrides[get_settings] = lambda: settings
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def make_token(settings):
+    def _make(sub="u1", scopes=("items:read",), minutes=15) -> str:
+        now = datetime.now(timezone.utc)
+        claims = {"sub": sub, "scope": " ".join(scopes), "type": "access", "iat": now,
+                  "exp": now + timedelta(minutes=minutes)}
+        return jwt.encode(claims, settings.jwt_secret.get_secret_value(), algorithm="HS256")
+    return _make
+
+
+@pytest.fixture
+def auth(make_token):
+    return lambda **kw: {"Authorization": f"Bearer {make_token(**kw)}"}
+
+
+def order_payload(**over) -> dict:           # factory, not a fixed fixture
+    base = {"id": next(_ids), "sku": "KB-100", "qty": 1}
+    return base | over
+```
+
+```python
+def test_expired_token_is_rejected(client, auth):
+    r = client.get("/items", headers=auth(minutes=-1))
+    assert r.status_code == 401 and r.headers["www-authenticate"].startswith("Bearer")
+
+
+def test_missing_scope_is_forbidden(client, auth):
+    r = client.post("/items", headers=auth(scopes=("items:read",)), json={})
+    assert r.status_code == 403
+```
+
+Generating real signed tokens in these tests proves the full security wiring (algorithm pinning, expiry, scopes) rather than only the business logic that sits behind an overridden user.
+
+### Reference: testing APIs
+
+| API | One-line usage |
+|---|---|
+| `TestClient(app, raise_server_exceptions=False)` | Get a 500 response instead of a raised exception |
+| `client.websocket_connect("/ws")` | Context manager for WebSocket tests (`send_json`, `receive_json`) |
+| `client.stream("GET", url)` | Consume streaming and SSE responses incrementally |
+| `httpx.ASGITransport(app=app, raise_app_exceptions=False)` | In-process transport for async clients |
+| `asgi_lifespan.LifespanManager(app)` | Run lifespan around an `AsyncClient` |
+| `httpx.MockTransport(handler)` | Fake outbound HTTP at the transport layer |
+| `pytest.mark.anyio` / `asyncio_mode = "auto"` | Run async tests without per-test decorators |
+| `monkeypatch.setenv` / `setattr` | Change environment or module attributes for one test |
+| `time_machine.travel("2026-03-01 12:00", tick=False)` | Freeze time for token expiry and scheduling tests |
+| `caplog` | Assert on log records, for example that a secret was redacted |
+| `pytest --cov=app --cov-fail-under=85` | Coverage gate in CI |
+| `schemathesis run` / `st.from_dict` | Fuzz endpoints against the OpenAPI schema |
+
+### How it works internally
+
+`TestClient` subclasses `httpx.Client` and plugs in `_TestClientTransport`, which converts each request to an ASGI `scope`, then runs the app through `anyio.from_thread.start_blocking_portal`. The portal is a background thread with its own event loop; this is why `async def` endpoints work in sync tests, and why objects created in the test thread (an `AsyncEngine`, an `AsyncClient`) can be bound to a different loop than the app uses, producing `attached to a different loop` errors. With `with TestClient(app)`, the portal stays alive for the whole block, so lifespan startup runs once and a single loop serves all calls, matching production.
+
+`httpx.AsyncClient(transport=ASGITransport(app))` instead runs the app in the **test's** loop, so async fixtures and the app share it. It builds the scope, drives `receive` with the request body, and collects `send` events into a response; unlike a server it does not run lifespan, does not stream the body incrementally for the client, and does not enforce timeouts.
+
+```mermaid
+flowchart LR
+    T["Sync test"] --> TC["TestClient"]
+    TC --> P["Blocking portal thread with loop"]
+    P --> A["ASGI app"]
+    T2["Async test"] --> AC["AsyncClient with ASGITransport"]
+    AC --> L["Test event loop"]
+    L --> A
+```
+
+### Production recipes
+
+- **SQL Server in CI**: use the `mcr.microsoft.com/mssql/server:2022-latest` container (`ACCEPT_EULA=Y`, `MSSQL_SA_PASSWORD`), started once per pipeline run via Testcontainers (`testcontainers.mssql.SqlServerContainer`) or an Azure DevOps/GitHub Actions service container. Run `alembic upgrade head` in a session fixture, then isolate each test with a savepoint-based rollback as in this chapter. Expect 15 to 30 seconds of startup, so keep it session-scoped.
+- **Redis**: use `fakeredis.aioredis.FakeRedis` for unit-level tests and a real `redis:7` service container for the integration tier, because Lua scripts, pub/sub, and eviction behavior differ in fakes.
+- **Azure SDK clients**: wrap `BlobServiceClient` behind your own interface and inject a fake; for integration use the Azurite emulator container.
+- **Pipeline layout**: stage 1 `ruff` + `mypy` + unit and API tests with SQLite (under a minute); stage 2 integration tests with containers; stage 3 schemathesis and OpenAPI diff; stage 4 smoke tests against the deployed slot before swapping.
+- **Parallelism**: `pytest-xdist -n auto` requires one database (or schema) per worker, for example suffixing the database name with `worker_id`.
+
+### Common errors and fixes
+
+| Message | Cause | Fix |
+|---|---|---|
+| `RuntimeError: Task ... got Future ... attached to a different loop` | Async resource created in one loop, used in another | Create it inside the same loop (async fixture) and set `asyncio_default_fixture_loop_scope` consistently |
+| `fixture 'client' not found` / `async def functions are not natively supported` | Missing plugin or mode | Install `pytest-asyncio` and set `asyncio_mode = "auto"` |
+| `sqlite3.OperationalError: no such table` | In-memory SQLite gives each connection its own database | Use `StaticPool` or a shared-cache URI |
+| `AssertionError: assert 307 == 200` | Trailing-slash redirect followed by TestClient | Request the exact declared path |
+| `httpx.ConnectError` in a test | An outbound call was not mocked | Add a `MockTransport` override; block sockets with `pytest-socket` |
+| Override works alone but not in the suite | Another test failed to clear `dependency_overrides` | Use an autouse fixture that always clears |
+| `DeprecationWarning: The 'app' shortcut is now deprecated` | `AsyncClient(app=app)` in newer httpx | Use `transport=ASGITransport(app=app)` |
+
+### Senior interview angles
+
+- **What do you mock?** Only at process boundaries you do not own (HTTP, queues, clocks); mocking your own repositories hides integration bugs, so keep a few tests that go through real SQL.
+- **Test pyramid trade-offs**: why API tests with in-memory fakes are fast but can miss dialect issues, and how a containerized tier closes that gap.
+- **Flaky tests**: shared global state (`ITEMS` dict, `dependency_overrides`), time, ordering, and event-loop leakage are the usual causes; show the fixtures that remove each.
+- **Contract testing**: producer-side snapshot diffs versus consumer-driven Pact; which catches a removed field versus a changed semantic.
+- **Mutation and property testing**: mention `mutmut` to check test strength and Hypothesis for validators with many edge cases.
+
 ## Key points
 - Because FastAPI is ASGI, tests call the app in-process without network sockets.
 - `TestClient` is the simple default; use it as a context manager to run lifespan.
@@ -310,3 +511,15 @@ Q: Which technique detects accidental breaking changes to the API's public inter
 - [x] Snapshotting and diffing the OpenAPI schema
 - [ ] Using more fixtures
 Why: Comparing generated schemas reveals removed fields, changed types, and new required inputs.
+
+Q: How can you test your code's handling of an upstream service timing out without any network access?
+- [ ] Call the real service with a tiny timeout
+- [x] Inject an httpx client with MockTransport whose handler raises httpx.ReadTimeout
+- [ ] Lower the OpenAPI schema timeout
+Why: A mocked transport simulates failure modes deterministically at the HTTP boundary while the rest of the code runs for real.
+
+Q: Why can a sync `TestClient` test hit "attached to a different loop" errors with an async engine created in the test?
+- [ ] TestClient is not ASGI
+- [x] TestClient runs the app on a separate portal thread with its own event loop, so loop-bound objects cross loops
+- [ ] Async engines cannot be reused after a commit
+Why: Async resources are bound to the loop they were created in, and TestClient's background loop differs from the test thread's.

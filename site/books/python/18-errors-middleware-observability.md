@@ -306,6 +306,208 @@ OTel propagates context with the W3C `traceparent` header, and the trace ID can 
 - Logging passwords, tokens, or full payloads.
 - Forgetting to forward the correlation ID to downstream calls.
 
+## Going deeper
+
+### One file that wires errors, metrics, health, and redacted logging
+
+The chapter showed the pieces separately. This runnable module combines a pure ASGI request-metrics middleware (Prometheus), liveness and readiness probes, a sanitized validation handler, and a logging filter that redacts secrets. `pip install fastapi prometheus-client`.
+
+```python
+# obs_app.py
+import logging
+import re
+import time
+import uuid
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+REQUESTS = Counter("http_requests_total", "Requests", ["method", "route", "status"])
+LATENCY = Histogram("http_request_seconds", "Latency", ["method", "route"],
+                    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5))
+SECRET = re.compile(r"(?i)(authorization|password|token)(\"?[:=]\s*\"?)([^\s\",]+)")
+
+
+class Redact(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = SECRET.sub(r"\1\2***", record.getMessage())
+        record.args = ()
+        return True
+
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logging.getLogger().addFilter(Redact())
+log = logging.getLogger("api")
+
+
+class Metrics:
+    """Pure ASGI middleware: no BaseHTTPMiddleware task or stream overhead."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        start, status = time.perf_counter(), 500
+
+        async def wrapped(message):
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, wrapped)
+        finally:
+            route = scope.get("route")                       # set by the router after matching
+            path = getattr(route, "path", "unmatched")        # template, not raw URL: bounded cardinality
+            REQUESTS.labels(scope["method"], path, str(status)).inc()
+            LATENCY.labels(scope["method"], path).observe(time.perf_counter() - start)
+
+
+READY = {"db": False}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    READY["db"] = True            # pretend the pool warmed up
+    yield
+    READY["db"] = False
+
+
+app = FastAPI(lifespan=lifespan)
+app.add_middleware(Metrics)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation(request: Request, exc: RequestValidationError):
+    errors = [{"field": ".".join(map(str, e["loc"][1:])), "message": e["msg"]} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"code": "validation_failed", "errors": errors})
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    return JSONResponse(status_code=exc.status_code, content={"code": f"http_{exc.status_code}", "message": exc.detail})
+
+
+@app.exception_handler(Exception)
+async def crash(request: Request, exc: Exception):
+    ref = uuid.uuid4().hex[:12]
+    log.exception("unhandled error ref=%s path=%s", ref, request.url.path)
+    return JSONResponse(status_code=500, content={"code": "internal_error", "reference": ref})
+
+
+@app.get("/health/live", include_in_schema=False)
+async def live():
+    return {"status": "alive"}
+
+
+@app.get("/health/ready", include_in_schema=False)
+async def ready(response: Response):
+    if not all(READY.values()):
+        response.status_code = 503
+    return {"checks": READY}
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+class Pay(BaseModel):
+    amount: float = Field(gt=0)
+
+
+@app.post("/pay")
+async def pay(p: Pay):
+    if p.amount > 1000:
+        raise RuntimeError("gateway exploded token=abc123")
+    return {"ok": True}
+```
+
+```bash
+curl -s -X POST localhost:8000/pay -H "Content-Type: application/json" -d '{"amount":-5}'
+# {"code":"validation_failed","errors":[{"field":"amount","message":"Input should be greater than 0"}]}
+
+curl -s -X POST localhost:8000/pay -H "Content-Type: application/json" -d '{"amount":5000}'
+# {"code":"internal_error","reference":"9be41c07a2d4"}     (log line shows token=***)
+
+curl -s localhost:8000/metrics | grep http_requests_total
+# http_requests_total{method="POST",route="/pay",status="422"} 1.0
+# http_requests_total{method="POST",route="/pay",status="500"} 1.0
+```
+
+Labelling by route template (`/orders/{id}`) instead of the raw path is essential: raw paths create unbounded label cardinality and can take down a Prometheus server.
+
+### Reference: error and observability APIs
+
+| API | One-line usage |
+|---|---|
+| `HTTPException(status_code, detail, headers)` | Raise an HTTP error; `detail` can be any JSON-serializable value |
+| `@app.exception_handler(ExcOrStatusCode)` | Register for a class or an integer status such as `404` |
+| `RequestValidationError.errors()` / `.body` | Structured Pydantic errors and the raw body |
+| `fastapi.exception_handlers.request_validation_exception_handler` | Call the default handler from your own to extend it |
+| `app.add_middleware(cls, **kw)` | Add class-based ASGI middleware; last added is outermost |
+| `scope["route"]`, `scope["path_params"]` | Matched route info available to pure ASGI middleware after routing |
+| `request.state` | Per-request namespace shared by middleware and endpoints |
+| `logging.config.dictConfig` | Declarative handler, formatter, and filter setup |
+| `trace.get_current_span().get_span_context().trace_id` | Read the active trace id for log correlation |
+| `span.record_exception(exc)`, `span.set_status(...)` | Attach failures to a trace |
+| `configure_azure_monitor(connection_string=...)` | One-call Application Insights exporter |
+
+### How it works internally
+
+`Starlette.build_middleware_stack()` produces a list `[ServerErrorMiddleware, *user_middleware, ExceptionMiddleware]` and wraps them around `app.router`. Handlers for `Exception` (or `500`) are attached to the **outer** `ServerErrorMiddleware`, which means the response they produce does not pass through your own middleware (for example CORS), and the exception is re-raised afterwards so the server still logs it. All other handlers live in the **inner** `ExceptionMiddleware`, so their responses do travel back through your middleware. This is the reason CORS headers go missing on 500 responses and the standard fix is to catch the error in your own innermost layer or ensure CORS wraps everything.
+
+`BaseHTTPMiddleware.__call__` runs the downstream app in a separate task and exposes its output through an anyio memory object stream, which is why `ContextVar` values set inside endpoints are not visible after `call_next` returns in the middleware, and why the response body is pumped through an extra hop. A pure ASGI wrapper just calls `self.app(scope, receive, send_wrapper)`, so there is no task and no buffer.
+
+```mermaid
+flowchart TD
+    Req["Request"] --> SEM["ServerErrorMiddleware (handles Exception and 500)"]
+    SEM --> UM["Your middleware stack"]
+    UM --> EM["ExceptionMiddleware (HTTPException, validation, custom)"]
+    EM --> Rt["Router and endpoint"]
+    Rt -->|"raises HTTPException"| EM
+    Rt -->|"raises Exception"| SEM
+    EM --> UM
+    UM --> SEM
+    SEM --> Resp["Response"]
+```
+
+### Production recipes
+
+- **Azure Monitor / Application Insights**: `from azure.monitor.opentelemetry import configure_azure_monitor; configure_azure_monitor()` before creating the app, with `APPLICATIONINSIGHTS_CONNECTION_STRING` set as an App Service setting. It instruments FastAPI, httpx, requests, and `logging`, so `log.exception` becomes an exception telemetry item linked to the request. Set `OTEL_TRACES_SAMPLER=parentbased_traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.1` to sample.
+- **Kusto query** to find slow routes: `requests | where timestamp > ago(1h) | summarize p95=percentile(duration,95), n=count() by name | order by p95 desc`.
+- **Health probes**: Azure App Service health check path `/health/ready`; Kubernetes or Container Apps liveness hits `/health/live` (process up) and readiness hits `/health/ready` (dependencies reachable). Never make liveness depend on the database, or a database outage restarts every replica.
+- **Redis for error budgets**: increment a per-route 5xx counter in Redis with a TTL to drive circuit breakers or alerts when Prometheus is not available.
+- **Alerting**: alert on symptom SLOs (error rate above 1 percent for 5 minutes, p95 above 800 ms), not on CPU alone.
+- **PII**: configure the redaction filter for log records and use `exc.errors()` without the `input` field before logging validation failures.
+
+### Common errors and fixes
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `TypeError: Object of type bytes is not JSON serializable` inside the 422 handler | Returned `exc.errors()` that contains bytes input | Build your own list of `loc`/`msg`/`type` as shown |
+| Custom `HTTPException` handler never fires for 404 on unknown paths | Registered FastAPI's `HTTPException` only | Register `starlette.exceptions.HTTPException` |
+| `RuntimeError: No response returned.` from `BaseHTTPMiddleware` | Client disconnected while the middleware waited | Use pure ASGI middleware, or ignore on disconnect |
+| `ValueError: ... Unexpected ASGI message 'http.response.start' sent, after response already completed` | Middleware or handler sent a second start message | Send exactly one response; inspect `send_wrapper` logic |
+| Duplicate log lines | Both root handler and `uvicorn` handlers emit | Clear `uvicorn.access` handlers or set `propagate=False` |
+| Prometheus memory growth | Labels contain raw paths or user ids | Label by route template and bounded enums |
+| CORS error masking a real 500 in the browser | Error response lacks CORS headers (see internals) | Fix the exception, and make sure CORS is outermost |
+
+### Senior interview angles
+
+- **Where do you convert errors?** Domain exceptions in services, mapped once at the edge; infrastructure exceptions (timeouts, deadlocks) translated to 503 with `Retry-After` so clients can back off.
+- **Logs, metrics, traces**: explain what question each answers (what happened, how often or how slow, where did the time go) and how a shared `trace_id` links them.
+- **RED and USE**: Rate, Errors, Duration for request-driven services; Utilization, Saturation, Errors for resources such as pools and queues. Pool saturation (waiting for a connection) is a leading indicator.
+- **Why not `try/except` in every endpoint?** It duplicates mapping, hides failures behind 200s, and bypasses central logging.
+- **Cardinality and cost**: sampling strategy, excluding health checks, and why high-cardinality labels belong in traces and logs rather than metrics.
+
 ## Key points
 - Exception handlers translate exceptions to responses; register one for the Starlette `HTTPException` base class and for `RequestValidationError`.
 - Raise domain exceptions in services and map them to HTTP status codes at the edge.
@@ -340,3 +542,15 @@ Q: Which media type does RFC 9457 define for error bodies?
 - [x] application/problem+json
 - [ ] text/problem
 Why: Problem Details responses use application/problem+json.
+
+Q: Why do CORS headers sometimes go missing on a 500 response from FastAPI?
+- [ ] CORS middleware ignores POST requests
+- [x] The handler for unhandled Exception lives in the outermost ServerErrorMiddleware, so its response bypasses your middleware
+- [ ] Browsers strip headers from error responses
+Why: Responses built by the 500 handler are produced outside the user middleware stack, so they never gain CORS headers.
+
+Q: Why should Prometheus labels use the route template such as `/orders/{id}` instead of the raw path?
+- [ ] Templates are shorter to store
+- [x] Raw paths create unbounded label cardinality that exhausts the metrics server
+- [ ] Prometheus rejects paths with digits
+Why: Each distinct label value creates a new time series, so labels must come from a small, bounded set.

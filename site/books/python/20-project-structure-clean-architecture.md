@@ -325,6 +325,249 @@ Test pricing rules at millisecond speed with the fake, then cover SQL behavior i
 - A giant `utils.py` that every layer imports.
 - Services that import `HTTPException` or `Request`.
 
+## Going deeper
+
+### The missing core modules: database, errors, and config
+
+The feature example imports `core.database`, `core.errors`, and `core.config` without showing them. Here are working versions, so the orders feature runs end to end.
+
+```python
+# core/config.py
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="APP_", env_file=".env", extra="ignore")
+    app_name: str = "Orders API"
+    database_url: str = "sqlite+aiosqlite:///./orders.db"
+    pool_size: int = 10
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+```
+
+```python
+# core/database.py
+from collections.abc import AsyncIterator
+from typing import Annotated
+
+from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase
+
+from core.config import get_settings
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+_settings = get_settings()
+engine = create_async_engine(_settings.database_url, pool_pre_ping=True)
+SessionFactory = async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def get_session() -> AsyncIterator[AsyncSession]:
+    async with SessionFactory() as session:
+        yield session
+
+
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
+```
+
+```python
+# core/errors.py
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+
+class AppError(Exception):
+    status_code = 400
+    code = "app_error"
+
+
+class NotFoundError(AppError):
+    status_code, code = 404, "not_found"
+
+
+class ValidationFailed(AppError):
+    status_code, code = 422, "business_rule_violation"
+
+
+def register_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(AppError)
+    async def handle(request: Request, exc: AppError):
+        return JSONResponse(status_code=exc.status_code, content={"code": exc.code, "message": str(exc)})
+```
+
+```bash
+curl -s -X POST localhost:8000/orders/ -H "Content-Type: application/json" \
+  -d '{"customer_id":7,"sku":"A1","quantity":12}'
+# {"id":1,"customer_id":7,"sku":"A1","quantity":12,"total":"107.89"}      (12 x 9.99 x 0.90)
+
+curl -s -X POST localhost:8000/orders/ -H "Content-Type: application/json" \
+  -d '{"customer_id":7,"sku":"ZZ","quantity":1}'
+# {"code":"business_rule_violation","message":"Unknown SKU ZZ"}
+```
+
+### Unit of work, transactional outbox, and a service test with a fake
+
+When one use case writes to several repositories, or must publish an event only if the write succeeds, make the transaction boundary explicit and write the event to an **outbox table** in the same transaction. A separate relay publishes it (for example to Azure Service Bus), avoiding the classic "committed but message lost" dual-write bug.
+
+```python
+# core/uow.py
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from features.orders.repository import SqlOrderRepository
+from features.outbox.repository import SqlOutboxRepository
+
+
+class UnitOfWork:
+    def __init__(self, factory: async_sessionmaker[AsyncSession]):
+        self._factory = factory
+
+    async def __aenter__(self) -> "UnitOfWork":
+        self.session = self._factory()
+        self.orders = SqlOrderRepository(self.session)
+        self.outbox = SqlOutboxRepository(self.session)
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        if exc_type:
+            await self.session.rollback()
+        await self.session.close()
+
+    async def commit(self) -> None:
+        await self.session.commit()
+```
+
+```python
+# features/orders/use_cases.py
+async def place_order(uow, data):
+    async with uow:
+        order = build_order(data)             # pure function with the pricing rules
+        uow.orders.add(order)
+        await uow.session.flush()             # primary key assigned
+        uow.outbox.add("order.placed", {"order_id": order.id, "total": str(order.total)})
+        await uow.commit()                    # order and event commit atomically
+        return order
+```
+
+```python
+# tests/test_place_order.py
+import pytest
+
+from features.orders.use_cases import place_order
+
+
+class FakeOrders:
+    def __init__(self): self.rows = []
+    def add(self, o): o.id = len(self.rows) + 1; self.rows.append(o)
+
+
+class FakeOutbox:
+    def __init__(self): self.events = []
+    def add(self, topic, payload): self.events.append((topic, payload))
+
+
+class FakeSession:
+    async def flush(self): ...
+
+
+class FakeUow:
+    def __init__(self):
+        self.orders, self.outbox, self.session, self.committed = FakeOrders(), FakeOutbox(), FakeSession(), False
+    async def __aenter__(self): return self
+    async def __aexit__(self, *a): ...
+    async def commit(self): self.committed = True
+
+
+@pytest.mark.anyio
+async def test_bulk_discount_and_event():
+    uow = FakeUow()
+    order = await place_order(uow, type("D", (), {"customer_id": 1, "sku": "A1", "quantity": 10})())
+    assert str(order.total) == "89.91" and uow.committed
+    assert uow.outbox.events[0][0] == "order.placed"
+```
+
+### Reference: structure and tooling
+
+| Tool or construct | One-line usage |
+|---|---|
+| `typing.Protocol` | Structural interface: a class satisfies it by shape, no inheritance needed |
+| `abc.ABC` | Nominal interface; use when you want enforcement at instantiation |
+| `dataclass(frozen=True, slots=True)` | Immutable value objects in the domain layer |
+| `import-linter` (`lint-imports`) | Fail CI when a forbidden layer import appears |
+| `pydantic.TypeAdapter` | Convert ORM objects to DTOs without new classes |
+| `app.state` / `Depends` | Where singletons (engine) versus request-scoped objects (session, service) live |
+| `FastAPI(openapi_url=..., root_path="/api")` | Mount behind a path-prefixing gateway |
+| `generate_unique_id_function` | Stable operation ids for generated clients (`orders_place_order`) |
+| `pyproject.toml` `[tool.ruff]` / `[tool.mypy]` | Lint and type-check gates, with `strict = true` for core and domain |
+| `alembic` multi-feature metadata | Import every `models.py` in `migrations/env.py` so autogenerate sees all tables |
+
+An `import-linter` contract that enforces the dependency rule:
+
+```text
+[importlinter]
+root_package = app
+
+[importlinter:contract:layers]
+name = Inner layers must not import outer layers
+type = layers
+layers =
+    app.features.orders.router
+    app.features.orders.service
+    app.features.orders.domain
+```
+
+### How it works internally
+
+Nothing in FastAPI knows about layers; the structure is enforced by Python imports and by *where* you resolve dependencies. `Depends(get_order_service)` is resolved per request by `solve_dependencies`, which means the object graph (session, repository, service) is rebuilt for every request. Because each constructor is cheap (they only store references), this costs microseconds, while the expensive singletons (engine, Redis client, HTTP client) live in `lifespan` and `app.state`. A `Protocol` is erased at runtime: `OrderRepository` is only checked by static tools such as mypy, so a fake with the right methods works without registration, which is why plain classes suffice as test doubles.
+
+Circular imports are the usual failure of feature folders. They occur because Python executes module bodies at import time: `features.orders.service` importing `features.users.service` while the latter imports the former fails with `ImportError: cannot import name ... (most likely due to a circular import)`. Break cycles by depending on a `Protocol` defined in the consumer, importing lazily inside a function, or moving shared types to `shared/`.
+
+```mermaid
+flowchart TD
+    Lifespan["lifespan: build engine, Redis, HTTP client"] --> State["app.state singletons"]
+    Req["Per request"] --> Solve["solve_dependencies"]
+    Solve --> Sess["get_session"]
+    Sess --> Repo["Repository(session)"]
+    Repo --> Svc["Service(repo, session)"]
+    State --> Sess
+    Svc --> Router["Router endpoint"]
+```
+
+### Production recipes
+
+- **Modular monolith first**: keep each feature behind a service interface and its own tables prefix or schema (`orders.`, `users.` schemas in SQL Server). If a feature later becomes a service, the boundary already exists.
+- **Outbox relay on Azure**: a background worker (a Container Apps job or a Function with a timer) selects unpublished rows `WITH (UPDLOCK, READPAST)`, publishes to Service Bus with `message_id` set to the outbox id (duplicate detection), then marks them sent. Consumers must stay idempotent.
+- **Configuration per environment**: one image, `APP_*` variables from Container Apps secrets and Key Vault references; no `if environment == "prod"` branching inside services.
+- **API versioning**: `app/api/v1/` and `v2/` packages that translate schemas and call the same services.
+- **Monorepo packages**: extract `core` into an internal package when two services share it, versioned through your private Azure Artifacts feed.
+
+### Common errors and fixes
+
+| Message | Cause | Fix |
+|---|---|---|
+| `ImportError: cannot import name 'X' from partially initialized module` | Circular import between features | Depend on a Protocol, lazy import, or move shared code |
+| `sqlalchemy.exc.InvalidRequestError: When initializing mapper ... expression 'Customer' failed to locate a name` | Related model module never imported | Import all `models.py` in one place before first use |
+| `sqlalchemy.exc.MissingGreenlet` in a service | Service returns ORM object, router lazy-loads a relationship | Eager load in the repository method |
+| `TypeError: Protocol ... cannot be instantiated` | Instantiated the Protocol instead of the implementation | Wire the concrete class in the dependency |
+| `ValidationError` on `OrderOut` with `from_attributes` | Missing `from_attributes=True` or attribute name mismatch | Add the config or rename the field |
+| Two commits in one request | Both service and dependency commit | Pick one owner of the transaction |
+
+### Senior interview angles
+
+- **"Is this over-engineered?"** Defend the layers with a concrete change they make cheap (swap pricing rules, replace the queue) and admit when a CRUD feature should skip the service and repository.
+- **Entity versus DTO versus ORM model**: three responsibilities (rules, contract, storage); discuss when merging them is acceptable and the cost of coupling API shape to table shape.
+- **Where does validation belong?** Shape and format in Pydantic at the edge; invariants that depend on state (stock available, duplicate email) in the service; constraints as a last line of defense in the database (unique index) with the `IntegrityError` mapped to 409.
+- **Distributed consistency**: outbox, idempotency keys, and sagas instead of two-phase commit.
+- **Testing seams**: which boundaries get fakes (repository protocols, clock, message bus) and which get real infrastructure.
+
 ## Key points
 - The dependency rule: inner layers (domain, services) never import outer layers (API, infrastructure).
 - Layers: API for transport, services for use cases, repositories for persistence, domain for core concepts.
@@ -359,3 +602,15 @@ Q: What is the main advantage of feature folders over layer folders?
 - [ ] They make imports circular
 - [x] Code that changes together lives together
 Why: Most changes touch one feature, so grouping by feature keeps edits local.
+
+Q: What problem does the transactional outbox pattern solve?
+- [ ] Slow database queries
+- [x] Losing events when a database commit succeeds but publishing to the broker fails
+- [ ] Circular imports between features
+Why: Writing the event row in the same transaction as the data makes the change and its event atomic, with a relay publishing it later.
+
+Q: Why can a test double satisfy a `Protocol`-typed repository without inheriting from it?
+- [ ] Protocols are checked at runtime by FastAPI
+- [x] Protocols use structural typing, so any class with matching methods conforms
+- [ ] FastAPI registers fakes automatically
+Why: A Protocol describes required shape for static type checkers and is erased at runtime, so duck-typed fakes work.

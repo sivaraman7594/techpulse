@@ -227,6 +227,157 @@ The return annotation (`-> ItemOut`) doubles as a response model in modern FastA
 - **Running blocking code in `async def`.** It freezes the event loop for every client. Chapter 15 covers this in depth.
 - **Forgetting that `/openapi.json` is public.** The schema reveals every route; secure it if the surface is sensitive.
 
+## Going deeper
+
+### A fuller application: lifespan, app state, and a request-id middleware
+
+The first app used a module-level dict. Real services own resources (HTTP clients, connection pools) whose lifetime matches the process. Starlette's `lifespan` context manager is the supported place to create and close them; the older `@app.on_event("startup")` hooks are deprecated.
+
+```python
+# app/main.py
+import logging
+import time
+import uuid
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Request
+from pydantic import BaseModel, Field
+
+log = logging.getLogger("inventory")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # startup: runs once per worker process, before the first request
+    app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=2.0))
+    app.state.items = {}
+    log.info("startup complete")
+    yield
+    # shutdown: runs after the server stops accepting connections
+    await app.state.http.aclose()
+    log.info("shutdown complete")
+
+
+app = FastAPI(title="Inventory API", version="1.1.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def request_id_and_timing(request: Request, call_next):
+    rid = request.headers.get("x-request-id") or uuid.uuid4().hex
+    started = time.perf_counter()
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = rid
+    response.headers["X-Process-Time-Ms"] = f"{(time.perf_counter() - started) * 1000:.1f}"
+    return response
+
+
+def get_items(request: Request) -> dict[int, dict]:
+    return request.app.state.items
+
+
+Items = Annotated[dict[int, dict], Depends(get_items)]
+
+
+class ItemIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    price: float = Field(gt=0)
+
+
+@app.post("/items/", status_code=201)
+async def create_item(item: ItemIn, items: Items) -> dict:
+    new_id = len(items) + 1
+    items[new_id] = {"id": new_id, **item.model_dump()}
+    return items[new_id]
+
+
+@app.get("/items/{item_id}")
+async def read_item(item_id: int, items: Items) -> dict:
+    if item_id not in items:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return items[item_id]
+```
+
+Exercise it with curl (`-i` shows the headers added by the middleware):
+
+```bash
+curl -i -X POST http://127.0.0.1:8000/items/ \
+  -H "Content-Type: application/json" -d '{"name":"Keyboard","price":49.9}'
+# HTTP/1.1 201 Created
+# x-request-id: 3f1c9a...   x-process-time-ms: 0.8
+# {"id":1,"name":"Keyboard","price":49.9}
+
+curl -s -X POST http://127.0.0.1:8000/items/ \
+  -H "Content-Type: application/json" -d '{"name":"","price":-1}'
+```
+
+```json
+{
+  "detail": [
+    {"type": "string_too_short", "loc": ["body", "name"], "msg": "String should have at least 1 character", "input": "", "ctx": {"min_length": 1}},
+    {"type": "greater_than", "loc": ["body", "price"], "msg": "Input should be greater than 0", "input": -1, "ctx": {"gt": 0.0}}
+  ]
+}
+```
+
+The same call from Python with `httpx` against the in-process app (no server needed) is a one-liner in tests: `httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")`. Note that `@app.middleware("http")` is built on `BaseHTTPMiddleware`; for high-throughput services prefer a pure ASGI middleware class, because `BaseHTTPMiddleware` adds a task and a memory stream per request.
+
+### Reference: the objects you touch most
+
+| API | Origin | One-line usage |
+|---|---|---|
+| `FastAPI(lifespan=...)` | FastAPI | Async context manager for startup/shutdown resources |
+| `app.state` | Starlette | Namespace for process-wide objects (clients, pools, caches) |
+| `request.app` / `request.state` | Starlette | Reach the app from a dependency; per-request scratch space |
+| `app.include_router()` | FastAPI | Mount an `APIRouter` with prefix, tags, dependencies |
+| `app.add_middleware(cls, **opts)` | Starlette | Register a class-based ASGI middleware (outermost is added last) |
+| `app.mount(path, asgi_app)` | Starlette | Delegate a path prefix to another ASGI app |
+| `app.openapi()` | FastAPI | Build (and cache) the schema dict; override to post-process |
+| `app.dependency_overrides` | FastAPI | Dict of dependency to replacement, used in tests |
+| `app.exception_handler(Exc)` | Starlette | Map an exception class to a response |
+| `fastapi.testclient.TestClient` | Starlette | Synchronous client that drives the ASGI app in-process |
+
+### How it works internally
+
+`FastAPI.__init__` creates an `APIRouter` (`app.router`) and a lazily built middleware stack. The first time a request arrives, `build_middleware_stack()` wraps the router in `ExceptionMiddleware`, then your middleware (in reverse registration order), then `ServerErrorMiddleware`. This is why `app.add_middleware` after the first request raises `RuntimeError: Cannot add middleware after an application has started`.
+
+Each decorator call (`@app.get`) creates an `APIRoute`. In its constructor FastAPI calls `get_dependant(path=..., call=endpoint)`, which walks the signature with `inspect`, creates a `ModelField` (a thin wrapper around a Pydantic `TypeAdapter`) per parameter, and records sub-dependencies. `APIRoute.get_route_handler()` returns the closure produced by `fastapi.routing.get_request_handler`. That closure is the real per-request code: read and parse the body, call `solve_dependencies`, run the endpoint (`run_endpoint_function` chooses `await` or `run_in_threadpool`), then `serialize_response` through the response field. Starlette's routing itself uses `compile_path`, which turns `/items/{item_id}` into a regex and a set of convertors (`int`, `str`, `path`, `uuid`), and `Route.matches` returns `Match.FULL`, `Match.PARTIAL` (path fits, method does not, giving a 405), or `Match.NONE` (404).
+
+### Production recipes
+
+- **Azure App Service (Linux)**: set the startup command to `gunicorn -k uvicorn.workers.UvicornWorker -w 4 -b 0.0.0.0:8000 app.main:app`, set `WEBSITES_PORT=8000`, and add a health probe on `/health`. Behind Azure Front Door or Application Gateway pass `--proxy-headers --forwarded-allow-ips="*"` (or specific proxy IPs) so `request.url.scheme` and `request.client.host` are correct.
+- **Containers**: `fastapi run` (or `uvicorn`) as PID 1 in a slim image, one worker per container, scale with replicas; set `--timeout-graceful-shutdown 25` so the lifespan shutdown finishes before Kubernetes or Azure Container Apps sends SIGKILL.
+- **Hide docs in production**: `FastAPI(docs_url=None, redoc_url=None, openapi_url=None)` driven by a setting, or keep them and gate them behind auth.
+- **Structured logging**: log `request_id` from the middleware as JSON so Application Insights or Log Analytics can correlate a request across services.
+
+### Common errors and fixes
+
+| Error text | Cause | Fix |
+|---|---|---|
+| `RuntimeError: Cannot add middleware after an application has started` | `add_middleware` called after the first request | Register all middleware at import time |
+| `ModuleNotFoundError` / `Error loading ASGI app. Could not import module "main"` | Wrong module path or working directory | Run from the project root with `app.main:app` and keep `__init__.py` packages importable |
+| `AttributeError: 'State' object has no attribute 'http'` | Lifespan did not run (for example `TestClient(app)` used without a `with` block) | Use `with TestClient(app) as client:` so startup executes |
+| `INFO: ... "POST /items HTTP/1.1" 307` | Trailing slash redirect | Call the exact declared path or set `redirect_slashes=False` on the router |
+| `422 {"type":"missing","loc":["body"]}` | Missing `Content-Type: application/json` or empty body | Send the header; with curl use `-H` and `-d` together |
+
+### Senior interview angles
+
+- **"Is FastAPI faster than Flask?"** Mostly because of async I/O concurrency and the Rust validation core, not because Python executes faster. A CPU-bound endpoint gains nothing.
+- **"What does `async def` buy me?"** Concurrency while awaiting I/O on one thread; it does not add parallelism. Parallelism comes from multiple worker processes.
+- **"Where would you keep a database pool?"** Created in `lifespan`, stored on `app.state`, exposed through a dependency; never a module global created at import time, because forked workers would share sockets.
+- **"What is the difference between `BaseHTTPMiddleware` and a pure ASGI middleware?"** The former is simple but buffers via streams and breaks `contextvars` propagation in some cases and background tasks ordering; the latter wraps `scope/receive/send` directly and is the performant, streaming-safe option.
+
+```mermaid
+flowchart TD
+    Start["Process start"] --> Import["Import module: build routes and dependants"]
+    Import --> Life["lifespan startup: create pools and clients"]
+    Life --> Serve["Serve requests"]
+    Serve --> Stop["SIGTERM: stop accepting connections"]
+    Stop --> Down["lifespan shutdown: close pools"]
+    Down --> Exit["Process exit"]
+```
+
 ## Key points
 - FastAPI subclasses Starlette and uses Pydantic for validation; Uvicorn is the separate ASGI server that actually serves requests.
 - ASGI apps are async callables with `scope`, `receive`, and `send`, which enables WebSockets and high concurrency.
@@ -261,3 +412,15 @@ Q: Where is the OpenAPI schema served by default?
 - [ ] /swagger
 - [x] /openapi.json
 Why: FastAPI exposes the generated schema at /openapi.json, and the /docs and /redoc UIs read from it.
+
+Q: Where should a shared `httpx.AsyncClient` or database pool be created and closed in modern FastAPI?
+- [ ] At module import time as a global
+- [x] In a lifespan async context manager, stored on app.state
+- [ ] Inside every endpoint function
+Why: Lifespan runs once per worker process around the serving period, giving a clean place for startup and shutdown of resources.
+
+Q: When does a `Route.matches` result lead to a 405 response instead of a 404?
+- [ ] When the path has a trailing slash
+- [x] When the path pattern matches but the HTTP method does not (a partial match)
+- [ ] When the body fails validation
+Why: Starlette distinguishes Match.PARTIAL (path fits, method differs) from Match.NONE, producing 405 versus 404.

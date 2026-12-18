@@ -263,6 +263,183 @@ How it fits together: Front Door terminates TLS, applies WAF rules, and routes g
 - Liveness checks that call the database.
 - Baking `.env` files or credentials into the image.
 
+## Going deeper
+
+### A local production-like stack with docker compose
+
+Before pushing to Azure, run the API with the same engines it will meet there: SQL Server and Redis. `docker compose up --build` gives a repeatable stack, and the `migrate` service shows the "migrations as a separate step" rule in action.
+
+```yaml
+# compose.yaml
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "Str0ng!Passw0rd"
+    ports: ["1433:1433"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'select 1' || exit 1"]
+      interval: 10s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 5 }
+
+  migrate:
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      APP_DATABASE_URL: "mssql+aioodbc://sa:Str0ng!Passw0rd@sql/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
+    depends_on: { sql: { condition: service_healthy } }
+
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      APP_DATABASE_URL: "mssql+aioodbc://sa:Str0ng!Passw0rd@sql/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
+      APP_REDIS_URL: "redis://redis:6379/0"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    stop_grace_period: 30s
+```
+
+```bash
+docker compose up --build -d
+curl -s localhost:8000/health/ready
+# {"status":"ready"}
+docker compose logs api | tail -3
+```
+
+`TrustServerCertificate=yes` exists only because the local container uses a self-signed certificate; remove it for Azure SQL, which presents a trusted one.
+
+### Infrastructure as code: a Container App with managed identity (Bicep)
+
+```text
+// main.bicep (abbreviated)
+param location string = resourceGroup().location
+param image string
+param kvName string
+
+resource env 'Microsoft.App/managedEnvironments@2024-03-01' existing = { name: 'env-orders' }
+resource kv 'Microsoft.KeyVault/vaults@2023-07-01' existing = { name: kvName }
+
+resource app 'Microsoft.App/containerApps@2024-03-01' = {
+  name: 'orders-api'
+  location: location
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    managedEnvironmentId: env.id
+    configuration: {
+      ingress: { external: true, targetPort: 8000, transport: 'auto' }
+      secrets: [
+        { name: 'db-password', keyVaultUrl: '${kv.properties.vaultUri}secrets/db-password', identity: 'system' }
+      ]
+    }
+    template: {
+      containers: [{
+        name: 'api'
+        image: image
+        resources: { cpu: json('0.5'), memory: '1Gi' }
+        env: [
+          { name: 'APP_ENVIRONMENT', value: 'prod' }
+          { name: 'APP_DB_PASSWORD', secretRef: 'db-password' }
+        ]
+        probes: [
+          { type: 'Liveness',  httpGet: { path: '/health/live',  port: 8000 }, periodSeconds: 10 }
+          { type: 'Readiness', httpGet: { path: '/health/ready', port: 8000 }, periodSeconds: 5 }
+          { type: 'Startup',   httpGet: { path: '/health/live',  port: 8000 }, failureThreshold: 30, periodSeconds: 2 }
+        ]
+      }]
+      scale: { minReplicas: 2, maxReplicas: 10,
+               rules: [{ name: 'http', http: { metadata: { concurrentRequests: '50' } } }] }
+    }
+  }
+}
+
+resource kvRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: kv
+  name: guid(kv.id, app.id, 'secrets-user')
+  properties: {
+    principalId: app.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')  // Key Vault Secrets User
+  }
+}
+```
+
+Run it with `az deployment group create -g rg-orders -f main.bicep -p image=ordersacr123.azurecr.io/orders-api:$SHA kvName=kv-orders`. Keeping `minReplicas: 2` avoids a single point of failure and cold starts for production.
+
+### Reference: deployment commands and settings
+
+| Command or setting | One-line usage |
+|---|---|
+| `az webapp deployment slot create -n app -g rg --slot staging` | Create a staging slot |
+| `az webapp deployment slot swap -n app -g rg --slot staging --target-slot production` | Zero-downtime swap (with warm-up) |
+| `az webapp log tail -n app -g rg` | Stream stdout and platform logs |
+| `az containerapp revision list -n app -g rg -o table` | List revisions and traffic weights |
+| `az containerapp ingress traffic set --revision-weight new=10 old=90` | Canary release |
+| `az containerapp logs show -n app -g rg --follow` | Live container logs |
+| `az containerapp job create --trigger-type Manual` | One-off migration job |
+| `az keyvault secret set --vault-name kv --name db-password --value ...` | Store a secret |
+| `docker buildx build --platform linux/amd64` | Build for Azure when developing on ARM |
+| `fastapi run --workers N --proxy-headers --forwarded-allow-ips "*"` | Production server flags |
+| `WEBSITES_CONTAINER_START_TIME_LIMIT=600` | Allow slow container starts on App Service |
+| `WEBSITE_HEALTHCHECK_MAXPINGFAILURES` | Failures before App Service removes an instance |
+
+### How it works internally
+
+When you press `docker run`, the container runtime starts PID 1 as the `CMD`. Orchestrators stop a container by sending `SIGTERM` to PID 1, waiting `terminationGracePeriodSeconds` (App Service: `WEBSITES_CONTAINER_STOP_TIME_LIMIT`), then `SIGKILL`. Uvicorn installs a signal handler: on the first `SIGTERM` it stops accepting connections, waits for in-flight requests (bounded by `--timeout-graceful-shutdown`), then sends the ASGI `lifespan.shutdown` event so your `yield` cleanup runs. With shell-form `CMD`, PID 1 is `/bin/sh`, which does not forward the signal, so the platform waits out the grace period and kills the process with `SIGKILL`; your lifespan cleanup never runs and in-flight requests are cut.
+
+A Container Apps rollout creates a new revision, starts its replicas, waits for the startup and readiness probes to pass, shifts ingress traffic, then deactivates the old revision (single-revision mode). If readiness never passes, traffic stays on the old revision, which is the safety net that makes bad deployments self-limiting. This only works if readiness reflects real ability to serve; a probe that always returns 200 turns the safety net off.
+
+```mermaid
+sequenceDiagram
+    participant P as Platform
+    participant N as New revision
+    participant O as Old revision
+    participant U as Users
+    P->>N: start replicas
+    N-->>P: startup and readiness probes pass
+    P->>U: shift traffic to new revision
+    P->>O: SIGTERM
+    O->>O: stop accepting, finish in-flight, lifespan shutdown
+    O-->>P: exit before grace period ends
+```
+
+### Production recipes
+
+- **Zero-downtime migrations (expand and contract)**: release 1 adds a nullable column and writes both old and new; a backfill job fills history; release 2 reads the new column; release 3 drops the old one. Never rename or drop in the same release as the code change.
+- **Managed identity to Azure SQL**: create a contained user (`CREATE USER [orders-api] FROM EXTERNAL PROVIDER; ALTER ROLE db_datareader ADD MEMBER [orders-api]; ALTER ROLE db_datawriter ADD MEMBER [orders-api];`) and connect with `Authentication=ActiveDirectoryMsi` or the token approach in chapter 16. Use a separate identity with DDL rights for the migration job.
+- **Private networking**: VNet-integrated Container Apps environment, private endpoints for SQL, Redis, and Key Vault, and public network access disabled on those resources; add a private DNS zone link per service.
+- **Cost control**: scale non-production to zero, use the Basic ACR tier, expire old images with an ACR retention policy, and set log retention to 30 days in Log Analytics.
+- **Supply chain**: pin dependencies with hashes (`pip-compile --generate-hashes`), scan with Trivy in CI, sign images, and enable Defender for Containers.
+- **Kusto for deployments**: `ContainerAppConsoleLogs_CL | where ContainerAppName_s == "orders-api" and Log_s has "ERROR" | summarize count() by bin(TimeGenerated, 5m)` to watch errors during a canary.
+
+### Common errors and fixes
+
+| Symptom or message | Cause | Fix |
+|---|---|---|
+| App Service shows "Application Error" / container exits | App binds to `127.0.0.1` or the wrong port | Bind `0.0.0.0` and set `WEBSITES_PORT` to match |
+| `exec /usr/local/bin/fastapi: exec format error` | Image built on ARM, run on amd64 | `docker buildx build --platform linux/amd64` or build with `az acr build` |
+| `ModuleNotFoundError: No module named 'app'` in the container | Wrong `WORKDIR` or missing `COPY` | Copy source to the working directory; run from `/app` |
+| `Can't open lib 'ODBC Driver 18 for SQL Server'` | Driver missing from the image | Install `msodbcsql18` in the runtime stage |
+| `Login timeout expired` / `Cannot open server ... requested by the login. Client with IP address ... is not allowed` | Azure SQL firewall or private endpoint DNS | Allow Azure services or fix the private DNS zone; check NSG rules |
+| `ManagedIdentityCredential authentication unavailable` | No identity assigned or role missing | Enable system-assigned identity and grant the role; wait for propagation |
+| Redirects point to `http://` | Proxy headers not trusted | `--proxy-headers --forwarded-allow-ips` for the platform ingress |
+| Revision stuck "Activating" | Readiness or startup probe failing | Check `/health/ready` locally, extend `failureThreshold`, read console logs |
+| Functions app returns 404 for all routes | Default `/api` route prefix | Set `routePrefix` to `""` in `host.json` |
+
+### Senior interview angles
+
+- **Blue/green versus canary versus rolling**: slots and revisions support the first two; explain the rollback story and what makes each unsafe (schema changes, long-lived connections, sticky caches).
+- **Twelve-factor mapping**: config in environment, logs to stdout, disposable processes, port binding, dev/prod parity, one codebase with many deploys.
+- **Choosing the host**: justify App Service (simplicity, slots), Container Apps (KEDA scaling, revisions, jobs), AKS (full control, higher operational cost), Functions (event-driven, cold starts), with the deciding constraint named.
+- **Secrets**: why references and managed identity beat environment variables set by a pipeline, and how rotation propagates (App Service reads the latest version; Container Apps needs a new revision to refresh secret values).
+- **Failure drills**: what happens when SQL fails over, Redis disappears, or a deploy introduces a bad migration; show the readiness behavior, retry policies, and the rollback command.
+
 ## Key points
 - Containers make the same artifact run locally, in CI, and in Azure; use multi-stage builds, non-root users, and exec-form CMD.
 - App Service suits simple web APIs, Container Apps suits containerized and autoscaling services, Functions suits bursty event-driven workloads.
@@ -297,3 +474,15 @@ Q: Which Azure option runs a FastAPI app through `AsgiFunctionApp`?
 - [x] Azure Functions
 - [ ] Azure Front Door
 Why: The Functions Python v2 model wraps an ASGI app such as FastAPI with AsgiFunctionApp.
+
+Q: In the expand-and-contract migration pattern, when is the old column dropped?
+- [ ] In the same release that introduces the new column
+- [x] In a later release, after no running code version reads or writes it
+- [ ] Before the backfill job runs
+Why: Old and new code versions overlap during rollouts, so destructive changes must wait until nothing depends on the old shape.
+
+Q: What happens to a new Container Apps revision whose readiness probe never passes?
+- [ ] It receives traffic anyway after a timeout
+- [x] Traffic stays on the old revision, so the bad deployment never serves users
+- [ ] The old revision is deleted immediately
+Why: Ingress shifts only after the new replicas report ready, which makes a failing rollout self-limiting if readiness is meaningful.

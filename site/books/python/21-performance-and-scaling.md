@@ -261,6 +261,176 @@ Alternatives are k6 (JavaScript scripts, great CI integration), `wrk`, `hey`, an
 - Storing counters or sessions in process memory when running multiple workers.
 - Rate limiting by proxy IP, which throttles all users behind one gateway.
 
+## Going deeper
+
+### Cache-aside done properly: stampede lock, stale fallback, and a decorator
+
+The chapter's cache-aside example would let 500 concurrent requests all hit the database when a hot key expires. This version adds a single-flight lock, jittered TTLs, and a safe fallback when Redis is down.
+
+```python
+# cache.py
+import asyncio
+import json
+import random
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import redis.asyncio as redis
+from redis.exceptions import RedisError
+
+
+async def cached(
+    r: redis.Redis, key: str, ttl: int, loader: Callable[[], Awaitable[Any]]
+) -> Any:
+    try:
+        if (hit := await r.get(key)) is not None:
+            return json.loads(hit)
+    except RedisError:
+        return await loader()                      # cache is optional: degrade, do not fail
+
+    lock = r.lock(f"lock:{key}", timeout=10, blocking_timeout=2)
+    got = await lock.acquire()
+    try:
+        if not got:                                # someone else is recomputing; poll briefly
+            for _ in range(10):
+                await asyncio.sleep(0.1)
+                if (hit := await r.get(key)) is not None:
+                    return json.loads(hit)
+            return await loader()
+        if (hit := await r.get(key)) is not None:  # double-check after acquiring
+            return json.loads(hit)
+        value = await loader()
+        await r.set(key, json.dumps(value), ex=ttl + random.randint(0, ttl // 10))  # jitter
+        return value
+    finally:
+        if got:
+            try:
+                await lock.release()
+            except RedisError:
+                pass
+```
+
+```python
+# main.py
+from fastapi import FastAPI, Request, Response
+from cache import cached
+
+@app.get("/products/{pid}")
+async def product(pid: int, request: Request, response: Response):
+    data = await cached(request.app.state.redis, f"v2:product:{pid}", 300, lambda: load_product(pid))
+    response.headers["Cache-Control"] = "public, max-age=30"
+    return data
+```
+
+Measure the effect with a load run; typical numbers for a 40 ms SQL query behind a hot key look like this:
+
+| Scenario | p50 | p95 | DB queries per 1,000 requests |
+|---|---|---|---|
+| No cache | 48 ms | 120 ms | 1,000 |
+| Cache-aside, TTL 300 s | 3 ms | 9 ms | about 1 |
+| Cache-aside without lock, key expiry under 500 concurrent users | 4 ms | 410 ms (spike) | burst of 500 |
+| With single-flight lock | 4 ms | 55 ms | 1 per expiry |
+
+### Faster JSON, response models, and streaming big exports
+
+Serialization is often the hidden cost on list endpoints. Compare approaches:
+
+```python
+from fastapi import FastAPI
+from fastapi.responses import ORJSONResponse, StreamingResponse
+from pydantic import BaseModel, TypeAdapter
+
+app = FastAPI(default_response_class=ORJSONResponse)    # needs: pip install orjson
+
+
+class Row(BaseModel):
+    id: int
+    name: str
+
+
+ROWS = TypeAdapter(list[Row])
+
+
+@app.get("/rows-fast")
+async def rows_fast():
+    data = [{"id": i, "name": f"n{i}"} for i in range(50_000)]
+    # skip response_model re-validation: validate once, return bytes-ready objects
+    return ORJSONResponse(ROWS.dump_python(ROWS.validate_python(data), mode="json"))
+
+
+@app.get("/export.ndjson")
+async def export():
+    async def gen():
+        async for chunk in stream_rows_from_db():       # yields batches from a server-side cursor
+            yield "".join(f'{{"id":{r.id}}}\n' for r in chunk)
+    return StreamingResponse(gen(), media_type="application/x-ndjson")
+```
+
+Returning a `Response` object bypasses FastAPI's validate-then-serialize pass, which for 50,000 rows can cut tens of milliseconds, at the cost of losing the response filter; only do it for trusted internal shapes. For multi-megabyte results, stream (NDJSON or CSV) so memory stays flat and the first byte arrives immediately.
+
+### Reference: performance APIs and flags
+
+| API or flag | Effect |
+|---|---|
+| `uvicorn --workers N`, `--limit-concurrency N`, `--backlog N` | Process count; shed load with 503 beyond N connections; accept queue size |
+| `--timeout-keep-alive 75` | Keep idle connections longer than the load balancer's idle timeout (Azure LB defaults near 4 minutes, Application Gateway 2 minutes) to avoid 502s |
+| `--limit-max-requests N` | Recycle a worker after N requests (leak mitigation) |
+| `gunicorn --max-requests 1000 --max-requests-jitter 100` | Same with jitter to avoid simultaneous restarts |
+| `GZipMiddleware(minimum_size=1000)` | Compress large JSON; skip when Front Door already compresses |
+| `ORJSONResponse` / `UJSONResponse` | Faster JSON encoding |
+| `redis.asyncio.ConnectionPool(max_connections=)` | Cap Redis sockets per worker |
+| `redis.set(key, val, nx=True, ex=ttl)` | Atomic "set if absent" for locks and idempotency keys |
+| `asyncio.Semaphore`, `anyio.CapacityLimiter` | Bound concurrency into slow dependencies |
+| `PYTHONMALLOC`, `tracemalloc` | Investigate memory growth |
+| `py-spy top --pid` | Live view of hot functions across threads |
+
+### How it works internally
+
+The default response path is: endpoint returns object, FastAPI runs `serialize_response`, which validates the value against the response field (Rust, fast) and then `jsonable_encoder` converts leftovers, and finally `JSONResponse.render` calls `json.dumps` (or orjson). For large lists of ORM objects, that means attribute access per row (`from_attributes`), validation per row, and encoding per row. Newer FastAPI versions, when the return annotation is a Pydantic type, serialize directly to JSON bytes in Rust with `model_dump_json`-like speed, so prefer annotating the return type instead of `response_model=` plus a dict.
+
+Uvicorn's multi-process mode forks workers that each bind the same listening socket (`SO_REUSEPORT` or a shared inherited socket), so the kernel distributes accepted connections. Distribution is by connection, not by request: a client using HTTP keep-alive stays pinned to one worker, so uneven load is normal. Behind a load balancer that opens many connections this evens out; with a few long-lived connections, balance in the proxy instead.
+
+```mermaid
+flowchart LR
+    Cl["Many clients"] --> LB["Azure load balancer"]
+    LB --> C1["Replica A: 2 workers"]
+    LB --> C2["Replica B: 2 workers"]
+    C1 --> Pool1["4 x pool (10 + 5)"]
+    C2 --> Pool2["4 x pool (10 + 5)"]
+    Pool1 --> Sql[("Azure SQL: max workers and sessions")]
+    Pool2 --> Sql
+```
+
+### Production recipes
+
+- **Azure SQL limits**: the service tier caps concurrent workers and sessions (a small General Purpose tier allows only a few hundred). Put **PgBouncer-like pooling in the app** by capping `pool_size`, and alert on `sys.dm_exec_requests` waits (`RESOURCE_SEMAPHORE`, `LCK_M_*`). Use Query Store to find regressions after deployment.
+- **Index checks on SQL Server**: for a keyset query `WHERE id > @after ORDER BY id`, the clustered primary key suffices; for `WHERE tenant_id = @t AND created_at > @c ORDER BY created_at, id` create `(tenant_id, created_at, id)` and verify an Index Seek, not a Scan, in the execution plan.
+- **Azure Cache for Redis**: Standard/Premium tiers for replication; use TLS (port 6380), `rediss://` URLs, and handle failover by catching `ConnectionError` with retry plus backoff (`redis.asyncio.retry.Retry(ExponentialBackoff(), 3)`).
+- **Autoscaling**: Container Apps HTTP rule at roughly 50 concurrent requests per replica; App Service autoscale on `HttpQueueLength` or CPU; scale in slowly to avoid thrash.
+- **Edge caching**: Front Door caches responses with `Cache-Control: public`; vary on `Accept-Encoding` and purge with the CLI after data changes.
+- **Capacity test recipe**: warm up 2 minutes, ramp to target in steps (50, 100, 200 users), hold 10 minutes per step, record p95 and error rate, and find the step where p95 doubles; that is your safe capacity, minus 30 percent headroom.
+
+### Common errors and fixes
+
+| Message or symptom | Cause | Fix |
+|---|---|---|
+| `sqlalchemy.exc.TimeoutError: QueuePool limit of size N overflow M reached` | Pool exhausted by slow queries or leaked sessions | Fix slow query, close sessions, raise pool only after checking DB capacity |
+| 502 Bad Gateway from Application Gateway after idle periods | Uvicorn keep-alive timeout shorter than the proxy's | `--timeout-keep-alive` above the proxy idle timeout |
+| `redis.exceptions.ConnectionError: Error 104 while writing to socket. Connection reset by peer` | Azure Redis closes idle connections or failover | `health_check_interval=30`, retry policy |
+| `redis.exceptions.TimeoutError: Timeout reading from socket` | Big values or blocked Redis (`KEYS *`) | Use `SCAN`, shrink values, set `socket_timeout` |
+| p99 spikes every few minutes | Cache expiry stampede or Gunicorn worker recycling | Jittered TTLs, single-flight lock, stagger `max-requests-jitter` |
+| Memory grows until OOM-kill | Unbounded in-process cache or `lru_cache` on high-cardinality args | Bound with `maxsize`, `cachetools.TTLCache`, or move to Redis |
+| Rate limit never triggers with 4 workers | In-process counters | Shared Redis counters |
+
+### Senior interview angles
+
+- **Little's Law**: concurrency = throughput x latency. With p50 100 ms and a target of 500 requests per second you need about 50 requests in flight; that sizes workers, pools, and autoscale thresholds.
+- **Why average latency lies**: tail latency dominates user experience and compounds across fan-out calls (a request touching 10 services at p99 1 s each will often exceed 1 s overall).
+- **Cache invalidation strategies**: TTL only, write-through, event-driven invalidation, versioned keys; and the consistency each gives.
+- **Vertical versus horizontal scaling** for Python: GIL means cores need processes; state must be externalized; sticky sessions are a smell.
+- **Backpressure and load shedding**: `--limit-concurrency`, bounded queues, circuit breakers, and returning `503 Retry-After` quickly instead of letting the queue grow.
+- **When to leave Python on the hot path**: push CPU-heavy transforms to a worker, a compiled extension (orjson, numpy), or SQL itself.
+
 ## Key points
 - Measure with traces, flame graphs, and load tests; optimize the dominant bottleneck first.
 - N+1 queries, missing indexes, and blocking calls cause most latency problems.
@@ -295,3 +465,15 @@ Q: What typically limits a single Uvicorn process's use of multiple CPU cores?
 - [x] The GIL, so extra cores require extra processes
 - [ ] The Pydantic version
 Why: Only one thread runs Python bytecode at a time per process.
+
+Q: By Little's Law, roughly how many requests are in flight at 500 requests per second with 100 ms average latency?
+- [ ] 5
+- [x] 50
+- [ ] 500
+Why: Concurrency equals throughput times latency, so 500 per second times 0.1 seconds gives 50 concurrent requests.
+
+Q: Why add jitter to cache TTLs and a single-flight lock around the loader for hot keys?
+- [ ] To make Redis store less data
+- [x] To avoid many requests recomputing the same key simultaneously when it expires
+- [ ] To make keys case-insensitive
+Why: Staggered expiry and one recomputing request prevent a stampede from overwhelming the database.

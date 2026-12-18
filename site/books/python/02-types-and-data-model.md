@@ -175,6 +175,189 @@ Objects used as dictionary keys or set members must be **hashable**: equal objec
 - Defining `__eq__` and forgetting `__hash__` when instances need to be keys.
 - Using `+=` on strings inside long loops.
 
+## Going deeper
+
+### Numbers: the details that bite
+
+Python's `int` is stored as an array of 30-bit "digits", so arithmetic cost grows with size: adding two million-digit numbers is linear, multiplying them is roughly `O(n^1.58)` (Karatsuba). Since 3.11, converting a very long decimal string to an `int` (or back) is capped at 4,300 digits to prevent denial-of-service attacks on parsers.
+
+```python
+import math, sys
+print((255).bit_length())                 # 8
+print((255).to_bytes(2, "big"))           # b'\x00\xff'
+print(int.from_bytes(b"\x01\x00", "little"))   # 1
+print(divmod(-7, 2), int(-3.7), math.floor(-3.7), math.trunc(-3.7))
+# (-4, 1) -3 -4 -3
+print(round(0.5), round(1.5), round(2.5))      # 0 2 2  (ties go to even)
+print(round(2.675, 2))                         # 2.67   (binary 2.675 is slightly below)
+try:
+    int("9" * 5000)
+except ValueError as e:
+    print(e)    # Exceeds the limit (4300 digits) for integer string conversion...
+```
+
+Floats have special values you must handle deliberately:
+
+```python
+nan = float("nan")
+print(nan == nan)            # False: NaN is unequal to everything, itself included
+print(nan in [nan])          # True: containers test identity before equality
+print(math.isnan(nan))       # True
+print(-0.0 == 0.0, str(-0.0))   # True -0.0
+print(sum([0.1] * 10))       # 0.9999999999999999
+print(math.fsum([0.1] * 10)) # 1.0  (exact partial sums)
+print(sys.float_info.epsilon)   # 2.220446049250313e-16
+```
+
+`Decimal` and `Fraction` fix different problems. Always build a `Decimal` from a **string**, never from a float, or you inherit the float's error:
+
+```python
+from decimal import Decimal, ROUND_HALF_UP
+from fractions import Fraction
+
+print(Decimal(0.1))   # 0.1000000000000000055511151231257827021181583404541015625
+print(Decimal("2.675").quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))   # 2.68
+print(Fraction(1, 3) + Fraction(1, 6))   # 1/2
+```
+
+`bool`, `int` and `float` hash alike when they compare equal, which produces a famous puzzle:
+
+```python
+print({1, True, 1.0})              # {1}
+print(True + True)                 # 2
+print(hash(1) == hash(1.0) == hash(True))   # True
+d = {1: "a"}; d[True] = "b"; d[1.0] = "c"
+print(d)                           # {1: 'c'}  one key, last value wins
+```
+
+### Strings and Unicode under the hood
+
+Since PEP 393 a `str` is stored using 1, 2 or 4 bytes per character depending on the widest character it contains, so `"a" * 1000` is about 1 KB while `"\U0001F600" * 1000` is about 4 KB. Indexing is still `O(1)`. A "character" a user sees may be several code points:
+
+```python
+import unicodedata
+a = "é"            # e-acute as one code point
+b = "é"           # e plus combining acute accent
+print(a == b, len(a), len(b))                              # False 1 2
+print(unicodedata.normalize("NFC", b) == a)                # True
+print("ß".upper(), "ß".casefold(), "ß".lower() == "ß")     # SS ss True
+print("İ".lower() == "i")                                  # False (lower() adds a combining dot)
+```
+
+Normalize (NFC) text before comparing or storing identifiers, and use `casefold()` for case-insensitive matching rather than `lower()`.
+
+| Method | Purpose | One-line sample |
+|---|---|---|
+| `s.split(sep, maxsplit)` | Split on a separator | `"a=b=c".split("=", 1)` gives `['a', 'b=c']` |
+| `s.partition(sep)` | Split once into a 3-tuple | `"k=v".partition("=")` gives `('k', '=', 'v')` |
+| `s.removeprefix(p)` | Drop a prefix (3.9+) | `"test_x".removeprefix("test_")` gives `'x'` |
+| `s.strip(chars)` | Remove any of the chars from both ends | `"xxhixx".strip("x")` gives `'hi'` |
+| `s.replace(a, b, count)` | Substitute | `"aaa".replace("a", "b", 2)` gives `'bba'` |
+| `s.find(sub)` / `s.index(sub)` | Position, `-1` or `ValueError` | `"abc".find("z")` gives `-1` |
+| `s.zfill(n)` | Left-pad with zeros | `"42".zfill(5)` gives `'00042'` |
+| `s.isdigit()` / `isalpha()` | Character class tests | `"²".isdigit()` is `True`, `int("²")` fails |
+| `s.encode(enc, errors)` | Text to bytes | `"é".encode("ascii", "replace")` gives `b'?'` |
+| `str.maketrans` / `translate` | Fast character mapping | `"abc".translate(str.maketrans("ab", "xy"))` gives `'xyc'` |
+| `textwrap.dedent` | Strip common indentation | `textwrap.dedent(block)` |
+| `string.Template` | Safe user-supplied templates | `Template("$a").substitute(a=1)` |
+
+### The format mini-language
+
+The part after `:` in an f-string is the same language used by `format()` and `str.format`: `[[fill]align][sign][#][0][width][grouping][.precision][type]`.
+
+```python
+from datetime import datetime
+print(f"{3.14159:10.3f}|")        #      3.142|
+print(f"{'x':^7}|{'x':*<4}|")     #    x   |x***|
+print(f"{1234567:_}  {1e6:,.0f}") # 1_234_567  1,000,000
+print(f"{255:#010b}")             # 0b11111111
+print(f"{12:+d} {-12:+d}")        # +12 -12
+print(f"{'hi'!r:>6}")             #   'hi'
+print(f"{datetime(2026, 12, 18):%Y-%m-%d}")   # 2026-12-18
+width = 8
+print(f"{'dyn':>{width}}")        #      dyn
+```
+
+Your own classes join in by defining `__format__(self, spec)`, which is how `datetime` supports `%Y`. In logging calls prefer `%s` arguments over f-strings so the formatting is lazy (chapter 06); in SQL or HTML never format user data into text at all.
+
+### Operator dispatch and the reflected methods
+
+```mermaid
+flowchart TD
+    A["a + b"] --> B{"type of b is a subclass of type of a and overrides __radd__?"}
+    B -->|"yes"| C["Try b.__radd__ first"]
+    B -->|"no"| D["Try a.__add__"]
+    D --> E{"Returned NotImplemented?"}
+    E -->|"no"| R["Use the result"]
+    E -->|"yes"| F["Try b.__radd__"]
+    C --> E
+    F --> G{"Returned NotImplemented?"}
+    G -->|"yes"| H["TypeError"]
+    G -->|"no"| R
+```
+
+This is why `sum()` works on your own types once you support the integer `0` it starts with:
+
+```python
+class Money:
+    def __init__(self, cents):
+        self.cents = cents
+    def __repr__(self):
+        return f"Money({self.cents})"
+    def __add__(self, other):
+        if isinstance(other, Money):
+            return Money(self.cents + other.cents)
+        return NotImplemented
+    def __radd__(self, other):
+        return self if other == 0 else NotImplemented
+
+print(sum([Money(150), Money(250)]))   # Money(400)
+```
+
+For ordering, define `__eq__` and one of `__lt__` then add `@functools.total_ordering`, or use a dataclass with `order=True` (chapter 05). Hash consistency puzzle:
+
+```python
+class A:
+    def __eq__(self, other):
+        return True
+
+try:
+    {A()}
+except TypeError as e:
+    print(e)           # unhashable type: 'A'
+
+class B(A):
+    __hash__ = object.__hash__    # explicitly restore identity hashing
+print(len({B(), B()}))  # 2: equal by __eq__ but different hashes, a broken contract
+```
+
+### Idiomatic versus non-idiomatic
+
+| Non-idiomatic | Idiomatic |
+|---|---|
+| `if len(items) == 0:` | `if not items:` |
+| `"%s-%s" % (a, b)` or `"{}".format(a)` | `f"{a}-{b}"` |
+| `str(x) + "," + str(y)` in a loop | `",".join(map(str, values))` |
+| `if flag == True:` | `if flag:` |
+| `isinstance(x, int)` to accept bool silently | Decide explicitly: `type(x) is int` or reject `bool` |
+| `float` for currency | `Decimal` (or integer cents) |
+| `open(p).read().decode()` | `Path(p).read_text(encoding="utf-8")` |
+
+### Version notes
+
+- **3.11**: int/str conversion limit, `typing.Self`, faster arithmetic through specialization.
+- **3.12**: f-strings parsed by the real grammar (nested quotes, multi-line expressions, backslashes), `type` statement, `itertools.batched`.
+- **3.13**: `locals()` has defined semantics inside functions (it returns an independent snapshot), which matters for code that mutated it.
+- **3.14**: template strings (`t"..."`) and lazily evaluated annotations; check the release notes before relying on newer numeric helpers.
+
+### Senior interview angles
+
+- "Why does `0.1 + 0.2 != 0.3`, and how do you handle money?" Binary fractions cannot represent 0.1; store integer minor units or `Decimal` built from strings, and round with an explicit mode.
+- "Explain `__eq__`/`__hash__` and what breaks if a key is mutated after insertion." The entry sits in the wrong bucket and becomes unfindable.
+- "How can `a == b` and `a is b` differ, and when do you want `is`?" Singletons and sentinels such as `_MISSING = object()`.
+- "Is `str` a sequence of characters?" Of code points; grapheme clusters need normalization or a library such as `regex`.
+- "What are `NotImplemented` and `NotImplementedError`?" A return value for the operator protocol versus an exception for abstract methods; mixing them up is a frequent review comment.
+
 ## Key points
 - Python is dynamically typed but strongly typed: no implicit coercion between unrelated types.
 - `int` is unbounded; `float` is an IEEE double, so use `Decimal` for exact decimal math.
@@ -213,3 +396,17 @@ Q: What happens if a class defines `__eq__` but not `__hash__`?
 - [ ] Python raises an error at class definition time
 
 Why: Defining `__eq__` alone sets `__hash__` to `None`, so instances cannot be dict keys or set members.
+
+Q: What does `print({1, True, 1.0})` display?
+- [ ] `{1, True, 1.0}`
+- [x] `{1}`
+- [ ] `{1, 1.0}`
+
+Why: The three values are equal and share a hash, so the set keeps only the first one inserted.
+
+Q: What is the correct way to create a `Decimal` that holds exactly 0.1?
+- [ ] `Decimal(0.1)`
+- [x] `Decimal("0.1")`
+- [ ] `Decimal(1) / 10.0`
+
+Why: A float argument carries the binary rounding error into the Decimal, while a string is parsed exactly.
