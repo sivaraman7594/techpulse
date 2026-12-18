@@ -144,6 +144,165 @@ Built-in **system_health** captures deadlocks, severe errors, long waits and mor
 - Treating CXPACKET as the problem instead of a symptom.
 - Using Profiler or Trace on production instead of Extended Events.
 
+## Going deeper
+
+### Seeing who fills tempdb right now
+The session-level DMV only shows completed allocations. For live tasks, join the task view, and separate user objects from internal ones (sorts, spills, hash).
+
+```sql
+SELECT s.session_id, s.login_name, s.program_name,
+       (t.user_objects_alloc_page_count     - t.user_objects_dealloc_page_count)     * 8 / 1024 AS user_mb,
+       (t.internal_objects_alloc_page_count - t.internal_objects_dealloc_page_count) * 8 / 1024 AS internal_mb
+FROM sys.dm_db_task_space_usage AS t
+JOIN sys.dm_exec_sessions AS s ON s.session_id = t.session_id
+WHERE t.session_id > 50
+ORDER BY internal_mb + user_mb DESC;
+```
+
+```text
+session_id  login_name  program_name        user_mb  internal_mb
+61          etl_svc     SSIS                 0        18432
+74          app_user    .Net SqlClient       212      0
+```
+
+A large `internal_mb` for one session is almost always a spill (sort or hash with an underestimated grant) or a huge worktable. A large `user_mb` means `#temp` tables or table variables that were never dropped, typically in a long-lived connection from a pool.
+
+To find what is holding the version store open, look for the oldest active snapshot transaction:
+
+```sql
+SELECT TOP (5) s.session_id, s.login_name, t.elapsed_time_seconds, t.transaction_sequence_num
+FROM sys.dm_tran_active_snapshot_database_transactions AS t
+JOIN sys.dm_exec_sessions AS s ON s.session_id = t.session_id
+ORDER BY t.elapsed_time_seconds DESC;
+```
+
+The version cleaner cannot remove any version newer than the oldest of these, so one forgotten transaction pins everything produced after it. With Accelerated Database Recovery (default in Azure SQL, opt-in in 2019+) versions live in the persistent version store inside the user database, so tempdb is spared but the user database data file grows instead.
+
+### Allocation contention in practice
+Allocation bitmaps live on fixed pages: PFS is page 1, GAM page 2, SGAM page 3, then every 8,088 pages for PFS. Check for contention live:
+
+```sql
+SELECT session_id, wait_type, wait_duration_ms, resource_description
+FROM sys.dm_os_waiting_tasks
+WHERE wait_type LIKE 'PAGELATCH%' AND resource_description LIKE '2:%';
+```
+
+```text
+session_id  wait_type    wait_duration_ms  resource_description
+88          PAGELATCH_UP 3                 2:3:1
+91          PAGELATCH_EX 1                 2:1:3
+```
+
+The `database:file:page` triplet tells you the culprit. Page 1 of any file is PFS, page 2 is GAM, page 3 is SGAM. If many sessions wait on `2:x:1`, add files (PFS is per file, so more files spread it). If waits are on sys tables (pages in object ids like sysschobjs), you are in metadata contention, which is what memory-optimized tempdb metadata (2019, `ALTER SERVER CONFIGURATION SET MEMORY_OPTIMIZED TEMPDB_METADATA = ON`, restart required) addresses. Rule of thumb: if sustained PAGELATCH waits exceed a few percent of total wait time on a system creating thousands of temp tables per second, it is worth testing. Known limitation: with this option, a single transaction cannot touch memory-optimized tables in another database and tempdb metadata at once in some cross-database cases, and columnstore indexes on temp tables were unsupported initially.
+
+### Temp table versus table variable, in numbers
+Both live in tempdb. The important difference is statistics: a `#temp` table has real column statistics and triggers recompiles at thresholds; a table variable has no column statistics (cardinality guessed as 1 row before 2019, a fixed guess since). **Table variable deferred compilation** (compat level 150, 2019+) uses the actual row count at first compile, which fixes many underestimates but still gives no histogram.
+
+```sql
+DECLARE @ids TABLE (id int PRIMARY KEY);
+INSERT @ids SELECT TOP (50000) object_id FROM sys.all_columns;
+
+SELECT COUNT(*) FROM @ids i JOIN sys.all_columns c ON c.object_id = i.id;
+-- Compat 140: estimated rows 1, nested loops, ~2 s
+-- Compat 150: estimated rows 50000, hash join, ~80 ms
+```
+
+Rule of thumb: table variables below roughly 100 rows are fine; above that, prefer `#temp` with an index, especially if joined to large tables. Temp tables created inside a stored procedure can be cached and reused between executions (cheap), but adding a named constraint or running DDL after creation defeats the caching.
+
+### Memory internals and a grant investigation
+Check which clerks use the most memory, and whether the system is waiting for grants:
+
+```sql
+SELECT TOP (8) type, SUM(pages_kb) / 1024 AS mb
+FROM sys.dm_os_memory_clerks
+GROUP BY type ORDER BY mb DESC;
+```
+
+```text
+type                          mb
+MEMORYCLERK_SQLBUFFERPOOL     96214
+CACHESTORE_SQLCP              3120
+MEMORYCLERK_SQLQERESERVATIONS 1804
+USERSTORE_TOKENPERM           412
+```
+
+A bloated `CACHESTORE_SQLCP` (several GB of single-use ad hoc plans) is the signature of unparameterised dynamic SQL; enable **optimize for ad hoc workloads** (stores a stub on first execution) or fix the app. A large `USERSTORE_TOKENPERM` is the security-cache bloat bug family, sometimes cleared by `DBCC FREESYSTEMCACHE('TokenAndPermUserStore')`.
+
+For grants:
+
+```sql
+SELECT session_id, requested_memory_kb / 1024 AS req_mb, granted_memory_kb / 1024 AS granted_mb,
+       used_memory_kb / 1024 AS used_mb, ideal_memory_kb / 1024 AS ideal_mb, wait_time_ms
+FROM sys.dm_exec_query_memory_grants
+ORDER BY requested_memory_kb DESC;
+```
+
+If `granted_mb` is NULL/0 and `wait_time_ms` grows, you are in a RESOURCE_SEMAPHORE queue. A big gap between `granted_mb` and `used_mb` means an over-grant (wasted memory); a spill means an under-grant. Since 2017 **adaptive memory grant feedback** (batch mode) and in 2019 row mode adjusts grants between executions; 2022 adds percentile and persistence through Query Store. By default a single query can take at most 25 percent of the workspace memory (Resource Governor `REQUEST_MAX_MEMORY_GRANT_PERCENT`), so four big queries can starve everything else.
+
+### Reading waits like a senior
+Cumulative numbers mislead, so snapshot deltas are the baseline technique:
+
+```sql
+SELECT wait_type, waiting_tasks_count, wait_time_ms, signal_wait_time_ms
+INTO #w1 FROM sys.dm_os_wait_stats;
+WAITFOR DELAY '00:01:00';
+
+SELECT TOP (5) w2.wait_type,
+       (w2.wait_time_ms - w1.wait_time_ms) / 1000.0 AS delta_s,
+       (w2.signal_wait_time_ms - w1.signal_wait_time_ms) * 100.0
+         / NULLIF(w2.wait_time_ms - w1.wait_time_ms, 0) AS signal_pct
+FROM sys.dm_os_wait_stats w2 JOIN #w1 w1 ON w1.wait_type = w2.wait_type
+ORDER BY delta_s DESC;
+```
+
+Signal wait is time spent in the runnable queue after the resource became available. Overall signal wait above about 20 to 25 percent of total waits suggests CPU pressure even if SOS_SCHEDULER_YIELD does not top the list. Other rules of thumb: average `WRITELOG` above 2 to 5 ms and data file read latency above 10 to 20 ms (OLTP) deserve attention; `sys.dm_io_virtual_file_stats` gives `io_stall_read_ms / num_of_reads` for this. On Azure SQL Database use `sys.dm_db_wait_stats` (database scope) since the instance view is not exposed.
+
+```mermaid
+sequenceDiagram
+    participant W as Worker
+    participant S as Scheduler
+    participant R as Resource
+    W->>S: "RUNNING on CPU"
+    W->>R: "Needs page or lock"
+    R-->>W: "Not available"
+    W->>S: "SUSPENDED (resource wait)"
+    R->>S: "Resource ready"
+    S->>S: "RUNNABLE queue (signal wait)"
+    S->>W: "RUNNING again"
+```
+
+### Extended Events: deadlock and spill examples
+Read recent deadlocks from system_health without enabling anything:
+
+```sql
+SELECT CAST(event_data AS xml).query('(event/data/value/deadlock)[1]') AS deadlock_graph,
+       CAST(event_data AS xml).value('(event/@timestamp)[1]', 'datetime2') AS utc_time
+FROM sys.fn_xe_file_target_read_file(N'system_health*.xel', NULL, NULL, NULL)
+WHERE object_name = 'xml_deadlock_report';
+```
+
+A targeted session for spills, a frequent hidden cause of tempdb growth:
+
+```sql
+CREATE EVENT SESSION Spills ON SERVER
+ADD EVENT sqlserver.sort_warning (ACTION (sqlserver.sql_text, sqlserver.query_hash)),
+ADD EVENT sqlserver.hash_warning (ACTION (sqlserver.sql_text, sqlserver.query_hash))
+ADD TARGET package0.event_file (SET filename = N'Spills.xel');
+```
+
+Gotchas: `ring_buffer` targets truncate XML at about 4 MB when displayed in SSMS, so large captures silently look empty; `event_file` rollover keeps only `max_rollover_files`; `sql_text` actions on events firing thousands of times per second can cost several percent CPU. Event sessions start `ON SERVER` for the instance, whereas Azure SQL Database uses `ON DATABASE` with blob storage targets.
+
+### Version notes
+- 2019: memory-optimized tempdb metadata, table variable deferred compilation, `sys.dm_db_page_info` to decode a latch page.
+- 2022: improved PFS/GAM concurrency and system page latch handling, persisted memory grant feedback.
+- 2025: tempdb space resource governance (cap per workload group), with the limit raising an error 1138 style abort for the offender instead of filling the disk.
+- Azure SQL: tempdb size scales with the service tier or vCore count and cannot be reconfigured; focus on query behaviour instead.
+
+### Interview angles
+- "The server is slow, what do you do first?" Answer: waits delta plus per-file latency plus current requests, then map to queries; do not start with perfmon counters or restarting.
+- "Why not just set max server memory to 100 percent?" The OS, thread stacks, CLR and linked-server drivers live outside the buffer pool; paging of the OS causes a worse stall than a smaller cache.
+- "Is PAGELATCH the same as PAGEIOLATCH?" No: PAGELATCH is contention on an in-memory page; PAGEIOLATCH waits for disk.
+
 ## Key points
 - tempdb serves temp objects, spills and version store; use several equal-sized files on fast storage.
 - Set max server memory deliberately; SQL Server will use what it is given.
@@ -182,3 +341,17 @@ Q: Why take two snapshots of sys.dm_os_wait_stats?
 - [ ] To compare plans
 
 Why: The totals include idle history, so deltas reveal current behaviour.
+
+Q: Waits on resource 2:1:3 with PAGELATCH_UP indicate what?
+- [ ] Slow disk reads in a user database
+- [x] Allocation bitmap (SGAM) contention in tempdb, often relieved by more equal data files
+- [ ] Lock blocking on a user table
+
+Why: The triplet is database 2 (tempdb), file 1, page 3, which is the SGAM page.
+
+Q: A single memory-hungry query can by default consume at most what share of workspace memory?
+- [ ] 100 percent
+- [x] About 25 percent, per the default Resource Governor grant cap
+- [ ] 1 percent
+
+Why: REQUEST_MAX_MEMORY_GRANT_PERCENT defaults to 25, so a few large queries can queue others on RESOURCE_SEMAPHORE.

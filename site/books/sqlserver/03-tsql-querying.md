@@ -171,6 +171,193 @@ Batch large deletes and updates to keep transactions and log growth under contro
 - Relying on implicit ordering without `ORDER BY`.
 - Applying functions to indexed columns in predicates (covered under sargability).
 
+## Going deeper
+
+### A reproducible sample dataset
+The examples below use a small dataset you can paste into a scratch database. Numbers are generated with `GENERATE_SERIES` (2022+); on older versions use a `sys.all_objects` cross join.
+
+```sql
+CREATE TABLE dbo.Customer (CustomerId int PRIMARY KEY, FullName nvarchar(80) NOT NULL, Phone varchar(20) NULL, Country char(2) NOT NULL);
+CREATE TABLE dbo.[Order]  (OrderId int IDENTITY PRIMARY KEY, CustomerId int NOT NULL, OrderDate datetime2(0) NOT NULL, Total decimal(12,2) NOT NULL, Status varchar(10) NULL);
+
+INSERT dbo.Customer VALUES (1,N'Ann','555-0101','US'),(2,N'Bo',NULL,'US'),(3,N'Cy','555-0103','DE'),(4,N'Di',NULL,'FR');
+INSERT dbo.[Order] (CustomerId, OrderDate, Total, Status) VALUES
+ (1,'2026-01-05',120.00,'Shipped'),(1,'2026-02-10',80.50,NULL),(2,'2026-01-20',2300.00,'Shipped'),
+ (3,'2026-03-01',45.00,'Cancelled'),(3,'2026-03-15',999.99,'Shipped');
+```
+
+### NULL semantics with real output
+```sql
+SELECT FullName, Phone,
+       CASE WHEN Phone = NULL THEN 'eq' WHEN Phone IS NULL THEN 'is null' ELSE 'has value' END AS test
+FROM dbo.Customer;
+```
+
+```text
+FullName  Phone     test
+Ann       555-0101  has value
+Bo        NULL      is null
+Cy        555-0103  has value
+Di        NULL      is null
+```
+
+The `= NULL` branch is never taken. Now the `<>` trap with the sample data:
+
+```sql
+SELECT COUNT(*) AS not_cancelled           FROM dbo.[Order] WHERE Status <> 'Cancelled';   -- 3, the NULL-status row is missing
+SELECT COUNT(*) AS not_cancelled_correct   FROM dbo.[Order] WHERE Status IS DISTINCT FROM 'Cancelled'; -- 4 (2022+)
+SELECT COUNT(*) AS portable_form           FROM dbo.[Order] WHERE Status <> 'Cancelled' OR Status IS NULL; -- 4
+```
+
+Aggregates ignore NULLs, `COUNT(*)` counts rows and `COUNT(col)` counts non-NULL values: `SELECT COUNT(*), COUNT(Phone) FROM dbo.Customer` returns `4, 2`. `AVG(col)` divides by the non-NULL count, so `AVG(ISNULL(col,0))` is a different number and a frequent reporting bug.
+
+### The NOT IN trap, shown
+```sql
+-- Customers who never ordered
+SELECT FullName FROM dbo.Customer
+WHERE CustomerId NOT IN (SELECT CustomerId FROM dbo.[Order]);         -- Di (works because CustomerId is NOT NULL)
+
+-- Make the subquery column nullable, add one NULL, and the same query returns no rows.
+SELECT FullName FROM dbo.Customer AS c
+WHERE NOT EXISTS (SELECT 1 FROM dbo.[Order] AS o WHERE o.CustomerId = c.CustomerId);   -- always Di
+```
+
+The execution plan for `NOT IN` on a nullable column adds an anti-semi join plus a row-count spool or a stream aggregate checking for NULLs, so it is both wrong and slower.
+
+### Joins: duplicates, anti-joins and the full picture
+Three patterns cover most join bugs.
+
+```sql
+-- 1. Row multiplication: join a header to two child tables and the children multiply.
+SELECT c.CustomerId, COUNT(*) AS rows_returned
+FROM dbo.Customer AS c
+JOIN dbo.[Order]  AS o ON o.CustomerId = c.CustomerId
+GROUP BY c.CustomerId;                -- 1:2, 2:1, 3:2 as expected; joining a second child (payments) would multiply orders by payments
+
+-- 2. Anti-join: customers without orders, using LEFT JOIN
+SELECT c.FullName
+FROM dbo.Customer AS c
+LEFT JOIN dbo.[Order] AS o ON o.CustomerId = c.CustomerId
+WHERE o.OrderId IS NULL;              -- Di; same plan as NOT EXISTS
+
+-- 3. Reconcile two tables with FULL OUTER JOIN
+SELECT COALESCE(a.Id, b.Id) AS Id, a.Val AS old_val, b.Val AS new_val
+FROM dbo.Old AS a
+FULL OUTER JOIN dbo.New AS b ON a.Id = b.Id
+WHERE a.Id IS NULL OR b.Id IS NULL OR a.Val <> b.Val;
+```
+
+When aggregating across two one-to-many relationships, aggregate each child in a derived table first, then join the one-row-per-key results; this is the standard cure for inflated totals.
+
+### Join algorithm costs and rules of thumb
+| Algorithm | Cost shape | Best when | Watch for |
+|---|---|---|---|
+| Nested loops | outer rows x cost of one inner seek | Outer under a few thousand rows, inner has an index | Missing inner index causes scans per outer row; look at "Number of executions" |
+| Merge | linear in both inputs | Both sorted on the key already (index order) | Many-to-many merge uses a worktable; an injected Sort is expensive |
+| Hash | build + probe, memory grant | Large, unsorted inputs, data warehouse | Underestimated build side spills to tempdb (warning icon on the operator) |
+
+A useful mental threshold: if the estimated outer rows are in the low thousands, loops win; around tens of thousands and up the optimizer prefers hash. Forcing with `OPTION (HASH JOIN)` or hints such as `INNER LOOP JOIN` also forces the join order for the whole query, so hint only to diagnose.
+
+### Top N per group, compared
+The `APPLY` version from the chapter is one option. The window-function form reads the table once and scales better when most groups are needed:
+
+```sql
+SELECT CustomerId, OrderId, OrderDate
+FROM (SELECT CustomerId, OrderId, OrderDate,
+             ROW_NUMBER() OVER (PARTITION BY CustomerId ORDER BY OrderDate DESC, OrderId DESC) AS rn
+      FROM dbo.[Order]) AS x
+WHERE rn <= 3;
+```
+
+Rule of thumb: `APPLY` with an index on `(CustomerId, OrderDate DESC)` wins when you select few customers or the groups are large (you read only 3 rows per group); `ROW_NUMBER` wins when you want every group and groups are small. Always add a tiebreaker to the `ORDER BY` or results are nondeterministic.
+
+### Keyset paging, complete
+OFFSET paging at offset 100,000 reads and discards 100,000 rows. Keyset (seek) paging reads only the page:
+
+```sql
+DECLARE @lastDate datetime2(0) = '2026-02-10', @lastId int = 2;
+
+SELECT TOP (20) OrderId, OrderDate
+FROM dbo.[Order]
+WHERE OrderDate < @lastDate
+   OR (OrderDate = @lastDate AND OrderId < @lastId)
+ORDER BY OrderDate DESC, OrderId DESC;
+```
+
+With an index on `(OrderDate DESC, OrderId DESC)`, reads stay at a handful of pages for any page number; OFFSET at page 5,000 can cost hundreds of thousands of reads. The trade-off: keyset paging cannot jump to an arbitrary page number. Since the optimizer must see the two-branch `OR`, SQL Server 2022 handles it well, but some teams use the `(a,b) < (x,y)` expansion in a seek predicate via an `AND (OrderDate <= @lastDate)` extra term to help the optimizer pick a seek.
+
+### Set operators in detail
+```sql
+SELECT Country FROM dbo.Customer
+INTERSECT
+SELECT 'US';                              -- US
+
+SELECT 1 AS n UNION ALL SELECT 1 UNION SELECT 2;   -- precedence: INTERSECT first, others left to right; rows: 1, 2
+```
+
+`INTERSECT` binds tighter than `UNION` and `EXCEPT`; use parentheses when mixing. Column names come from the first query; `ORDER BY` can appear only once, at the end. `UNION` on `varchar` and `nvarchar` columns converts to `nvarchar` through data type precedence, which can stop index use on the varchar side in an outer query.
+
+### Data type precedence and implicit conversion
+When two types meet in a comparison, the lower-precedence one converts to the higher. The order that bites most: `datetime` > `date` > ... > `decimal` > `int` > ... > `nvarchar` > `varchar`. So `varchar_col = N'abc'` converts the column to nvarchar on a SQL collation, which can turn a seek into a scan; `int_col = '5'` is harmless because the literal converts. Find offenders in the plan cache:
+
+```sql
+SELECT TOP (20) st.text, qp.query_plan
+FROM sys.dm_exec_cached_plans AS cp
+CROSS APPLY sys.dm_exec_query_plan(cp.plan_handle) AS qp
+CROSS APPLY sys.dm_exec_sql_text(cp.plan_handle) AS st
+WHERE CAST(qp.query_plan AS nvarchar(max)) LIKE N'%PlanAffectingConvert%';
+```
+
+### COALESCE versus ISNULL, and string pitfalls
+```sql
+DECLARE @s varchar(5) = NULL;
+SELECT ISNULL(@s, 'toolongvalue') AS isnull_result,     -- 'toolo': truncated to the first argument's type
+       COALESCE(@s, 'toolongvalue') AS coalesce_result; -- 'toolongvalue'
+```
+
+`COALESCE` expands to a `CASE`, so a subquery argument can be evaluated twice, and its result type follows data type precedence across all arguments. `ISNULL` is a function with the first argument's type and is nullability-friendly for computed columns (ISNULL makes the column NOT NULL for the engine; COALESCE does not). Other string gotchas: `+` with NULL yields NULL while `CONCAT` treats NULL as empty; `LEN` ignores trailing spaces (`DATALENGTH` does not); `STRING_AGG` needs `WITHIN GROUP (ORDER BY ...)` for stable order; `STRING_SPLIT` has an `enable_ordinal` argument in 2022 for position.
+
+```sql
+SELECT Country, STRING_AGG(FullName, ', ') WITHIN GROUP (ORDER BY FullName) AS people
+FROM dbo.Customer GROUP BY Country;
+```
+
+```text
+Country  people
+DE       Cy
+FR       Di
+US       Ann, Bo
+```
+
+### Modification gotchas
+- `UPDATE ... FROM` with a join that matches multiple source rows updates the target row once, with an arbitrary matching source value and no error. `MERGE` raises an error in that case, which is one argument for it; the other fix is to aggregate the source first.
+- `OUTPUT ... INTO` is required when a table has enabled triggers; plain `OUTPUT` returning rows to the client fails there.
+- `DELETE TOP (n)` has no order; to delete the oldest first, delete through a CTE with `ORDER BY` in a `TOP` subquery.
+- A batching loop should commit per batch and `WAITFOR DELAY '00:00:01'` between batches if replicas lag. Batches under about 4,000 rows avoid lock escalation to a table lock (the threshold is roughly 5,000 locks).
+
+```sql
+WHILE 1 = 1
+BEGIN
+    DELETE TOP (4000) FROM dbo.Log WHERE CreatedAt < DATEADD(DAY, -90, SYSUTCDATETIME());
+    IF @@ROWCOUNT = 0 BREAK;
+END
+```
+
+### Version notes
+| Feature | Version |
+|---|---|
+| `STRING_AGG`, `TRIM` improvements, `CONCAT_WS` | 2017 |
+| `STRING_SPLIT` ordinal, `DATETRUNC`, `GENERATE_SERIES`, `GREATEST`/`LEAST`, `IS DISTINCT FROM`, `WINDOW` clause | 2022 |
+| `LTRIM`/`RTRIM` with characters, `DATE_BUCKET` | 2022 |
+| Regex functions (`REGEXP_LIKE` and friends), `||` concatenation, `JSON_OBJECTAGG` | 2025 and Azure SQL |
+| `APPROX_COUNT_DISTINCT` | 2019 |
+
+### Interview angles
+- "What is the logical processing order and why does it matter?" It explains alias visibility, why `HAVING` can filter aggregates and `WHERE` cannot, and window functions being allowed only in SELECT and ORDER BY.
+- "Write a query for customers with no orders in three ways." LEFT JOIN with IS NULL, NOT EXISTS, and EXCEPT; discuss NOT IN as the incorrect fourth.
+- "Why did my total double?" Join fan-out; show aggregating before joining.
+- "Is `SELECT TOP 1` without ORDER BY deterministic?" No, and even with ORDER BY it needs a unique tiebreaker; use `WITH TIES` when ties should all be returned.
+
 ## Key points
 - Logical order is FROM, WHERE, GROUP BY, HAVING, SELECT, ORDER BY; aliases are not visible in WHERE.
 - NULL comparisons yield UNKNOWN; use IS NULL and be careful with NOT IN.
@@ -209,3 +396,17 @@ Q: Which operator is a natural fit for "latest 3 orders per customer"?
 - [x] CROSS APPLY with TOP and ORDER BY
 
 Why: APPLY runs the correlated TOP query once per outer row.
+
+Q: What does `SELECT COUNT(*), COUNT(Phone)` return on 4 customers where 2 phones are NULL?
+- [ ] 4 and 4
+- [x] 4 and 2
+- [ ] 2 and 2
+
+Why: COUNT(*) counts rows while COUNT(column) counts only non-NULL values.
+
+Q: What is the main advantage of keyset paging over OFFSET/FETCH for deep pages?
+- [ ] It allows jumping to any page number
+- [x] It seeks to the last seen key instead of reading and discarding all earlier rows
+- [ ] It removes the need for ORDER BY
+
+Why: Keyset paging uses an index seek from the last key, so cost stays constant regardless of page depth.

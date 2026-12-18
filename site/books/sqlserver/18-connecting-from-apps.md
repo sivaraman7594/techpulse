@@ -146,6 +146,147 @@ with engine.begin() as conn:                      # transaction scope
 - Long-lived EF `DbContext` with growing tracked entities.
 - Treating `TrustServerCertificate=True` as a production setting.
 
+## Going deeper
+
+### Observing connections from the server side
+The server can tell you exactly who holds the sessions and whether the app is leaking:
+
+```sql
+SELECT s.program_name, s.host_name, s.login_name,
+       COUNT(*) AS sessions,
+       SUM(CASE WHEN r.session_id IS NULL THEN 1 ELSE 0 END) AS idle_sessions,
+       SUM(CASE WHEN s.open_transaction_count > 0 THEN 1 ELSE 0 END) AS in_tran
+FROM sys.dm_exec_sessions AS s
+LEFT JOIN sys.dm_exec_requests AS r ON r.session_id = s.session_id
+WHERE s.is_user_process = 1
+GROUP BY s.program_name, s.host_name, s.login_name
+ORDER BY sessions DESC;
+```
+
+```text
+program_name  host_name  login_name  sessions  idle_sessions  in_tran
+ShopApi       web-01     shop_app    100       97             41
+ShopApi       web-02     shop_app    100       98             39
+ReportSvc     rpt-01     rpt_ro      6         6              0
+```
+
+Exactly 100 sessions per host with most idle and many `in_tran` is the textbook leak: a pool at `Max Pool Size`, connections returned dirty or never returned, transactions never committed. To see what an idle-in-transaction session last ran:
+
+```sql
+SELECT s.session_id, s.last_request_end_time, c.most_recent_sql_handle, t.text
+FROM sys.dm_exec_sessions AS s
+JOIN sys.dm_exec_connections AS c ON c.session_id = s.session_id
+CROSS APPLY sys.dm_exec_sql_text(c.most_recent_sql_handle) AS t
+WHERE s.open_transaction_count > 0 AND s.status = 'sleeping';
+```
+
+Also check what the client sent at login: `sys.dm_exec_sessions` columns `client_version`, `client_interface_name`, `is_resilient` (idle connection resiliency), and `sys.dm_exec_connections.encrypt_option`, `protocol_version` to confirm TLS and TDS 8.
+
+### Pool internals and numbers
+- Separate pools are created per connection string and per Windows identity; with integrated security impersonation each user gets a pool, which can quietly reach thousands of connections.
+- `Min Pool Size` keeps connections warm. Pool pruning removes idle connections after about 4 to 8 minutes, down to Min.
+- On creating a new pooled connection, cost is typically 5 to 30 ms on a LAN with TLS, 50 to 150 ms across regions, plus token acquisition for Entra. A reused pooled connection costs microseconds plus one `sp_reset_connection` flag piggybacked on the next request.
+- Pool cleared after errors: SqlClient clears the pool for a given string when it detects a broken connection, which is why one failover may cause a flurry of reconnections.
+- Size rule: `instances x Max Pool Size` must stay under server worker and session limits. Ten pods with default 100 means up to 1,000 sessions, but most apps need 10 to 30 concurrent connections each. Little's law: concurrent connections needed = requests per second x seconds each request holds a connection. At 500 rps with 20 ms hold time, you need about 10 connections.
+
+Detect a leak in .NET with counters or event source `Microsoft.Data.SqlClient.EventSource` (NumberOfActiveConnections, NumberOfPooledConnections). In SqlClient you can also set `Pool Blocking Period`, and in code call `SqlConnection.ClearAllPools()` only in tests.
+
+### Typed parameters and the implicit conversion trap, measured
+```sql
+CREATE TABLE dbo.Customer (CustomerId int IDENTITY PRIMARY KEY,
+                           Email varchar(100) NOT NULL, CONSTRAINT UQ_Email UNIQUE (Email));
+-- 5 million rows loaded
+
+DECLARE @e nvarchar(100) = N'anna@example.com';
+SELECT CustomerId FROM dbo.Customer WHERE Email = @e;
+-- SQL collation (Latin1_General_CI_AS is Windows, so it can seek with a dynamic seek);
+-- SQL_Latin1_General_CP1_CI_AS: Index Scan, 5M rows read, ~600 ms, warning CONVERT_IMPLICIT
+
+DECLARE @v varchar(100) = 'anna@example.com';
+SELECT CustomerId FROM dbo.Customer WHERE Email = @v;
+-- Index Seek, 1 row read, <1 ms
+```
+
+On Windows collations the engine can still seek through a dynamic seek (higher cost), but on SQL collations it must convert the whole column. Find it from the plan cache:
+
+```sql
+SELECT TOP (10) qs.execution_count, qs.total_logical_reads / qs.execution_count AS avg_reads, st.text
+FROM sys.dm_exec_query_stats AS qs
+CROSS APPLY sys.dm_exec_query_plan(qs.plan_handle) AS p
+CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
+WHERE CAST(p.query_plan AS nvarchar(max)) LIKE N'%CONVERT_IMPLICIT%'
+ORDER BY avg_reads DESC;
+```
+
+In .NET, `AddWithValue("@e", str)` infers nvarchar(length-of-value), so one SQL text produces a different parameter size per call and thus many plans (`nvarchar(16)`, `nvarchar(17)`, ...). Always specify the size: `cmd.Parameters.Add("@e", SqlDbType.VarChar, 100)`. In Dapper use `new DbString { Value = s, IsAnsi = true, Length = 100 }`. For Python, pyodbc `setinputsizes([(pyodbc.SQL_VARCHAR, 100, 0)])`.
+
+### Table-valued parameters and bulk loading
+Rather than sending 5,000 statements or building an `IN (...)` string with thousands of literals:
+
+```csharp
+var dt = new DataTable();
+dt.Columns.Add("OrderId", typeof(int));
+foreach (var id in ids) dt.Rows.Add(id);
+
+await using var cmd = new SqlCommand(
+    "SELECT o.OrderId, o.Total FROM dbo.[Order] o JOIN @ids i ON i.OrderId = o.OrderId", conn);
+var p = cmd.Parameters.AddWithValue("@ids", dt);
+p.SqlDbType = SqlDbType.Structured;
+p.TypeName = "dbo.IntList";           // CREATE TYPE dbo.IntList AS TABLE (OrderId int PRIMARY KEY)
+```
+
+Typical numbers for inserting 1 million rows over a LAN: row-by-row `INSERT` with round trips about 8 to 15 minutes; batched `fast_executemany` or TVP about 20 to 60 seconds; `SqlBulkCopy` with `BatchSize` of 10,000 to 50,000 and a `TABLOCK` into a heap or minimally logged target about 5 to 15 seconds. `STRING_SPLIT` or a JSON parameter with `OPENJSON` are alternatives for simple lists. Note TVP cardinality is guessed as 1 row unless you add `OPTION (RECOMPILE)`, and the table type has no statistics beyond the primary key.
+
+### Retry, EF Core and transactions in detail
+EF Core's `EnableRetryOnFailure` forbids user-initiated transactions outside the strategy. Correct pattern:
+
+```csharp
+var strategy = db.Database.CreateExecutionStrategy();
+await strategy.ExecuteAsync(async () =>
+{
+    await using var tx = await db.Database.BeginTransactionAsync();
+    db.Orders.Add(order);
+    await db.SaveChangesAsync();
+    await tx.CommitAsync();
+});
+```
+
+If the commit acknowledgement is lost (network drop after the server committed), a retry can duplicate the insert. Therefore add a unique idempotency key (a client-generated GUID in a unique index) and treat a duplicate key error 2627 as success for that key. To add custom transient errors: `errorNumbersToAdd: new[] { 1205 }` for deadlocks if you want automatic retry.
+
+Command timeout versus connection timeout: `Connect Timeout` covers acquiring a connection (including waiting for the pool), `CommandTimeout` (30 s) only the command. Timeout error -2 on a command means the client cancelled via attention; the server then rolls back the open transaction, so do not assume a partial commit.
+
+Idle connection resiliency: `ConnectRetryCount` default 1 and `ConnectRetryInterval` 10 seconds make SqlClient silently reconnect a broken idle connection (not mid-transaction or with session state like temp tables). Set both for Azure to reduce errors surfacing in the app.
+
+### Python specifics
+```python
+import pyodbc, random, time
+
+TRANSIENT = {40613, 40501, 49918, 49919, 49920, 10928, 10929, 1205}
+
+def run_with_retry(fn, attempts=5):
+    for i in range(attempts):
+        try:
+            return fn()
+        except pyodbc.Error as e:
+            code = int(e.args[1].split("(")[-1].split(")")[0]) if "(" in str(e.args[1]) else 0
+            if i == attempts - 1 or code not in TRANSIENT:
+                raise
+            time.sleep(min(30, 0.2 * 2 ** i) * (0.5 + random.random()))
+```
+
+Decorating the function that contains the whole transaction (connect, execute, commit) keeps retries safe. For bulk insertion remember `fast_executemany` loads parameters into memory and has issues with `varchar(max)`, `None` in typed columns and Unicode lengths; test with `setinputsizes`. ODBC Driver 18 requires explicit trust of certificates, so `Encrypt=yes;TrustServerCertificate=yes` only for local dev; in containers mount the CA instead.
+
+### Version notes
+- SqlClient 5 and 6 add Entra `Active Directory Default`, token caching, `Encrypt=Strict` (TDS 8), and in 6 support for the SQL `vector` and `json` types; `SqlBulkCopy` also supports new types in recent versions.
+- EF Core 8 and later: complex types, JSON column mapping, `ExecuteUpdate` improvements; EF Core 10 adds `vector` and `json` type mapping aligned with SQL Server 2025.
+- SQL Server 2019 and later: Accelerated Database Recovery makes aborted client transactions rollback instantly, which softens the cost of timeouts.
+- Azure SQL: connection policy Redirect requires outbound ports 11000 to 11999, otherwise use Proxy; gateways may reset idle connections after about 30 minutes, so `pool_recycle` below that.
+
+### Interview angles
+- "Pool exhausted but the DB is idle." A leak or `async` code that never disposes; verify via sessions grouped by program with open transactions.
+- "Why one SQL text has many plans?" Parameter sizes (`AddWithValue`) or `SET` option differences; look at `sys.dm_exec_plan_attributes`.
+- "How do you make a write retry safe?" Idempotency key plus unique constraint, retry the whole transaction.
+
 ## Key points
 - Pooling reuses physical connections keyed by connection string; always close or dispose promptly.
 - Pool exhaustion usually means leaks or long-held connections, not too small a pool.
@@ -184,3 +325,17 @@ Q: What does SQLAlchemy's pool_pre_ping do?
 - [ ] Increases pool size
 
 Why: It protects against stale connections after failovers or idle timeouts.
+
+Q: Why is AddWithValue with a string considered risky for plan cache and performance?
+- [ ] It disables parameterization
+- [x] It infers nvarchar with the length of each value, producing many plan variants and possible implicit conversions
+- [ ] It forces a table scan on every call
+
+Why: Parameter type and size are part of the plan cache key, so specify them explicitly to match the column.
+
+Q: A retried INSERT may be duplicated after a network drop during commit. How do you make it safe?
+- [ ] Increase the command timeout
+- [x] Use a client-generated idempotency key under a unique constraint and treat duplicate-key as success
+- [ ] Disable connection pooling
+
+Why: The first attempt may have committed before the acknowledgement was lost, so retries must be detectable as duplicates.

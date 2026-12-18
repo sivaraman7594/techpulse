@@ -172,6 +172,163 @@ GROUP BY d.[Year], p.Category;
 - Building reports straight off normalized tables with many joins at scale.
 - Mixing grains in one fact table.
 
+## Going deeper
+
+### Audit your model from the catalog
+Foreign keys without a supporting index, untrusted constraints and tables without a primary key are the three most common structural defects. Each is findable:
+
+```sql
+-- 1. Foreign keys whose child columns are not the leading columns of any index
+SELECT OBJECT_SCHEMA_NAME(fk.parent_object_id) + '.' + OBJECT_NAME(fk.parent_object_id) AS child_table,
+       fk.name AS fk_name, COL_NAME(fkc.parent_object_id, fkc.parent_column_id) AS child_col
+FROM sys.foreign_keys AS fk
+JOIN sys.foreign_key_columns AS fkc ON fkc.constraint_object_id = fk.object_id AND fkc.constraint_column_id = 1
+WHERE NOT EXISTS (SELECT 1 FROM sys.index_columns AS ic
+                  WHERE ic.object_id = fkc.parent_object_id AND ic.column_id = fkc.parent_column_id
+                    AND ic.key_ordinal = 1);
+
+-- 2. Untrusted foreign keys and check constraints
+SELECT name, OBJECT_NAME(parent_object_id) AS tbl, is_disabled, is_not_trusted
+FROM sys.foreign_keys WHERE is_not_trusted = 1
+UNION ALL
+SELECT name, OBJECT_NAME(parent_object_id), is_disabled, is_not_trusted
+FROM sys.check_constraints WHERE is_not_trusted = 1;
+
+-- 3. Tables with no primary key
+SELECT s.name, t.name FROM sys.tables AS t JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+WHERE NOT EXISTS (SELECT 1 FROM sys.indexes AS i WHERE i.object_id = t.object_id AND i.is_primary_key = 1);
+```
+
+```text
+child_table    fk_name               child_col
+dbo.OrderLine  FK_OrderLine_Product  ProductId
+```
+
+Fix an untrusted constraint by re-validating it: `ALTER TABLE dbo.OrderLine WITH CHECK CHECK CONSTRAINT FK_OrderLine_Product;`. Trusted foreign keys let the optimizer **eliminate joins**: a query that joins `OrderLine` to `Product` but selects nothing from `Product` can skip the join entirely, because the key guarantees exactly one match. This is also why `ON DELETE` rules and `NOT NULL` on the FK column affect plan quality.
+
+### Choosing the clustered key: numbers
+| Key | Width | Rows per 8 KB page in a nonclustered leaf (key + clustering key) | Notes |
+|---|---|---|---|
+| `int IDENTITY` | 4 bytes | very high | Ever-increasing, narrow, safe default; 2.1 billion limit |
+| `bigint IDENTITY` | 8 bytes | high | Use for events and logs |
+| `uniqueidentifier` (NEWID) | 16 bytes | lower | Random inserts split pages; 30 to 50 percent fragmentation within days |
+| `uniqueidentifier` (NEWSEQUENTIALID or UUIDv7 style) | 16 bytes | lower | Mostly sequential; safe for distributed generation |
+| Wide natural composite | 40+ bytes | low | Copied into *every* nonclustered index |
+
+The clustering key is replicated into each nonclustered index row, so a 16-byte GUID clustered key on a table with five indexes adds roughly `rows * 5 * 12` extra bytes compared with an int, and every key lookup compares wider values. A GUID is still acceptable when ids must be generated client-side; use sequential generation, or keep the clustered index on an `int` or `datetime2` and the GUID as a nonclustered primary key. Check page splits with `sys.dm_db_index_operational_stats` (`leaf_allocation_count`) and the `Page Splits/sec` counter.
+
+### A junction table and a self-referencing hierarchy
+```sql
+CREATE TABLE dbo.StudentCourse
+(
+    StudentId int NOT NULL REFERENCES dbo.Student(StudentId),
+    CourseId  int NOT NULL REFERENCES dbo.Course(CourseId),
+    EnrolledOn date NOT NULL DEFAULT CAST(SYSUTCDATETIME() AS date),
+    CONSTRAINT PK_StudentCourse PRIMARY KEY (StudentId, CourseId)
+);
+CREATE INDEX IX_StudentCourse_Course ON dbo.StudentCourse (CourseId, StudentId);  -- reverse access path
+```
+The composite primary key serves "courses of a student"; the reverse index serves "students of a course". Attributes of the relationship itself (the enrolment date, grade) live here, which is how you know a junction table is really a first-class entity.
+
+Hierarchies with a self-reference read well with a recursive CTE:
+
+```sql
+WITH Tree AS (
+    SELECT EmployeeId, ManagerId, Name, 0 AS Depth FROM dbo.Employee WHERE ManagerId IS NULL
+    UNION ALL
+    SELECT e.EmployeeId, e.ManagerId, e.Name, t.Depth + 1
+    FROM dbo.Employee AS e JOIN Tree AS t ON e.ManagerId = t.EmployeeId
+)
+SELECT REPLICATE('  ', Depth) + Name AS org, Depth FROM Tree ORDER BY Depth, Name;
+```
+
+```text
+org               Depth
+Ada                0
+  Grace            1
+  Linus            1
+    Margaret       2
+```
+Trade-offs: adjacency list (ManagerId) is simple and cheap to write, but subtree queries need recursion (default `MAXRECURSION` is 100). A **closure table** (ancestor, descendant, depth) makes subtree queries a plain join at the cost of O(depth) rows per insert. `hierarchyid` stores the path compactly and supports `IsDescendantOf`, but moves of a subtree need application care. SQL Server 2017 also offers **graph tables** (`AS NODE`, `AS EDGE`, `MATCH`) for many-to-many relationship traversal, and shortest-path in 2019.
+
+### Design decisions with real consequences
+**Nullable versus not null.** `NOT NULL` columns carry no null-bitmap cost and give the optimizer facts for join elimination. Add a default and a check instead of NULL when a sensible value exists. Use NULL only for "unknown" or "not applicable", and prefer a separate subtype table when whole groups of columns are optional.
+
+**Data types as part of the model.** `money` and `float` are not for money: `decimal(19,4)` is exact. `datetime2(0)` uses 6 bytes versus 8 for `datetime`; store UTC and the offset when local time matters (`datetimeoffset`). `varchar` costs half of `nvarchar` for Latin data, and UTF-8 collations (2019+) make `varchar` universal at a modest size cost for non-Latin text. `char(2)` for ISO country is right; `varchar(max)` for names is not, since it blocks indexing and can spill off-row.
+
+**Soft delete.** An `IsDeleted bit` plus a *filtered unique index* (`CREATE UNIQUE INDEX UX_Customer_Email ON dbo.Customer(Email) WHERE IsDeleted = 0`) keeps uniqueness for live rows only. The cost is that every query must filter; wrap it in a view or use row-level security predicate to enforce it. Temporal tables or an archive table are often cleaner.
+
+**Row versioning for optimistic concurrency.** Add `RowVer rowversion` and have the application send `WHERE Id = @id AND RowVer = @ver`; zero rows affected signals a conflict. EF Core's `[Timestamp]` maps to exactly this.
+
+**Computed columns for derived values.** `ALTER TABLE dbo.OrderLine ADD LineTotal AS (Qty * UnitPrice) PERSISTED;` stays correct automatically and can be indexed; it beats a manually maintained copy.
+
+**Check constraints as documentation that executes.** `CHECK (EndDate >= StartDate)`, `CHECK (Status IN ('N','P','S'))`. Prefer lookup tables with a foreign key when the set changes at runtime.
+
+### Star schema: loading and querying in detail
+A Type 2 dimension row and the lookup of the right version when loading facts:
+
+```sql
+CREATE TABLE dbo.DimCustomer
+(
+    CustomerKey int IDENTITY PRIMARY KEY,     -- surrogate
+    CustomerId  int NOT NULL,                 -- business key
+    Name nvarchar(100) NOT NULL, Segment varchar(20) NOT NULL,
+    ValidFrom date NOT NULL, ValidTo date NOT NULL DEFAULT '9999-12-31', IsCurrent bit NOT NULL DEFAULT 1
+);
+
+-- Close the old version and open a new one when the segment changes
+UPDATE d SET d.ValidTo = @today, d.IsCurrent = 0
+OUTPUT @today, inserted.CustomerId, inserted.Name, s.Segment
+INTO #newVersions (ValidFrom, CustomerId, Name, Segment)
+FROM dbo.DimCustomer AS d JOIN stg.Customer AS s ON s.CustomerId = d.CustomerId
+WHERE d.IsCurrent = 1 AND d.Segment <> s.Segment;
+
+INSERT dbo.DimCustomer (CustomerId, Name, Segment, ValidFrom)
+SELECT CustomerId, Name, Segment, ValidFrom FROM #newVersions;
+
+-- Fact load picks the dimension version valid at the sale date
+INSERT dbo.FactSales (DateKey, CustomerKey, ProductKey, Quantity, Amount)
+SELECT CONVERT(int, FORMAT(s.SaleDate, 'yyyyMMdd')), c.CustomerKey, p.ProductKey, s.Qty, s.Amount
+FROM stg.Sales AS s
+JOIN dbo.DimCustomer AS c ON c.CustomerId = s.CustomerId AND s.SaleDate >= c.ValidFrom AND s.SaleDate < c.ValidTo
+JOIN dbo.DimProduct  AS p ON p.ProductId = s.ProductId AND p.IsCurrent = 1;
+```
+(`FORMAT` is slow, about 20 times slower than `CONVERT(char(8), date, 112)`; avoid it in loads.)
+
+Typical warehouse performance numbers: a clustered columnstore fact table compresses 5 to 10 times versus rowstore, scans in batch mode at hundreds of millions of rows per second per core, and benefits from ordered ingestion (row groups of 1,048,576 rows with min/max metadata enable **segment elimination** on the date key). Load in batches of at least 102,400 rows to go straight to compressed row groups; smaller trickle inserts land in open delta stores. Add a nonclustered B-tree index to the columnstore only for point lookups.
+
+```mermaid
+flowchart LR
+    SRC["Source systems"] --> STG["Staging tables"]
+    STG --> DIM["Load dimensions: SCD 1 and 2"]
+    DIM --> FACT["Load facts: key lookup"]
+    FACT --> AGG["Aggregates and semantic model"]
+```
+
+Fact table kinds: **transaction** (one row per event), **periodic snapshot** (one row per entity per period, with semi-additive balances) and **accumulating snapshot** (one row per process instance, updated as milestones occur, with several date keys). Factless facts record events with no measure, such as attendance. A **degenerate dimension** is an identifier like an order number stored directly in the fact table. A **junk dimension** collapses low-cardinality flags into one small table. **Conformed dimensions** (the same DimDate and DimCustomer shared across facts) are what allow cross-process reporting.
+
+### Version notes
+- 2016 SP1: columnstore, partitioning and compression in all editions.
+- 2017: graph tables; 2019: shortest path, UTF-8 collations, `OPTIMIZE_FOR_SEQUENTIAL_KEY`.
+- 2022: ledger tables for tamper-evident rows; Azure Synapse Link and Fabric mirroring for analytics without ETL; `GENERATE_SERIES` is handy to build a date dimension.
+- 2025: native vector type for embeddings alongside relational design; regular expressions for validation checks.
+
+Building a date dimension in one statement:
+
+```sql
+SELECT CONVERT(int, CONVERT(char(8), d, 112)) AS DateKey, d AS FullDate,
+       YEAR(d) AS [Year], MONTH(d) AS [Month], DATENAME(WEEKDAY, d) AS DayName
+INTO dbo.DimDate
+FROM (SELECT DATEADD(DAY, value, '2020-01-01') AS d FROM GENERATE_SERIES(0, 4017)) AS x;   -- 2022+
+```
+
+### Senior interview angles
+1. "Surrogate key everywhere?" Not for tiny immutable lookups, but yes for entities, with the natural key kept unique.
+2. "Why did the optimizer remove a join?" A trusted FK plus a non-null column guarantees the match, so unreferenced joined tables are redundant.
+3. "How do you model a many-to-many with attributes?" A junction table promoted to an entity, with its own surrogate or composite key.
+4. "Normalization versus performance?" Normalize first, then denormalize only measured hot paths and enforce the copies.
+5. "What is the grain and why does it matter?" It fixes what a fact row means; mixing grains causes double counting when you sum.
+
 ## Key points
 - Use narrow surrogate primary keys and enforce natural keys with unique constraints.
 - Foreign keys protect integrity and help the optimizer; index them yourself.
@@ -210,3 +367,17 @@ Q: What does a Type 2 slowly changing dimension do?
 - [ ] Deletes the old row
 
 Why: Type 2 keeps every version, enabling historical reporting.
+
+Q: Why does a foreign key that is not trusted (is_not_trusted = 1) matter?
+- [ ] It stops enforcing new inserts
+- [x] The optimizer cannot rely on it for join elimination and other simplifications, and existing rows were never validated
+- [ ] It makes the child table read-only
+
+Why: Re-enabling WITH NOCHECK leaves old rows unchecked, so the engine ignores the constraint for plan simplification until you re-validate it WITH CHECK.
+
+Q: Why is a random GUID as the clustered key problematic compared with an int identity?
+- [ ] GUIDs cannot be unique
+- [x] Random inserts cause page splits and fragmentation, and the wide key is copied into every nonclustered index
+- [ ] GUIDs cannot be primary keys
+
+Why: Non-sequential keys scatter inserts across the B-tree, while the 16-byte clustering key inflates all secondary indexes.

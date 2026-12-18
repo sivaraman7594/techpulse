@@ -121,6 +121,153 @@ EXEC sp_spaceused 'dbo.Customer';
 - Skipping foreign keys "for speed" and then losing integrity and join elimination.
 - Shrinking files on a schedule.
 
+## Going deeper
+
+### Looking at a real page
+You can read a page with the undocumented but long-stable `DBCC IND` and `DBCC PAGE`. Use them only on test systems; they are a learning tool.
+
+```sql
+CREATE TABLE dbo.PageDemo (Id int IDENTITY PRIMARY KEY, Name varchar(100) NOT NULL, Qty int NOT NULL);
+INSERT dbo.PageDemo (Name, Qty) VALUES ('alpha', 1), ('beta', 2), ('gamma', 3);
+
+-- supported alternative to DBCC IND (2012+)
+SELECT allocated_page_file_id AS file_id, allocated_page_page_id AS page_id,
+       page_type_desc, is_allocated, previous_page_page_id, next_page_page_id
+FROM sys.dm_db_database_page_allocations(DB_ID(), OBJECT_ID('dbo.PageDemo'), 1, NULL, 'DETAILED');
+```
+
+```text
+file_id  page_id  page_type_desc  is_allocated  previous_page_page_id  next_page_page_id
+1        312      IAM_PAGE        1             NULL                   NULL
+1        313      DATA_PAGE       1             NULL                   NULL
+```
+
+```sql
+DBCC TRACEON (3604);
+DBCC PAGE ('Shop', 1, 313, 3);   -- style 3: header plus per-row detail
+```
+
+The output shows `m_type = 1` (data page), `m_slotCnt = 3`, `m_freeCnt`, and for each slot the record type, `Record Attributes = NULL_BITMAP VARIABLE_COLUMNS` and the fixed-length bytes. This is how you prove to yourself that fixed columns come first, then the null bitmap, then the variable-length offset array and data.
+
+### Row size arithmetic
+A fixed-width row uses: 4 bytes of header (status bits plus offset to the null bitmap), the fixed data, a 2-byte column count, a null bitmap of `ceil(columns/8)` bytes, and for variable columns a 2-byte count plus 2 bytes per column plus the data. Each row also costs 2 bytes in the slot array. A table with `int, int, char(100)` is 4 + 108 + 2 + 1 + 2 = about 117 bytes, so roughly 8,096 - 96 header = 8,000 usable bytes / 119 = about 67 rows per page. Compute density yourself rather than guessing:
+
+```sql
+SELECT index_id, index_level, page_count, record_count,
+       avg_record_size_in_bytes, avg_page_space_used_in_percent, avg_fragmentation_in_percent
+FROM sys.dm_db_index_physical_stats(DB_ID(), OBJECT_ID('dbo.Customer'), NULL, NULL, 'DETAILED');
+```
+
+`avg_page_space_used_in_percent` well below 100 on an ever-increasing key means rows were deleted or updated to grow; on a GUID key, 60 to 75 percent is typical because of splits. Use `SAMPLED` or `LIMITED` mode on big tables: `DETAILED` reads every page.
+
+### Page splits, observed
+Count splits by type: a normal end-of-index append is not a bad split.
+
+```sql
+SELECT [Current LSN], Operation, Context, AllocUnitName
+FROM sys.fn_dblog(NULL, NULL)
+WHERE Operation = N'LOP_DELETE_SPLIT';
+```
+
+`LOP_DELETE_SPLIT` entries are genuine mid-index splits (rows moved to a new page). In a test, inserting 100,000 rows with `NEWID()` as the clustered key typically produces tens of thousands of these and about 1.5 to 2 times the log of the same load with an identity key. The perfmon counter `Page Splits/sec` includes harmless appends, so it overstates the problem; check `Access Methods` counters together with the log method above.
+
+Fill factor guidance: 100 for static or append-only tables, 90 to 95 for indexes with random inserts or growing rows, and never apply a server-wide default of 80. Also `PAD_INDEX = ON` applies the fill factor to intermediate levels, which is rarely needed.
+
+### Data type numbers to remember
+| Type | Storage | Gotcha |
+|---|---|---|
+| int | 4 bytes | Max 2,147,483,647; an identity on a busy log table can exhaust it in months |
+| bigint | 8 bytes | Doubles key size in every nonclustered index |
+| decimal(p,s) | 5, 9, 13 or 17 bytes | 1-9 digits 5 B, 10-19 9 B, 20-28 13 B, 29-38 17 B |
+| datetime | 8 bytes | Rounds to .000/.003/.007 ms; `'2026-12-18 23:59:59.999'` rounds to the next day |
+| datetime2(7) | 8 bytes | 6 bytes at precision 0-2, 7 at 3-4, 8 at 5-7 |
+| date | 3 bytes | Use when time of day is irrelevant |
+| uniqueidentifier | 16 bytes | Random unless NEWSEQUENTIALID |
+| nvarchar(n) | 2 bytes per char + 2 | Characters outside the BMP use 4 bytes (surrogate pairs), so length counts bytes pairs not characters |
+
+The datetime rounding trap is worth a demonstration:
+
+```sql
+DECLARE @a datetime = '2026-12-18T23:59:59.999', @b datetime2(3) = '2026-12-18T23:59:59.999';
+SELECT @a AS as_datetime, @b AS as_datetime2;
+```
+
+```text
+as_datetime              as_datetime2
+2026-12-19 00:00:00.000  2026-12-18 23:59:59.999
+```
+
+This is why `BETWEEN '2026-12-01' AND '2026-12-31 23:59:59.997'` hacks exist, and why half-open ranges (`>= start AND < next_start`) are the correct pattern.
+
+### Decimal and float precision
+```sql
+SELECT CAST(0.1 AS float) + CAST(0.2 AS float) AS f,
+       CAST(0.1 AS decimal(5,2)) + CAST(0.2 AS decimal(5,2)) AS d,
+       CAST(10 AS decimal(10,2)) / CAST(3 AS decimal(10,2)) AS division;
+```
+
+```text
+f                     d      division
+0.30000000000000004   0.30   3.333333
+```
+
+The division result shows decimal scale rules: for `p1,s1 / p2,s2` the result scale is `max(6, s1 + p2 + 1)` capped at 38 precision, and when precision overflows the scale is trimmed down to a minimum of 6. Financial code that chains multiplications and divisions can silently lose scale, so add explicit casts to the target scale at each step.
+
+### Row-overflow, LOB and in-row options
+A table with `varchar(5000)` and `varchar(5000)` can be created, but a row exceeding 8,060 bytes in-row pushes the widest variable column to a row-overflow page, leaving a 24-byte pointer. Reading that column costs an extra page read. For `(max)` types, the default stores values up to 8,000 bytes in-row if they fit; `sp_tableoption 'dbo.T', 'large value types out of row', 1` forces them out. `text`, `ntext` and `image` are deprecated: replace them.
+
+Check allocation unit types to see what a table really uses:
+
+```sql
+SELECT au.type_desc, au.total_pages*8/1024.0 AS total_mb, au.used_pages*8/1024.0 AS used_mb
+FROM sys.allocation_units AS au
+JOIN sys.partitions AS p ON au.container_id = p.partition_id
+WHERE p.object_id = OBJECT_ID('dbo.Customer');
+```
+
+`IN_ROW_DATA`, `ROW_OVERFLOW_DATA` and `LOB_DATA` appear as separate rows; a large `ROW_OVERFLOW_DATA` entry is a sign of oversized variable columns.
+
+### Compression: estimate before you commit
+```sql
+EXEC sp_estimate_data_compression_savings 'dbo', 'OrderLine', NULL, NULL, 'PAGE';
+
+ALTER INDEX ALL ON dbo.OrderLine
+REBUILD WITH (DATA_COMPRESSION = PAGE, ONLINE = ON, MAXDOP = 4);
+```
+
+Typical ratios: 2x to 4x for page compression on OLTP tables with repeating values, near 1x for already-random or already-compressed data, and 8x to 10x for columnstore on analytic facts. Compression is available in all editions from 2016 SP1. Backup compression is separate, and a compressed table backs up with limited further gain. Compression has CPU cost on write and on read of cold pages, but pages stay compressed in memory, which effectively enlarges the buffer pool. For LOB data, `COMPRESS()`/`DECOMPRESS()` use gzip into `varbinary(max)`, and 2025 adds more options for JSON storage.
+
+### Instant file initialization and log growth
+Data file growth is instant with IFI (the "Perform volume maintenance tasks" right; SQL Server 2016+ setup offers a checkbox). Log files are always zeroed, with one exception: since 2022, log autogrowth up to 64 MB can skip zeroing. Check IFI:
+
+```sql
+SELECT servicename, instant_file_initialization_enabled FROM sys.dm_server_services;
+```
+
+VLF creation rules for growth: under 64 MB adds 4 VLFs, 64 MB to 1 GB adds 8, over 1 GB adds 16 (since 2014 the algorithm only applies if growth is below 1/8 of the current log size, otherwise a single VLF is added). Count them:
+
+```sql
+SELECT COUNT(*) AS vlf_count FROM sys.dm_db_log_info(DB_ID());
+```
+
+Aim for under a few hundred; thousands slow database startup, restore and log backup. Fix by shrinking the log once (after a log backup) and regrowing in 4 to 8 GB steps (8 GB growth makes 512 MB VLFs, which are fine).
+
+### Version notes
+| Feature | Version |
+|---|---|
+| Accelerated Database Recovery | 2019 onward, persistent version store in the user database |
+| UTF-8 collations (`_UTF8`) | 2019 onward |
+| Tempdb metadata optimized, `ALTER INDEX ... RESUMABLE` | 2019, resumable rebuild improvements 2022 |
+| `GENERATE_SERIES`, `DATETRUNC`, `GREATEST`, `LEAST`, `IS [NOT] DISTINCT FROM` | 2022 |
+| Native `json` type, `vector` type | 2025 and Azure SQL |
+| Azure SQL Database | Files are managed for you; sizes limited by tier, Hyperscale up to 128 TB |
+
+### Interview angles
+- "Heap versus clustered table, when is a heap acceptable?" Staging tables and bulk load targets; otherwise forwarding pointers on updates and unordered scans hurt, and `ALTER TABLE ... REBUILD` is needed to clean forwarded records.
+- "Why is my row bigger than I calculated?" Header, null bitmap, offset arrays, versioning tag (14 bytes added under row versioning), and page overhead.
+- "int or bigint for an identity?" Compute the burn rate; 2.1 billion at 5,000 inserts per second lasts about 5 days short of 5 years, and migrating a billion-row key later is painful, so choose bigint when in doubt.
+- "What does a trusted constraint give you?" The optimizer can use CHECK constraints for contradiction detection and foreign keys for join elimination; `WITH NOCHECK` leaves them untrusted (`is_not_trusted = 1` in `sys.foreign_keys`).
+
 ## Key points
 - A database consists of data files in filegroups plus a transaction log divided into VLFs.
 - The 8 KB page is the unit of I/O; eight pages form a 64 KB extent.
@@ -159,3 +306,17 @@ Q: Which date type is preferred for new designs?
 - [ ] varchar
 
 Why: datetime2 has a larger range, better precision and can be smaller than datetime.
+
+Q: What does `'2026-12-18T23:59:59.999'` become when stored in a `datetime` column?
+- [ ] It is stored exactly
+- [ ] It raises an out-of-range error
+- [x] It is rounded to 2026-12-19 00:00:00.000
+
+Why: datetime rounds to increments of .000, .003 or .007 seconds, so .999 rounds up to the next day; half-open ranges avoid this trap.
+
+Q: Why does `Page Splits/sec` overstate fragmentation problems?
+- [ ] It only counts index rebuilds
+- [x] It also counts harmless allocations of a new page at the end of an ever-increasing index
+- [ ] It ignores splits in tempdb
+
+Why: Appending to the end allocates a page and is counted as a split, so only mid-index splits (LOP_DELETE_SPLIT in the log) indicate real fragmentation.

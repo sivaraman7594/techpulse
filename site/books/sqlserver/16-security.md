@@ -131,6 +131,147 @@ Patch promptly; limit network exposure (firewall, private endpoints in Azure); c
 - Orphaned users after restores.
 - Granting permissions to individual users rather than roles.
 
+## Going deeper
+
+### Seeing effective permissions
+Permissions combine from many roles, so verify what a principal can actually do rather than reading role membership.
+
+```sql
+EXECUTE AS USER = 'app_user';
+SELECT permission_name FROM sys.fn_my_permissions('dbo.Employee', 'OBJECT');
+SELECT HAS_PERMS_BY_NAME('dbo.Employee', 'OBJECT', 'SELECT') AS can_select;
+REVERT;
+```
+
+```text
+permission_name  
+SELECT
+REFERENCES
+can_select = 1
+```
+
+To audit the whole database, list explicit permissions with the grantee and grantor:
+
+```sql
+SELECT pr.name AS principal, pr.type_desc, p.state_desc, p.permission_name,
+       COALESCE(OBJECT_SCHEMA_NAME(p.major_id) + '.' + OBJECT_NAME(p.major_id), p.class_desc) AS securable
+FROM sys.database_permissions AS p
+JOIN sys.database_principals  AS pr ON pr.principal_id = p.grantee_principal_id
+WHERE pr.name NOT IN ('public', 'dbo')
+ORDER BY pr.name, securable;
+```
+
+```text
+principal       type_desc      state_desc  permission_name  securable
+app_readonly    DATABASE_ROLE  GRANT       SELECT           SCHEMA
+app_readonly    DATABASE_ROLE  DENY        SELECT           dbo.Employee
+app_user        SQL_USER       GRANT       CONNECT          DATABASE
+```
+
+Gotchas: `DENY` at table level overrides `GRANT` at schema level, but there is one documented inconsistency: a column-level `GRANT` *overrides* a table-level `DENY` (so `DENY SELECT ON dbo.Emp` plus `GRANT SELECT ON dbo.Emp(Salary)` still lets the user read `Salary`). This is kept for backward compatibility; enabling the `common criteria compliance enabled` server option makes the table-level `DENY` win. Prefer column-level `DENY` for sensitive columns and test with `EXECUTE AS USER`. Membership of `sysadmin` bypasses all checks, including DENY. `CONTROL SERVER` is almost sysadmin. Ownership chaining breaks across databases (unless cross-db chaining is on, which is a risk) and with dynamic SQL, where the caller's permissions are checked inside `EXEC(...)`.
+
+### Module signing as a safer elevation
+`EXECUTE AS OWNER` or `TRUSTWORTHY ON` are easy but dangerous. Certificate signing grants a procedure a permission without changing the caller:
+
+```sql
+CREATE CERTIFICATE cert_Elevate ENCRYPTION BY PASSWORD = 'Str0ng!Pass' WITH SUBJECT = 'Elevation';
+ADD SIGNATURE TO dbo.usp_TruncateStaging BY CERTIFICATE cert_Elevate WITH PASSWORD = 'Str0ng!Pass';
+
+CREATE USER cert_user FROM CERTIFICATE cert_Elevate;
+GRANT ALTER ON OBJECT::dbo.Staging TO cert_user;
+```
+
+Any `ALTER PROCEDURE` drops the signature, which is a feature: tampering removes the privilege. A common interview point: `TRUSTWORTHY` plus a `db_owner` who is a member of a `sysadmin`-owned database enables privilege escalation to sysadmin, so audit with `SELECT name, is_trustworthy_on FROM sys.databases`.
+
+### RLS performance and bypass checks
+RLS predicates are inlined into the query plan, so a sargable filter on an indexed column adds almost no cost. Predicates calling `SESSION_CONTEXT`, joins to a lookup table or scalar UDFs cost more. Observe the plan:
+
+```sql
+SET STATISTICS XML ON;
+SELECT COUNT(*) FROM dbo.Invoice;   -- plan shows Filter or Seek predicate containing the function logic
+```
+
+```text
+Seek Predicates: [Invoice].[TenantId] = CONVERT_IMPLICIT(int, session_context(N'TenantId'))
+```
+
+Rules of thumb: in a 50 million row multi-tenant table with an index leading on `TenantId`, RLS overhead is usually under 5 percent; without that index it is a full scan per query. A frequent design flaw is a connection pool where `sp_set_session_context` is not reset: with `@read_only = 1` the value cannot be changed on that connection, so the pool's `sp_reset_connection` clears it and the app must set it every time. Test inference: an attacker cannot see filtered rows, but `WHERE 1/(TenantId-43) = 1` can raise a divide-by-zero error revealing existence. That is the side-channel mentioned above; mitigate with `SET` options and low privileges. Use `ALTER SECURITY POLICY ... WITH (STATE = OFF)` only in controlled maintenance.
+
+### Dynamic data masking in practice
+```sql
+ALTER TABLE dbo.Customer ALTER COLUMN Email ADD MASKED WITH (FUNCTION = 'email()');
+ALTER TABLE dbo.Customer ALTER COLUMN Phone ADD MASKED WITH (FUNCTION = 'partial(0,"XXX-XXX-",4)');
+GRANT UNMASK ON dbo.Customer(Email) TO support_lead;   -- granular unmask from 2022
+
+EXECUTE AS USER = 'report_user';
+SELECT TOP (2) Email, Phone FROM dbo.Customer;
+REVERT;
+```
+
+```text
+Email               Phone
+aXXX@XXXX.com       XXX-XXX-4417
+bXXX@XXXX.com       XXX-XXX-9021
+```
+
+The inference hole: `SELECT * FROM dbo.Customer WHERE Email LIKE 'a%'` still filters on the real value, so a patient user can binary-search the data. Masking is for reducing accidental exposure only.
+
+### Always Encrypted limits and TDE mechanics
+A parameterised query against a deterministic encrypted column must pass a parameter with the exact column type, otherwise the driver raises "Operand type clash". Examples:
+
+```csharp
+cmd.CommandText = "SELECT Id FROM dbo.Patient WHERE Ssn = @ssn";
+cmd.Parameters.Add(new SqlParameter("@ssn", SqlDbType.Char, 11) { Value = ssn });   // must match char(11)
+```
+
+Without enclaves: no `LIKE`, no range, no `ORDER BY` on ciphertext (only equality for deterministic), and cannot be used in computed columns. Randomized columns cannot be indexed or joined.
+
+TDE hierarchy: the Windows DPAPI protects the service master key, which protects the database master key in master, which protects a certificate, which protects the database encryption key (DEK) stored in the database boot page. View progress and state:
+
+```sql
+SELECT DB_NAME(database_id) AS db, encryption_state, percent_complete, key_algorithm, key_length
+FROM sys.dm_database_encryption_keys;
+```
+
+```text
+db      encryption_state  percent_complete  key_algorithm  key_length
+tempdb  3                 0                 AES            256
+Shop    2                 41.2              AES            256
+```
+
+State 2 means in progress, 3 encrypted. Enabling TDE also encrypts tempdb for the whole instance (a small performance cost), and backup compression of TDE databases historically needed `MAXTRANSFERSIZE` above 64 KB. TDE cost is typically 3 to 5 percent CPU. SQL Server 2025 adds TDE with customer-managed keys through the Azure Key Vault in Managed Instance, plus support for TDE with `Entra`-based key access.
+
+### Auditing: read it back and size it
+```sql
+SELECT event_time, action_id, succeeded, server_principal_name, database_name, object_name, statement
+FROM sys.fn_get_audit_file(N'D:\Audit\SecAudit*.sqlaudit', DEFAULT, DEFAULT)
+WHERE event_time > DATEADD(HOUR, -1, SYSUTCDATETIME())
+ORDER BY event_time DESC;
+```
+
+```text
+event_time           action_id  succeeded  server_principal_name  object_name  statement
+2026-12-15 09:21:40  SL         1          CORP\jlee              Employee     SELECT Salary FROM dbo.Employee
+```
+
+Use `ON_FAILURE = CONTINUE` for non-critical audits, as `FAIL_OPERATION` or `SHUTDOWN` will stop the server when the audit target is full; `QUEUE_DELAY = 1000` ms is the default compromise between loss and speed. Auditing `SELECT` on a hot table with `BY public` is heavy: filter with `WHERE` predicates (2012+) on the audit.
+
+### Injection edge cases beyond quotes
+- Second-order injection: a stored value like `x'; DROP TABLE ...--` is safe on insert via parameters but dangerous when later concatenated into dynamic SQL.
+- `QUOTENAME(@name)` limits input to 128 characters and returns NULL beyond that, so test for NULL rather than concatenating it.
+- `sp_executesql` with `@tbl` used as a table name remains injectable; validate with `OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@tbl))` and an allow-list.
+- Detect attempts: log failed logins, enable Defender for SQL alerts, review plans for odd `sys.objects` access.
+
+### Version notes
+- 2019: data discovery and classification in SSMS, secure enclaves with VBS preview.
+- 2022: ledger, granular server roles, Entra ID auth for on-premises via Arc, `TDS 8.0` strict TLS.
+- 2025: TLS 1.3, managed-identity outbound access, `ENCRYPT = Strict` default in drivers, and the `OPTIMIZED_SP_EXECUTESQL` setting.
+- Azure SQL: Entra-only authentication can be enforced, firewall rules and private endpoints control the network path.
+
+### Interview angles
+- "You need DBAs to run backups but not see salaries." Backup operator role plus Always Encrypted or ledger; DDM alone is insufficient.
+- "What is the difference between a login and a user, and what is an orphaned user?" A SID mismatch after restore; fix with `ALTER USER ... WITH LOGIN`, or avoid it with contained users.
+
 ## Key points
 - Prefer Windows or Entra ID authentication; use managed identities for apps.
 - Grant least privilege through roles and schemas; DENY overrides GRANT.
@@ -169,3 +310,17 @@ Q: If a user has both GRANT and DENY for SELECT through different roles, what ha
 - [ ] The newest wins
 
 Why: An explicit DENY always overrides GRANT.
+
+Q: Why is dynamic data masking not a strong security control?
+- [ ] It encrypts data with a weak algorithm
+- [x] Filters in WHERE clauses still use the real values, so users can infer data with crafted queries
+- [ ] It only works on integer columns
+
+Why: Masking only changes the result presentation; predicates evaluate unmasked data.
+
+Q: What happens to a certificate-signed stored procedure when it is altered?
+- [ ] It keeps its signature and permissions
+- [x] The signature is dropped, so the elevated permissions no longer apply until it is re-signed
+- [ ] It becomes owned by sa
+
+Why: Dropping the signature on modification prevents tampered code from inheriting elevated rights.

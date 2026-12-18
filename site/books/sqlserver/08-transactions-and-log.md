@@ -128,6 +128,123 @@ END;
 - Not using `SET XACT_ABORT ON` so errors leave open transactions.
 - Putting data and log on the same slow volume.
 
+## Going deeper
+
+### Watching the log on a real server
+Start with where the log stands and what is holding it:
+
+```sql
+SELECT d.name, d.recovery_model_desc, d.log_reuse_wait_desc,
+       ls.total_log_size_in_bytes / 1048576 AS log_mb,
+       ls.used_log_space_in_percent
+FROM sys.databases AS d
+CROSS APPLY sys.dm_db_log_space_usage() AS ls   -- current database only
+WHERE d.database_id = DB_ID();
+```
+
+```text
+name  recovery_model_desc  log_reuse_wait_desc  log_mb  used_log_space_in_percent
+Shop  FULL                 LOG_BACKUP           61440   97.3
+```
+
+`sys.dm_db_log_space_usage` is per database; for all databases use `DBCC SQLPERF(LOGSPACE)` or loop. Find the oldest active transaction, the usual culprit behind `ACTIVE_TRANSACTION`:
+
+```sql
+SELECT s.session_id, s.login_name, s.status, s.last_request_end_time,
+       at.transaction_begin_time, DATEDIFF(MINUTE, at.transaction_begin_time, SYSDATETIME()) AS open_min,
+       dt.database_transaction_log_bytes_used / 1024 AS log_kb
+FROM sys.dm_tran_active_transactions AS at
+JOIN sys.dm_tran_session_transactions AS st ON st.transaction_id = at.transaction_id
+JOIN sys.dm_exec_sessions AS s ON s.session_id = st.session_id
+JOIN sys.dm_tran_database_transactions AS dt ON dt.transaction_id = at.transaction_id
+WHERE dt.database_id = DB_ID()
+ORDER BY at.transaction_begin_time;
+```
+
+`DBCC OPENTRAN` gives the oldest one in a single line. A sleeping session with `open_min` of 400 and tiny `log_kb` still pins the log, because truncation is limited by the *oldest* active LSN, not by the size of the transaction.
+
+### Reading the log itself
+`sys.fn_dblog` is undocumented but invaluable for experiments on a test box:
+
+```sql
+CHECKPOINT;   -- in SIMPLE recovery, clears older records
+BEGIN TRAN;
+    UPDATE dbo.Account SET Balance = Balance + 1 WHERE AccountId = 1;
+SELECT [Current LSN], Operation, Context, AllocUnitName, [Log Record Length]
+FROM sys.fn_dblog(NULL, NULL);
+ROLLBACK;
+```
+
+```text
+Current LSN             Operation          Context          AllocUnitName            Length
+00000030:000001c8:0001  LOP_BEGIN_XACT     LCX_NULL         NULL                     96
+00000030:000001c8:0002  LOP_MODIFY_ROW     LCX_CLUSTERED    dbo.Account.PK_Account   100
+```
+
+One logical update produced a 100-byte `LOP_MODIFY_ROW` record plus begin and commit records; a row insert logs the entire row, an update logs only changed bytes if the row is not moved. Each record carries the previous LSN of its transaction, which is how rollback walks backward. An in-place update of a fixed-width column logs far less than a delete plus insert, one reason `UPDATE ... SET col = col` patterns can matter. Keep in mind that rollback writes **compensation log records** (CLRs), so a rollback of a 10 GB change can itself generate close to 10 GB of log and take about as long as the original work (with ADR it is near-instant).
+
+### VLFs and autogrowth
+The log is carved into VLFs on each growth. Modern rule (2014+): growth under 64 MB creates 4 VLFs, 64 MB to 1 GB creates 8, over 1 GB creates 16. A log grown in many 1 MB steps can end with tens of thousands of VLFs, slowing startup recovery, restore and log backups.
+
+```sql
+SELECT COUNT(*) AS vlf_count, SUM(vlf_size_mb) AS total_mb,
+       SUM(CASE WHEN vlf_active = 1 THEN 1 ELSE 0 END) AS active_vlfs
+FROM sys.dm_db_log_info(DB_ID());
+```
+
+Rules of thumb: pre-size the log (for example 8 GB, then grow in 4 to 8 GB chunks), set autogrowth in fixed MB not percent, and keep VLFs under roughly 500 to 1,000. To repair a bloated count: take a log backup, `DBCC SHRINKFILE` the log to a small size, then regrow it once to the target. Instant file initialization does **not** apply to log files (except in the 2022 case of growth increments up to 64 MB), so a big autogrowth stalls every writer while zeroing; this is why many threads show `LOGBUFFER` or `WRITELOG` spikes during growth.
+
+### Commit latency numbers
+- A healthy log disk commits in under 1 ms (NVMe, Azure Premium SSD v2 and Ultra) to 2 to 5 ms (older SAN). Anything above 10 ms average write latency in `sys.dm_io_virtual_file_stats` (`io_stall_write_ms / num_of_writes` for the log file) is a red flag.
+- One session doing single-row autocommit inserts is limited to roughly 1 / latency commits per second: at 2 ms, about 500 per second. Wrapping 1,000 inserts in one transaction can turn 2 seconds of runtime into 50 ms.
+- The log buffer is 60 KB; the log flushes when it fills or when a commit asks. Many concurrent commits are *group committed* into one flush.
+- Always On synchronous replicas add the round trip to the secondary's hardening to the commit (`HADR_SYNC_COMMIT` wait).
+
+```sql
+SELECT DB_NAME(vfs.database_id) AS db, mf.type_desc,
+       vfs.io_stall_write_ms * 1.0 / NULLIF(vfs.num_of_writes, 0) AS avg_write_ms
+FROM sys.dm_io_virtual_file_stats(NULL, NULL) AS vfs
+JOIN sys.master_files AS mf ON mf.database_id = vfs.database_id AND mf.file_id = vfs.file_id
+WHERE mf.type_desc = 'LOG';
+```
+
+### Delayed durability and ADR in practice
+```sql
+ALTER DATABASE Shop SET DELAYED_DURABILITY = ALLOWED;
+BEGIN TRAN; INSERT dbo.Click(Url) VALUES (N'/home');
+COMMIT WITH (DELAYED_DURABILITY = ON);   -- returns before the flush
+EXEC sys.sp_flush_log;                   -- force hardening when needed
+```
+Loss window: up to the unflushed 60 KB buffer, typically milliseconds to a second, on a crash or failover. Never use it for financial or order data; it suits click streams and staging. Delayed durability does not weaken consistency; the database recovers cleanly, only the last transactions vanish.
+
+Accelerated database recovery changes three things: the **persistent version store** (PVS) holds row versions in the user database; **sLog** tracks only non-versioned operations; and recovery redoes from the last checkpoint without a long undo. Enable it with `ALTER DATABASE Shop SET ACCELERATED_DATABASE_RECOVERY = ON`. Watch `sys.dm_tran_persistent_version_store_stats` for `persistent_version_store_size_kb`; if a long-running snapshot transaction prevents cleanup, `log_reuse_wait_desc` can show `ACTIVE_TRANSACTION` or the PVS grows, so monitor it as you would tempdb's version store. Since SQL Server 2022 the PVS cleaner is parallel and it can be stored in a dedicated filegroup (`PERSISTENT_VERSION_STORE_FILEGROUP`).
+
+```mermaid
+flowchart LR
+    A["Long transaction runs"] --> B{"ADR enabled?"}
+    B -- "no" --> C["Log pinned until commit"]
+    B -- "yes" --> D["Log truncates, PVS keeps versions"]
+    C --> E["Rollback replays CLRs, minutes or hours"]
+    D --> F["Rollback is a version flip, near instant"]
+```
+
+### Minimal logging conditions
+For `INSERT ... SELECT` into a table, minimal logging needs: recovery SIMPLE or BULK_LOGGED, `TABLOCK`, and a target that is a heap, or an empty clustered index (or a nonempty one on 2016+ with trace flag 610 behavior now default for the first rows inserted into new pages). Rows inserted into a nonempty B-tree are fully logged unless they go to newly allocated pages. A quick test: compare `SUM([Log Record Length])` in `fn_dblog` before and after, or watch `dm_tran_database_transactions.database_transaction_log_bytes_used`. Remember that FULL recovery logs everything fully (it just does not reuse the log), and that minimally logged operations block point-in-time restore *into* the interval of the log backup that contains them under BULK_LOGGED.
+
+### Gotchas
+- `ROLLBACK` inside a trigger dooms the batch; the statement that fired it ends with error 3609.
+- `TRUNCATE TABLE` is logged (page deallocations) and transactional; it can be rolled back.
+- A log backup does not shrink the file; a shrink after a backup is a one-off repair, never a schedule.
+- `DBCC SHRINKFILE` on the log can only release free space at the end of the file, so if the active VLF sits at the end, you must back up and retry.
+- Changing from FULL to SIMPLE and back needs a **full or differential backup** afterwards to restart the log chain.
+- Savepoint names are not unique per nesting level; `ROLLBACK TRAN name` unwinds to the latest matching one and does not decrement `@@TRANCOUNT`.
+
+### Senior interview angles
+1. "Commit returned, then the server lost power. Is the data there?" Yes if the commit record was hardened; the write cache must be power-protected (`FUA` or write-through), otherwise the guarantee is only as good as the disk.
+2. "Why can a database in `In recovery` for an hour be rolling back, not redoing?" Undo of a huge transaction; recovery progress is logged in the error log, and ADR would avoid it.
+3. "Log is 200 GB and `log_reuse_wait_desc` is `AVAILABILITY_REPLICA`. What now?" Check the secondary's redo queue and network; the primary must keep the log until all replicas harden it, and dropping a stuck replica from the group releases it.
+4. "How is a log backup different from a checkpoint?" The checkpoint flushes dirty pages to data files; the log backup copies the log to a file, and only then can FULL recovery reuse the space.
+
 ## Key points
 - ACID: atomic via undo, durable via hardened log, isolated via locking or row versioning.
 - WAL guarantees a log record reaches disk before the corresponding data page does.
@@ -166,3 +283,17 @@ Q: What does @@TRANCOUNT = 2 followed by ROLLBACK do?
 - [ ] Commits the inner transaction
 
 Why: A plain ROLLBACK undoes all nested levels; only savepoints give partial rollback.
+
+Q: Why can a single sleeping session with a tiny open transaction make the log grow without bound?
+- [ ] Sleeping sessions write extra log records
+- [x] Truncation cannot pass the oldest active transaction's LSN, whatever its size
+- [ ] Open transactions disable log backups
+
+Why: The log can only be reused up to the minimum LSN still needed by an active transaction, so one old transaction pins everything after it.
+
+Q: What does DELAYED_DURABILITY = ON for a commit risk?
+- [ ] Database corruption after a crash
+- [x] Losing the most recent committed transactions whose log buffer was not yet flushed
+- [ ] Deadlocks in the log writer
+
+Why: Commit returns before the flush, so a crash can lose the last unflushed commits, but the database stays transactionally consistent.

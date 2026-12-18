@@ -154,6 +154,152 @@ Key facts:
 - Forgetting to roll back in CATCH, leaving open transactions.
 - `@@IDENTITY` where `SCOPE_IDENTITY()` is needed.
 
+## Going deeper
+
+### Cataloguing your code objects
+The catalog views let you audit what exists, how it is defined and whether it is healthy:
+
+```sql
+SELECT o.type_desc, s.name AS [schema], o.name, m.is_schema_bound, m.uses_ansi_nulls,
+       m.is_inlineable, m.inline_type, o.modify_date
+FROM sys.objects AS o
+JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+JOIN sys.sql_modules AS m ON m.object_id = o.object_id
+WHERE o.type IN ('V','P','FN','IF','TF','TR')
+ORDER BY o.type_desc, s.name, o.name;
+```
+
+```text
+type_desc              schema  name              is_schema_bound  is_inlineable  inline_type
+SQL_SCALAR_FUNCTION    sales   fnTaxRate         0                1              1
+SQL_STORED_PROCEDURE   sales   usp_AddOrder      0                0              0
+VIEW                   sales   vOrderSummary     1                0              0
+```
+
+Find dependencies before changing a column, and find broken ones afterwards:
+
+```sql
+SELECT referencing_schema_name, referencing_entity_name
+FROM sys.dm_sql_referencing_entities('dbo.Customer', 'OBJECT');
+
+SELECT OBJECT_NAME(referencing_id) AS obj, referenced_entity_name
+FROM sys.sql_expression_dependencies
+WHERE referenced_id IS NULL;   -- unresolved references (deferred name resolution)
+```
+
+Deferred name resolution lets a procedure compile even if a table does not yet exist; the error appears only at execution. That is why deployments need a smoke test and why `sp_refreshsqlmodule` exists for non-schema-bound objects after a base-table change.
+
+### How procedures are compiled and cached
+When a procedure first runs, SQL Server compiles it, caches one plan per set of plan-affecting SET options, and reuses it. Inspect the cache:
+
+```sql
+SELECT TOP (10) OBJECT_NAME(ps.object_id) AS proc_name, ps.execution_count,
+       ps.total_elapsed_time / ps.execution_count / 1000 AS avg_ms,
+       ps.total_logical_reads / ps.execution_count        AS avg_reads,
+       ps.cached_time, ps.last_execution_time
+FROM sys.dm_exec_procedure_stats AS ps
+WHERE ps.database_id = DB_ID()
+ORDER BY ps.total_worker_time DESC;
+```
+
+```text
+proc_name       execution_count  avg_ms  avg_reads  cached_time
+usp_AddOrder    1284330          1       14         2026-12-01 03:12
+usp_Search      90412            84      61200      2026-12-17 22:40
+```
+
+Statement-level recompiles happen when statistics change enough or a temp table's cardinality moves past thresholds; they are normal, but a procedure creating temp tables **then** referencing them recompiles at least once (temp-table caching avoids the creation cost when the table is created and dropped with no DDL after the create). Things that defeat temp-table caching: `ALTER TABLE` on the temp table, named constraints, and `CREATE INDEX` after creation (put indexes in the `CREATE TABLE` statement).
+
+`WITH RECOMPILE` on the procedure compiles per call and does not cache; `EXEC proc WITH RECOMPILE` does the same once. `WITH EXECUTE AS OWNER` combined with ownership chaining lets a procedure read tables the caller cannot.
+
+### Dynamic SQL done right
+```sql
+CREATE OR ALTER PROCEDURE dbo.usp_SearchOrders
+    @CustomerId int = NULL, @From date = NULL, @Sort sysname = N'OrderDate'
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @sql nvarchar(max) = N'SELECT OrderId, CustomerId, OrderDate, Total FROM dbo.[Order] WHERE 1 = 1';
+    IF @CustomerId IS NOT NULL SET @sql += N' AND CustomerId = @CustomerId';
+    IF @From       IS NOT NULL SET @sql += N' AND OrderDate >= @From';
+    -- identifiers cannot be parameters: validate against the catalog, then QUOTENAME
+    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('dbo.[Order]') AND name = @Sort)
+        THROW 50001, 'Invalid sort column', 1;
+    SET @sql += N' ORDER BY ' + QUOTENAME(@Sort);
+    EXEC sys.sp_executesql @sql, N'@CustomerId int, @From date', @CustomerId, @From;
+END;
+```
+
+Each distinct SQL text gets its own plan, so a catch-all query becomes a handful of well-tuned plans instead of one bad compromise. Rules: values travel as parameters, identifiers go through `QUOTENAME` after validation, always declare `nvarchar` for the statement, and remember dynamic SQL runs in its own scope (it cannot see local variables or `#temp` tables created *inside* it after it ends; `#temp` tables created *outside* are visible inside). It also runs under the caller's permissions unless ownership chaining applies, since chaining breaks at dynamic SQL.
+
+### Scalar UDF inlining: numbers and limits
+A scalar UDF in a SELECT list over 1 million rows used to be invoked a million times, each call costing a context switch. Typical measurements: a trivial lookup function costing 0.2 seconds inline might take 15 to 40 seconds as a scalar UDF, and force a serial plan. With inlining (compat 150) the same logic is rewritten to a subquery or `OUTER APPLY` and the optimizer can parallelize.
+
+Blockers: `WHILE` loops, references to table variables in some versions, `EXECUTE AS CALLER`-style signatures, time-sensitive intrinsics (`GETDATE`), `ROWCOUNT`-based logic, and nested functions that are themselves not inlineable. Others: the function must not call sequences or be used in a `CHECK` constraint with certain features, and the inlining depth is capped. Verify with `sys.sql_modules.is_inlineable`, and see the `ContainsInlineScalarTsqlUdfs` attribute in the plan XML. An opt-out per function is `WITH INLINE = OFF`; per database `TSQL_SCALAR_UDF_INLINING = OFF`.
+
+Gotcha: inlining can change timing of side effects and error behavior (a division by zero that used to happen in the function may now be reordered). Test calculations that rely on a row being filtered before the function runs. Also, a function that sits in a computed column used in an index must be deterministic and schema-bound.
+
+### Multi-statement TVF versus inline
+```sql
+-- MSTVF: estimate is fixed at 100 rows (1 before 2014) unless interleaved execution applies
+CREATE FUNCTION dbo.fnOrdersMs (@c int) RETURNS @t TABLE (OrderId int, Total money)
+AS BEGIN INSERT @t SELECT OrderId, Total FROM dbo.[Order] WHERE CustomerId = @c; RETURN; END;
+```
+Interleaved execution (140+) pauses optimization, runs the MSTVF, and uses the actual row count for the rest of the plan, but only for `SELECT` (read-only) statements and not when the function is on the inner side of a correlated `APPLY` per row. Rewrite as an inline TVF anyway: it benefits from index seeks, statistics and predicate pushdown, which an MSTVF's materialized table never gets.
+
+### Triggers: details that bite
+- `UPDATE(col)` and `COLUMNS_UPDATED()` tell whether a column was *named* in the SET list, not whether it changed; compare `inserted` to `deleted` for real changes.
+- Trigger recursion: `RECURSIVE_TRIGGERS` is off by default, but *nested* triggers (one trigger firing another table's) is on, up to 32 levels.
+- `AFTER` triggers see the data already modified, so `ROLLBACK` there undoes the statement; INSTEAD OF triggers must do the work themselves.
+- `SCOPE_IDENTITY()` in the caller does not see identities inserted inside a trigger, while `@@IDENTITY` does, the classic bug.
+- A table with `OUTPUT` (without `INTO`) in DML cannot have enabled triggers; use `OUTPUT ... INTO` instead.
+- To see triggers: `SELECT name, is_disabled, is_instead_of_trigger FROM sys.triggers WHERE parent_id = OBJECT_ID('dbo.Customer')`.
+- Order: `sp_settriggerorder` fixes only first and last for AFTER triggers on the same event.
+
+### Error handling edge cases with output
+```sql
+BEGIN TRY
+    SELECT 1 / 0;
+END TRY
+BEGIN CATCH
+    SELECT ERROR_NUMBER() AS num, ERROR_SEVERITY() AS sev, ERROR_STATE() AS st,
+           ERROR_PROCEDURE() AS proc_name, ERROR_LINE() AS line, ERROR_MESSAGE() AS msg;
+END CATCH;
+```
+
+```text
+num  sev  st  proc_name  line  msg
+8134 16   1   NULL       2     Divide by zero error encountered.
+```
+
+Differences from the legacy form: `RAISERROR` with severity below 11 is only a message, `RAISERROR` supports printf-style `%s` and `WITH NOWAIT` (instant progress messages), and `THROW` always has severity 16 and terminates the batch when outside a TRY. `THROW` also adds no `WITH LOG`; use `RAISERROR ... WITH LOG` or `xp_logevent` to write to the error log. In a nested call chain, an inner `THROW;` rethrows to the outer CATCH, which is how you propagate; wrapping with a new `THROW 50000, ...` loses the original number.
+
+```mermaid
+sequenceDiagram
+    participant A as "App"
+    participant P1 as "Outer proc"
+    participant P2 as "Inner proc"
+    A->>P1: EXEC
+    P1->>P2: EXEC inside TRY
+    P2-->>P1: Error 547 raised
+    P1->>P1: CATCH rolls back
+    P1-->>A: THROW rethrows 547 unchanged
+```
+
+### Version notes
+- **2016 SP1**: `CREATE OR ALTER`, `DROP IF EXISTS`, `STRING_SPLIT`.
+- **2017**: `STRING_AGG`, graph tables, `TRIM`, `CONCAT_WS`; interleaved MSTVF.
+- **2019**: scalar UDF inlining, `OPTIMIZE_FOR_SEQUENTIAL_KEY`, `UTF-8` collations.
+- **2022**: `GREATEST` and `LEAST`, `DATE_BUCKET`, `GENERATE_SERIES`, `IS [NOT] DISTINCT FROM`, `STRING_SPLIT` with an ordinal; ledger tables.
+- **2025**: regular expressions (`REGEXP_LIKE` and friends), `JSON` type functions, external REST calls via `sp_invoke_external_rest_endpoint` (also Azure SQL), and vector functions.
+
+### Senior interview angles
+1. "Why did my view with `SELECT *` return the old columns?" Metadata is captured at creation; run `sp_refreshview` or use `ALTER VIEW`.
+2. "Inline TVF versus view?" Equivalent plans, but the TVF takes parameters; a parameterized view is an iTVF.
+3. "When is a trigger acceptable?" Cross-cutting audit when you cannot change writers, DDL auditing, and enforcing rules constraints cannot express.
+4. "Why does `SET XACT_ABORT OFF` plus a client timeout leave locks?" The client's attention event stops the batch but not the open transaction, so the locks stay until the connection is closed or reset.
+5. "Can a function modify tables?" Not permanent ones; only table variables local to it. Procedures are for side effects.
+
 ## Key points
 - Views are expanded into queries; indexed views materialize results at write cost.
 - Procedures give plan reuse, security boundaries and tidy logic; start with SET NOCOUNT ON and XACT_ABORT ON.
@@ -192,3 +338,17 @@ Q: In a CATCH block, what should you usually do first when a transaction is open
 - [ ] Start another transaction
 
 Why: Rolling back releases locks and avoids partial commits; THROW then surfaces the original error.
+
+Q: In dynamic SQL, which part of the statement cannot be passed as a parameter to sp_executesql?
+- [ ] A filter value such as a customer id
+- [x] An object or column name used as an identifier
+- [ ] A date literal
+
+Why: Identifiers are part of the statement text, so validate them against the catalog and wrap them with QUOTENAME.
+
+Q: A scalar function used in a SELECT list over a large table makes the plan serial and slow in compatibility level 140. What is the most direct fix on 2019 and later?
+- [ ] Add NOLOCK
+- [x] Use compatibility level 150 so scalar UDF inlining can apply, or rewrite it as an inline table-valued function
+- [ ] Convert it to a multi-statement TVF
+
+Why: Inlining turns an eligible scalar UDF into relational expressions the optimizer can parallelize; an iTVF achieves the same by hand.

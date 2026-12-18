@@ -114,6 +114,137 @@ Sorts and hash joins request a **memory grant** computed from estimated rows and
 - Comparing estimated plans only and missing spills and row mismatches.
 - Reading elapsed time from a single cold run.
 
+## Going deeper
+
+### Reading DBCC SHOW_STATISTICS output
+```sql
+DBCC SHOW_STATISTICS ('dbo.[Order]', 'IX_Order_Customer_Date') WITH STAT_HEADER, DENSITY_VECTOR;
+DBCC SHOW_STATISTICS ('dbo.[Order]', 'IX_Order_Customer_Date') WITH HISTOGRAM;
+```
+
+```text
+Rows      Rows Sampled  Steps  Density  Average key length  Updated
+20000000  1480000       200    0        8                   Dec 10 2026 02:03AM
+
+All density   Average Length  Columns
+0.0000125     4               CustomerId
+0.00000004    12              CustomerId, OrderDate
+5E-08         16              CustomerId, OrderDate, OrderId
+
+RANGE_HI_KEY  RANGE_ROWS  EQ_ROWS  DISTINCT_RANGE_ROWS  AVG_RANGE_ROWS
+1             0           310      0                    1
+57            12400       290      55                   225.45
+80000         0           1200000  0                    1
+```
+
+Interpretation: `All density = 1 / distinct values`, so `CustomerId` has 80,000 distinct customers (1 / 0.0000125). For an unknown value (local variable) the estimate is `Rows x density` = 20,000,000 x 0.0000125 = 250 rows. For a literal that is a `RANGE_HI_KEY`, the estimate is `EQ_ROWS` (1,200,000 for customer 80000, a whale). For a value inside a step, the estimate is `AVG_RANGE_ROWS` (225). Sampling 1.48 million of 20 million rows (about 7 percent) is typical default behaviour; a skewed column may need `FULLSCAN`. Check freshness with the supported DMF:
+
+```sql
+SELECT OBJECT_NAME(s.object_id) AS tbl, s.name, sp.last_updated, sp.rows, sp.rows_sampled,
+       sp.modification_counter, sp.steps
+FROM sys.stats AS s
+CROSS APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) AS sp
+WHERE s.object_id = OBJECT_ID('dbo.[Order]');
+```
+
+A `modification_counter` of several million on a table with a stats age of weeks is the typical root cause for "yesterday it was fast". Also `sys.dm_db_incremental_stats_properties` exists for partitioned tables with incremental statistics.
+
+### The auto-update threshold, concretely
+| Table rows | Legacy threshold (500 + 20 percent) | Dynamic threshold SQRT(1000 x n) |
+|---|---|---|
+| 10,000 | 2,500 | 3,162 |
+| 1,000,000 | 200,500 | 31,623 |
+| 100,000,000 | 20,000,500 | 316,228 |
+
+At 100 million rows the legacy rule would wait for 20 million changed rows; the modern rule triggers after about 316,000. Statistics updates happen at the next compile that touches the stat, so a plan that stays cached will not see new stats until recompilation; `sp_recompile` or an `UPDATE STATISTICS` (which invalidates dependent plans) is needed. Auto-update never fires for a pure `INSERT` of rows beyond the histogram on a table that has not crossed the threshold, which is why ascending date columns suffer: estimates for "last hour" are made from a histogram that ends yesterday. Trace flag 2371 became the default behaviour at 130, and the legacy CE has a TF 2389/2390 ascending-key mitigation; the new CE handles it with a default assumption.
+
+### Cardinality estimation worked example
+Suppose `Customer` has 1,000,000 rows, `Country = 'DE'` selects 10 percent and `City = 'Berlin'` selects 2 percent, and all Berliners are in Germany.
+
+| Estimator | Estimate for `Country='DE' AND City='Berlin'` |
+|---|---|
+| Legacy CE (independence) | 1,000,000 x 0.10 x 0.02 = 2,000 rows |
+| New CE (exponential backoff) | 1,000,000 x 0.02 x sqrt(0.10) = about 6,300 rows |
+| Reality (correlated) | 20,000 rows |
+
+Both are under; the new model is closer. Backoff uses the most selective predicate fully, then sqrt for the second, then fourth root for the third, and so on (up to four predicates). Fix with multi-column statistics, which supply a combined density, or a filtered statistic:
+
+```sql
+CREATE STATISTICS ST_Customer_Country_City ON dbo.Customer (Country, City) WITH FULLSCAN;
+```
+
+You can force the model per query to test: `OPTION (USE HINT ('FORCE_LEGACY_CARDINALITY_ESTIMATION'))` or `'ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES'` / `'ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES'`.
+
+### Finding estimate errors across many plans
+Per-plan inspection does not scale, so use the actual-plan data the engine already gathers. In 2019+ with `LAST_QUERY_PLAN_STATS`:
+
+```sql
+ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON;
+
+SELECT TOP (10) st.text, qs.execution_count, qs.total_logical_reads / qs.execution_count AS avg_reads,
+       TRY_CAST(ps.query_plan AS xml) AS last_actual_plan
+FROM sys.dm_exec_query_stats AS qs
+CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
+CROSS APPLY sys.dm_exec_query_plan_stats(qs.plan_handle) AS ps
+ORDER BY avg_reads DESC;
+```
+
+Open the XML and compare `EstimateRows` with `ActualRows`. For a live view of a long query use `sys.dm_exec_query_profiles` (after `SET STATISTICS PROFILE ON` in that session, or with lightweight profiling in 2016 SP1+ and 2019 on by default):
+
+```sql
+SELECT node_id, physical_operator_name, row_count, estimate_row_count, elapsed_time_ms
+FROM sys.dm_exec_query_profiles WHERE session_id = 57 ORDER BY node_id;
+```
+
+### Warnings and what they mean
+| Warning | Cause | Typical remedy |
+|---|---|---|
+| Sort or Hash spill (level 1 to 3) | Grant too small, bad estimate | Fix estimates, update stats, ensure feedback is on, add index to avoid the Sort |
+| Implicit conversion `CONVERT_IMPLICIT` | Type mismatch | Align parameter and column types |
+| Columns with no statistics | Auto-create off or read-only DB | Enable auto-create, create manually |
+| No join predicate | Missing ON clause, accidental cross join | Fix the query |
+| Excessive grant (2019+) | Overestimate or leftovers | Memory grant feedback, `MAX_GRANT_PERCENT` |
+| Parallel plan not generated reason (`NonParallelPlanReason`) | Scalar UDF, system table access, `MAXDOP 1` | Remove the blocker |
+
+A spill of level 1 is cheap, but each level multiplies the tempdb traffic; a level 3 hash spill on a few GB can turn a 3-second query into 3 minutes.
+
+### Plan operators worth knowing cold
+- **Compute Scalar** shows expression evaluation; the cost is usually trivial, but it can hide a scalar UDF call, so check the defined values.
+- **Table Spool (Eager)** protects against Halloween problem on updates and doubles writes; **Lazy** spools feed the inner side of loops.
+- **Nested Loops with Prefetch/Optimized** reads inner pages ahead of time, which is why physical reads for lookups can look better than expected.
+- **Adaptive Join** (2017 batch mode, 2019 row mode) chooses hash or loops at runtime based on a threshold shown in the properties.
+- **Parallelism (Repartition, Gather, Distribute Streams)**: a Gather Streams with skewed per-thread rows (one thread did everything) means a parallel plan with no benefit.
+- **Row Goal** (TOP, EXISTS, FAST n) makes the optimizer favour plans that find the first rows quickly; if the data is not where it assumed, the query scans far more than expected. `OPTION (USE HINT('DISABLE_OPTIMIZER_ROWGOAL'))` tests this.
+
+### Extended Events for plans and spills
+```sql
+CREATE EVENT SESSION TrackSpills ON SERVER
+ADD EVENT sqlserver.sort_warning (ACTION (sqlserver.sql_text, sqlserver.database_name)),
+ADD EVENT sqlserver.hash_spill_details (ACTION (sqlserver.sql_text, sqlserver.database_name))
+ADD TARGET package0.ring_buffer (SET max_memory = 4096)
+WITH (MAX_DISPATCH_LATENCY = 5 SECONDS, STARTUP_STATE = OFF);
+ALTER EVENT SESSION TrackSpills ON SERVER STATE = START;
+```
+
+Use a ring buffer or an `event_file` target, and stop the session when finished. Avoid the heavy events `query_post_execution_showplan` on a busy server: it can add 20 percent or more overhead; use `query_plan_profile` (lightweight) or Query Store instead.
+
+### Intelligent Query Processing and feedback, by version
+| Feature | Compat level | Notes |
+|---|---|---|
+| Batch mode on rowstore, interleaved MSTVF, table variable deferred compilation, scalar UDF inlining | 150 (2019) | Applies without code changes |
+| Row mode memory grant feedback, adaptive joins (row mode) | 150 | Feedback adjusts after execution |
+| Parameter Sensitive Plan, CE feedback, DOP feedback, memory grant percentile persistence | 160 (2022) | Needs Query Store for persistence |
+| Optional parameter plan optimization, more feedback, vector features | 170 (2025) | Check release notes for each CU |
+
+Feedback features persist their learning in Query Store, so a database with Query Store disabled loses it on restart or eviction. Memory grant feedback stops adjusting if a query's grant oscillates (it disables itself after several unstable runs); a symptom is a plan property reading `IsMemoryGrantFeedbackAdjusted = NoFeedbackDisabled`.
+
+### Interview angles
+- "Estimated 1 row, actual 1 million, what do you do?" Find the first divergence, check stats age and sampling, local variables or table variables, functions on columns, correlated predicates; fix the cause and not the join with a hint.
+- "Why would a rebuild fix a slow query?" Updated statistics with a full scan and plan invalidation, not the defragmentation.
+- "What does the histogram not capture?" Anything beyond 200 steps, cross-column correlation, and string distribution beyond the first 100 characters.
+- "Actual plan versus estimated plan on a spill?" Only the actual plan shows the spill warning and memory used; the estimated plan cannot.
+- "How do you compare two plans of the same query?" Logical reads and CPU from `STATISTICS IO, TIME`, actual rows per operator, memory grant, and Query Store runtime stats across plan ids.
+
 ## Key points
 - A plan is a tree of operators; rows flow right to left and costs are always estimates.
 - Actual plans show real row counts, executions, spills and memory grants; compare them with estimates.
@@ -152,3 +283,17 @@ Q: Which fact about the cost values in an actual plan is true?
 - [ ] They represent milliseconds
 
 Why: Operator costs are computed at compile time and are not replaced by measured values.
+
+Q: A query uses a local variable `@c` in `WHERE CustomerId = @c`. How is the row estimate derived?
+- [ ] From the exact histogram step for the runtime value
+- [x] From the density vector, as total rows multiplied by the column's density (average rows per value)
+- [ ] It is always one row
+
+Why: A local variable's value is unknown at compile time, so the optimizer uses average selectivity from the density vector instead of the histogram.
+
+Q: Why can the new cardinality estimator still underestimate `Country = 'DE' AND City = 'Berlin'`?
+- [ ] It ignores the second predicate
+- [x] Exponential backoff dampens correlation only partially, so heavily correlated columns need multi-column statistics
+- [ ] Histograms cannot store strings
+
+Why: Backoff is a heuristic, and real correlation can be much stronger, so a multi-column statistic provides actual combined density.

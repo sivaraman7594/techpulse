@@ -122,6 +122,111 @@ GROUP BY d.name, b.type;
 - Forgetting to restore with NORECOVERY and being unable to apply the next backup.
 - Relying on HA replicas as backups.
 
+## Going deeper
+
+### What a backup really contains
+A full backup copies allocated extents, then also copies the log generated from the backup start to its end, and records the **checkpoint LSN** and **first/last LSN**. That is why restoring a full alone produces a transactionally consistent database even though pages were read at different times: crash recovery rolls forward and back using the embedded log. Inspect it:
+
+```sql
+RESTORE HEADERONLY FROM DISK = N'\\nas\backup\Shop_full.bak';
+```
+
+```text
+BackupName  BackupType  RecoveryModel  FirstLSN           CheckpointLSN      DatabaseBackupLSN  LastLSN
+NULL        1           FULL           42000000012300001  42000000012700001  0                  42000000013100001
+```
+
+`BackupType` 1 is full, 5 differential, 2 log. `DatabaseBackupLSN` of a differential or log equals the `CheckpointLSN` of the full it belongs to; that is how SQL Server validates the chain. Differentials use the **differential bitmap** (DCM page) of each GAM interval, so a differential costs time proportional to the changed extents, but still scans the bitmap for the whole file. A differential larger than roughly 50 percent of the full means the next full is cheaper to restore than diff plus logs.
+
+### Reading backup history to prove the chain
+The question "what do I need to restore to 09:12?" is answerable from msdb.
+
+```sql
+SELECT TOP (20) bs.backup_start_date, bs.type, bs.first_lsn, bs.last_lsn,
+       bs.database_backup_lsn, bs.is_copy_only, bs.compressed_backup_size / 1048576 AS mb,
+       bmf.physical_device_name
+FROM msdb.dbo.backupset AS bs
+JOIN msdb.dbo.backupmediafamily AS bmf ON bmf.media_set_id = bs.media_set_id
+WHERE bs.database_name = N'Shop'
+ORDER BY bs.backup_start_date DESC;
+```
+
+```text
+backup_start_date    type  first_lsn          last_lsn           mb    physical_device_name
+2026-12-15 09:30:01  L     4200...13900001    4200...14100001    41    \\nas\backup\Shop_log_0930.trn
+2026-12-15 09:15:01  L     4200...13700001    4200...13900001    38    \\nas\backup\Shop_log_0915.trn
+2026-12-15 00:00:02  D     4200...12800001    4200...13650001    1840  \\nas\backup\Shop_diff.bak
+```
+
+Each log's `first_lsn` must equal the previous log's `last_lsn` (or fall inside it). A gap means a lost or foreign (for example, taken by another tool) backup. Third-party snapshot or copy tools that run `BACKUP LOG` without `COPY_ONLY` silently split your chain: always check `is_copy_only` and who else has access.
+
+Find the restore plan automatically by joining `restorehistory`, or use the rule: latest full before the target, latest differential after that full and before the target, then all logs from it up to the first one that contains the target time.
+
+### Log truncation and why the log will not shrink
+Under FULL, the log only truncates after a log backup. Ask the server why:
+
+```sql
+SELECT name, recovery_model_desc, log_reuse_wait_desc FROM sys.databases;
+```
+
+```text
+name  recovery_model_desc  log_reuse_wait_desc
+Shop  FULL                 LOG_BACKUP
+Sales FULL                 AVAILABILITY_REPLICA
+Hr    SIMPLE               NOTHING
+```
+
+`LOG_BACKUP` means take one; `ACTIVE_TRANSACTION` means a long transaction; `AVAILABILITY_REPLICA` a lagging secondary; `REPLICATION` an unread log reader. After the cause is fixed, shrink once to a sane size rather than repeatedly, because a regrowth causes many VLFs (virtual log files). Check with `sys.dm_db_log_info(DB_ID())`; above a few hundred VLFs recovery and backups slow noticeably. Grow in fixed chunks of 4 to 8 GB (each growth over 64 MB creates 16 VLFs; 2022 improved this for small growths).
+
+### BULK_LOGGED, tail-log and the STOPAT edge cases
+`BULK_LOGGED` minimally logs bulk operations (index rebuilds, `SELECT INTO`, bulk insert). A log backup containing a minimally logged operation cannot be restored to a point in time within that backup, only to its end. Practice: switch to BULK_LOGGED only for the maintenance window, back up the log before and after, and never leave it that way.
+
+A complete disaster recovery with a tail:
+
+```sql
+BACKUP LOG Shop TO DISK = N'\\nas\backup\Shop_tail.trn' WITH NO_TRUNCATE, NORECOVERY, CHECKSUM;
+-- NORECOVERY puts the damaged DB into RESTORING so no further changes slip in
+
+RESTORE DATABASE Shop FROM DISK = N'\\nas\backup\Shop_full.bak' WITH NORECOVERY, REPLACE;
+RESTORE DATABASE Shop FROM DISK = N'\\nas\backup\Shop_diff.bak' WITH NORECOVERY;
+RESTORE LOG Shop FROM DISK = N'\\nas\backup\Shop_log_0915.trn' WITH NORECOVERY;
+RESTORE LOG Shop FROM DISK = N'\\nas\backup\Shop_tail.trn' WITH RECOVERY;
+```
+
+For human error (a bad `DELETE` at 09:12:30) you rarely want to roll the whole production database back. Restore to a side name with `STOPAT`, then copy the rows back:
+
+```sql
+RESTORE DATABASE Shop_Recovered FROM DISK = N'\\nas\backup\Shop_full.bak'
+  WITH NORECOVERY, MOVE 'Shop_data' TO 'D:\Data\Shop_rec.mdf', MOVE 'Shop_log' TO 'L:\Log\Shop_rec.ldf';
+RESTORE LOG Shop_Recovered FROM DISK = N'\\nas\backup\Shop_log_0915.trn'
+  WITH STOPBEFOREMARK = 'BadDelete', RECOVERY;
+```
+
+Use `BEGIN TRAN BadDelete WITH MARK 'BadDelete'` in risky deployments, so `STOPBEFOREMARK` is exact. Note that `STOPAT` times are local server time, a trap across time zones and DST.
+
+### Speed numbers and tuning
+Rules of thumb: uncompressed backup throughput is bound by the slowest of read storage, network and write target. Compression usually shrinks OLTP data by 3x to 5x and trades CPU for less I/O, so it is often faster in wall time. Test with striping:
+
+```sql
+BACKUP DATABASE Shop
+TO DISK = N'X:\bk\Shop_1.bak', DISK = N'Y:\bk\Shop_2.bak', DISK = N'Z:\bk\Shop_3.bak', DISK = N'W:\bk\Shop_4.bak'
+WITH COMPRESSION, CHECKSUM, BUFFERCOUNT = 100, MAXTRANSFERSIZE = 4194304, STATS = 10;
+```
+
+Typical results on a 2 TB database: single file to a NAS at 400 MB/s is about 85 minutes; four stripes on separate volumes can be 20 to 30 minutes. `MAXTRANSFERSIZE` over 64 KB is not supported with TDE and compression together on old builds, so verify on your version (2016 CU and later handle compressed TDE backups with larger sizes). Watch `sys.dm_exec_requests.percent_complete` and the `BACKUPIO`/`BACKUPBUFFER` waits to see whether the target is the bottleneck. Restore speed mirrors this, plus instant file initialization: without IFI, data files are zeroed before restore (log files are always zeroed), adding minutes on large files.
+
+### Version notes
+- 2019: backup to URL improvements and `sys.dm_db_log_stats`.
+- 2022: T-SQL snapshot backup (`ALTER DATABASE ... SET SUSPEND_FOR_SNAPSHOT_BACKUP = ON`, then `BACKUP ... WITH METADATA_ONLY`), S3-compatible `TO URL`, and ZSTD compression through the `ALGORITHM` option in 2025 preview and later (`COMPRESSION (ALGORITHM = ZSTD, LEVEL = MEDIUM)`) giving smaller files at similar speed.
+- 2025: backups with ZSTD are GA, and backups cannot be restored to older versions; restore only goes forward (a 2025 backup cannot be restored on 2022).
+- Azure SQL Database: no `BACKUP` command at all, only PITR, LTR and `COPY` (database copy) or BACPAC export; Managed Instance allows native copy-only to URL and restores from native backups taken on-premises via the Managed Instance Link or `RESTORE FROM URL`.
+
+### Interview angles
+- "You are told to restore the database and the latest log backup is corrupt." Restore to the last good point, accept the loss, document; this is why log backups to two locations and `CHECKSUM` matter.
+- "Differential versus log backups for RTO?" Logs are for RPO; differentials cut the number of files to apply, so improve RTO.
+- "Does copy-only full break the differential base?" No; `COPY_ONLY` leaves the differential base unchanged.
+- "Why did my diff restore fail with 'too recent'?" The differential's base LSN does not match the restored full, often because someone took a non-copy-only full in between.
+
 ## Key points
 - Derive the backup plan from RPO and RTO.
 - Combine full, differential and log backups; log backups enable point-in-time recovery.
@@ -160,3 +265,17 @@ Q: What does RESTORE VERIFYONLY prove?
 - [ ] The database is free of corruption
 
 Why: Only an actual restore plus CHECKDB validates the whole recovery process.
+
+Q: A differential restore fails because it does not belong to the restored full. What is a likely cause?
+- [ ] COMPRESSION was used on one of the backups
+- [x] Someone took another non-copy-only full backup, changing the differential base
+- [ ] The database was in SIMPLE recovery during the restore
+
+Why: A differential is tied to the most recent non-copy-only full; its DatabaseBackupLSN must match the restored full.
+
+Q: A log shows log_reuse_wait_desc = LOG_BACKUP in FULL recovery. What fixes it?
+- [ ] Shrinking the log file repeatedly
+- [x] Taking a transaction log backup, and scheduling them regularly
+- [ ] Restarting the instance
+
+Why: In FULL recovery the log only truncates after a log backup, so the wait clears once one runs.

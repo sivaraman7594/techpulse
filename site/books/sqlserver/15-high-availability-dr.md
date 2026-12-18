@@ -110,6 +110,98 @@ JOIN sys.dm_hadr_database_replica_states AS s ON s.replica_id = r.replica_id;
 - Never testing failover or the app's retry behaviour.
 - Mis-sized quorum.
 
+## Going deeper
+
+### The AG log pipeline and where time goes
+A commit on a synchronous AG waits for four steps; knowing them tells you what each queue means.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant P as Primary
+    participant S as Secondary
+    C->>P: "COMMIT"
+    P->>P: "Harden log locally"
+    P->>S: "Send log block"
+    S->>S: "Harden log to disk"
+    S-->>P: "Ack hardened"
+    P-->>C: "Commit complete"
+    S->>S: "Redo applies to data pages (async)"
+```
+
+Redo is asynchronous even in synchronous mode: the secondary acknowledges when the log is hardened, not when it is replayed. So zero RPO does not mean the readable secondary is current. Three numbers matter:
+- **Log send queue**: log on the primary not yet sent (network or secondary slowness). Drives RPO for async replicas.
+- **Redo queue**: log hardened on the secondary but not yet applied. Drives RTO (failover must finish redo) and staleness of reads.
+- **Commit latency overhead**: roughly the network round trip plus remote log flush. Same-datacenter adds about 1 to 3 ms per commit; cross-region 30 ms or more, which is why DR replicas are async.
+
+### Detailed health query with estimated RPO/RTO
+```sql
+SELECT ag.name AS ag, r.replica_server_name AS replica, DB_NAME(s.database_id) AS db,
+       s.synchronization_state_desc AS state, s.is_suspended,
+       s.log_send_queue_size AS send_kb, s.log_send_rate AS send_kb_s,
+       s.redo_queue_size AS redo_kb, s.redo_rate AS redo_kb_s,
+       CASE WHEN s.redo_rate > 0 THEN s.redo_queue_size / s.redo_rate END AS est_redo_s,
+       s.last_commit_time
+FROM sys.dm_hadr_database_replica_states AS s
+JOIN sys.availability_replicas AS r ON r.replica_id = s.replica_id
+JOIN sys.availability_groups   AS ag ON ag.group_id  = s.group_id
+ORDER BY ag.name, r.replica_server_name;
+```
+
+```text
+ag      replica  db    state          is_suspended  send_kb  send_kb_s  redo_kb  redo_kb_s  est_redo_s  last_commit_time
+ShopAG  SQLA     Shop  SYNCHRONIZED   0             0        NULL       0        NULL       NULL        2026-12-15 09:31:04
+ShopAG  SQLB     Shop  SYNCHRONIZED   0             12       41000      340      28000      0           2026-12-15 09:31:04
+ShopAG  SQLDR    Shop  SYNCHRONIZING  0             48200    9500       91000    22000      4           2026-12-15 09:30:12
+```
+
+Reading it: SQLDR is async and about 50 MB behind in sending: at 9.5 MB/s that is roughly 5 seconds of potential loss, plus 4 seconds to finish redo. Compare `last_commit_time` between primary and secondary for a direct staleness measure. `is_suspended = 1` means data movement was paused (manually, or after an error such as a full disk on the secondary); the primary log then cannot truncate.
+
+### Failover walk-through
+Planned manual failover with no data loss, executed on the target secondary (which must be SYNCHRONIZED and synchronous-commit):
+
+```sql
+ALTER AVAILABILITY GROUP ShopAG FAILOVER;
+```
+
+Disaster, with the primary gone and only an async replica reachable:
+
+```sql
+ALTER AVAILABILITY GROUP ShopAG FORCE_FAILOVER_ALLOW_DATA_LOSS;
+-- after the old primary returns, its databases are SUSPENDED: decide which to keep
+ALTER DATABASE Shop SET HADR RESUME;
+```
+
+After a forced failover the other secondaries are suspended and must be resumed manually, and the former primary can contain transactions never sent: those are discarded when it resumes as a secondary (take a backup of them first if business wants to reconcile). Gotchas: a forced failover with quorum lost requires starting the cluster with `/forcequorum` first; set `REQUIRED_SYNCHRONIZED_SECONDARIES_TO_COMMIT` (2017+) so the primary refuses commits when too few synchronous replicas are current, trading availability for guaranteed zero loss.
+
+### Cluster and quorum behaviour that bites in interviews
+- An AG health failure is detected by `HEALTH_CHECK_TIMEOUT` (default 30 s) and `FAILURE_CONDITION_LEVEL` (default 3); lowering them speeds failover but raises false-failover risk in busy or CPU-bound servers.
+- Automatic failover needs: synchronous replicas, `FAILOVER_MODE = AUTOMATIC`, both SYNCHRONIZED, and a healthy quorum. Maximum automatic failover partners: 3 replicas in 2016+ (primary plus 2 sync secondaries).
+- Use **node majority plus a cloud witness or file share witness** for an even number of nodes. Two nodes without a witness lose the cluster when one fails.
+- Dynamic quorum and dynamic witness (Windows 2012 R2+) adjust votes automatically, but do not rely on them for site failures; set `NodeWeight = 0` for DR-site nodes so a WAN split does not take down the primary site.
+
+```sql
+SELECT member_name, member_type_desc, member_state_desc, number_of_quorum_votes
+FROM sys.dm_hadr_cluster_members;
+```
+
+### Readable secondary performance notes
+Read-only workloads on a secondary use snapshot isolation implicitly (no locking hints needed or honoured), with row versions stored in secondary tempdb, and a 14-byte version pointer is added to modified rows on the primary, causing page splits if fill factor was tight. A long report on the secondary can block redo thread from applying DDL or ghost cleanup (`HADR_REDO` style blocking, visible as growing redo queue). Statistics for secondaries are created as temporary stats in tempdb because the secondary is read-only, so indexes stats may differ; run reports sparingly with the right indexes created on primary. Rule of thumb: offload read workloads that tolerate seconds of staleness, and keep reports under a few minutes.
+
+### Version notes
+- Standard Edition Basic AG: one database per AG, two replicas, no readable secondary. 2025 extends contained AG and distributed topology rules but Basic remains limited.
+- 2016: up to 3 synchronous replicas, direct seeding, SSL for DTC.
+- 2017: read-scale AGs with cluster type NONE, and `REQUIRED_SYNCHRONIZED_SECONDARIES_TO_COMMIT`.
+- 2019: up to 5 synchronous replicas, secondary-to-primary read-write connection redirection, faster database recovery with ADR.
+- 2022: contained AGs, Managed Instance link, `TLS 1.3` support, parallel redo improvements.
+- 2025: faster failover by improving redo, and more logging for the Managed Instance link with failback to SQL Server 2022 and 2025.
+- Azure SQL Database: failover group grace period is the data loss window you accept with `GracePeriodWithDataLossHours`; planned failover is always full-sync with no loss.
+
+### Interview angles
+- "Synchronous AG, primary dies, did we lose data?" Not for commits acknowledged to the client, provided the replica was SYNCHRONIZED; but redo may still need time to catch up before the database is online.
+- "FCI or AG?" FCI protects the whole instance including jobs and logins with shared storage and no data copy; AG gives separate storage and readable copies but needs object sync (or contained AG).
+- "Why does the primary log keep growing?" Query `log_reuse_wait_desc`, then check for a suspended or lagging replica.
+
 ## Key points
 - HA handles local failures; DR handles site loss; define RPO and RTO first.
 - AGs replicate databases with sync or async commit, listeners and readable secondaries.
@@ -148,3 +240,17 @@ Q: Why can a large send queue on an AG primary cause log growth?
 - [ ] It disables checkpoints
 
 Why: log_reuse_wait_desc shows AVAILABILITY_REPLICA while a replica lags.
+
+Q: In a synchronous-commit AG, when does the secondary acknowledge a commit to the primary?
+- [ ] After redo has applied the change to the data pages
+- [x] After the log block is hardened on the secondary's disk
+- [ ] Before the log block is received
+
+Why: Redo is asynchronous, so a readable secondary can lag even though no committed data is at risk.
+
+Q: A two-node cluster has no witness and one node fails. What typically happens?
+- [ ] The surviving node keeps running because it is a majority
+- [x] Quorum is lost and the cluster stops, because one of two votes is not a majority
+- [ ] The AG switches to asynchronous mode automatically
+
+Why: A witness (cloud or file share) gives an odd vote count so a single node failure keeps quorum.
