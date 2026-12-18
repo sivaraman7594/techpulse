@@ -129,6 +129,198 @@ flowchart LR
 
 **Real-world example.** A team debating Kafka versus Service Bus wrote down quality attributes (operational simplicity, per-message dead-lettering, 200 messages per second), compared the options in a one-page ADR and chose Service Bus. Two years later, an analytics need for replay emerged; the ADR's recorded trade-off showed exactly why replay was not provided, and a new ADR added Event Hubs for analytics only, superseding part of the first. A C4 container diagram in the repo showed both paths.
 
+## Going deeper
+
+### Turning quality attributes into a utility tree
+A **utility tree** (from ATAM) breaks vague attributes into concrete scenarios and ranks each by business importance (H, M, L) and technical difficulty (H, M, L). The scenarios ranked (H, H) deserve prototypes and the first ADRs.
+
+```text
+Utility
+├── Performance
+│   ├── Checkout API p95 < 500 ms at 300 rps sale peak          (H, M)
+│   └── Search results < 200 ms for 95 percent of queries       (M, M)
+├── Availability
+│   ├── Zone failure: no order loss, recovery < 5 min           (H, H)
+│   └── Region failure: RTO 1 h, RPO 5 min                      (M, H)
+├── Security
+│   └── Cross-tenant data access impossible even with app bug   (H, M)
+├── Modifiability
+│   └── New payment provider added in < 2 weeks, no core change (M, M)
+└── Cost
+    └── Idle dev environments cost < 10 percent of prod         (L, L)
+```
+
+The (H, H) availability scenario is where you spend design effort: zone-redundant services, outbox, idempotent consumers. A (L, L) item is a note, not a project.
+
+### A weighted decision matrix that avoids false precision
+```text
+Decision: messaging backbone          Weights chosen BEFORE scoring
+Criterion                  Weight   Service Bus   Event Hubs   Storage Queues
+Per-message DLQ and retry     5         5             2             3
+Replay of history             2         1             5             1
+Ops simplicity (our team)     4         4             3             5
+Throughput at 200 msg/s       2         5             5             4
+Ordering per entity           3         5             3             1
+Cost at our volume            2         3             3             5
+Weighted total                         ?             ?             ?
+```
+Service Bus: 25 + 2 + 16 + 10 + 15 + 6 = 74. Event Hubs: 10 + 10 + 12 + 10 + 9 + 6 = 57. Storage Queues: 15 + 2 + 20 + 8 + 3 + 10 = 58. The matrix is a conversation tool, not an oracle: run a **sensitivity check** (what if replay weight were 5?) and discuss the result; if two options are within about 10 percent, the matrix says "tie", so pick the more reversible one.
+
+### An ADR in the MADR style, plus a Y-statement
+The chapter shows the Nygard template. MADR adds explicit drivers and per-option pros and cons, which is better when several options were close.
+
+```markdown
+# 12. Store order aggregates in Cosmos DB
+
+* Status: accepted
+* Deciders: orders team, platform architect
+* Date: 2026-09-02
+* Technical story: ORD-481
+
+## Context and problem statement
+The Orders context needs single-digit-ms reads by order id for 40 million orders, multi-region reads,
+and no cross-order transactions. How do we store the Order aggregate?
+
+## Decision drivers
+* Read latency p95 under 20 ms in two regions
+* One aggregate per transaction (no cross-aggregate joins needed)
+* Team has strong SQL skills and little Cosmos experience
+* Budget: under 3,000 EUR per month at launch
+
+## Considered options
+* Azure SQL with read replicas
+* Cosmos DB (NoSQL API), partition key tenantId + orderId
+* PostgreSQL Flexible Server with logical replication
+
+## Decision outcome
+Chosen: "Cosmos DB", because multi-region reads with session consistency meet the latency driver
+without cross-region replication code.
+
+### Positive consequences
+* Aggregate is one document, atomic write, ETag concurrency
+### Negative consequences
+* Reporting needs a change-feed pipeline to the warehouse
+* RU cost tied to partition key discipline; training needed
+
+## Pros and cons of the options
+### Azure SQL with read replicas
+* Good, because the team knows it, and reporting is trivial
+* Bad, because cross-region read replicas lag and geo-routing is our code
+
+## Links
+* Supersedes none; relates to ADR 9 (database per service)
+* Review date: 2027-03-01
+```
+
+Y-statement version for a smaller choice: "In the context of the order API, facing a need for idempotent retries, we decided to require an Idempotency-Key header on POST and store results for 24 hours, to achieve safe client retries, accepting an extra table and key-handling code."
+
+A **review date** field is an underused feature: decisions get a built-in trigger to be rechecked, so assumptions (volume, team size, pricing) are tested instead of fossilising.
+
+### Fitness functions in both stacks
+Architecture rules should fail the build. In C#, NetArchTest expresses layering and dependency rules:
+
+```csharp
+[Fact]
+public void Domain_does_not_depend_on_infrastructure()
+{
+    var result = Types.InAssembly(typeof(Order).Assembly)
+        .That().ResideInNamespace("Shop.Domain")
+        .ShouldNot().HaveDependencyOnAny("Shop.Infrastructure", "Microsoft.EntityFrameworkCore")
+        .GetResult();
+    Assert.True(result.IsSuccessful, string.Join(", ", result.FailingTypeNames ?? []));
+}
+
+[Fact]
+public void Controllers_do_not_use_repositories_directly()
+{
+    var result = Types.InAssembly(typeof(Program).Assembly)
+        .That().HaveNameEndingWith("Controller")
+        .ShouldNot().HaveDependencyOn("Shop.Infrastructure.Persistence").GetResult();
+    Assert.True(result.IsSuccessful);
+}
+```
+
+Operational fitness functions run against the live system, for example a scheduled k6 test asserting p95 under budget, or an Azure Policy that denies public network access on storage accounts:
+
+```bash
+az policy assignment create --name deny-public-storage \
+  --policy "b2982f36-99f2-4db5-8eff-283140c09693" \
+  --scope /subscriptions/$SUB --params '{"effect":{"value":"Deny"}}'
+```
+
+```bash
+# CI: fail the build if the ADR index is out of date or a decision lacks a status
+for f in docs/adr/[0-9]*.md; do
+  grep -qiE "^\*? ?Status:" "$f" || { echo "missing status: $f"; exit 1; }
+done
+```
+
+### C4 as code with Structurizr DSL
+One model produces several consistent views, which solves the "boxes and arrows drift" problem.
+
+```text
+workspace "Online Shop" {
+  model {
+    customer = person "Customer"
+    mail = softwareSystem "Email Service" "Sends order mails" "External"
+    shop = softwareSystem "Online Shop" {
+      web = container "Web App" "SPA" "React"
+      api = container "Orders API" "Order commands and queries" "ASP.NET Core"
+      db  = container "Orders DB" "Order aggregates" "Azure SQL" "Database"
+      bus = container "Service Bus" "Order events" "Azure Service Bus"
+      notifier = container "Notifier" "Sends mails on OrderPlaced" "Azure Functions"
+    }
+    customer -> web "Places orders using" "HTTPS"
+    web -> api "Calls" "HTTPS/JSON"
+    api -> db "Reads and writes" "TDS"
+    api -> bus "Publishes OrderPlaced via outbox" "AMQP"
+    bus -> notifier "Delivers OrderPlaced" "AMQP"
+    notifier -> mail "Sends email using" "HTTPS"
+  }
+  views {
+    systemContext shop { include * autolayout lr }
+    container shop { include * autolayout lr }
+    styles { element "Database" { shape cylinder } element "External" { background #999999 } }
+  }
+}
+```
+
+```bash
+docker run --rm -v "$PWD":/usr/local/structurizr structurizr/cli export -workspace workspace.dsl -format mermaid
+```
+Export in CI and publish to the docs site so a changed relationship updates every diagram that shows it.
+
+### Failure scenarios in decision-making
+1. **Decision by loudest voice.** Fix: require at least two real options and one named downside in every ADR; reviewers ask "what would make this wrong?"
+2. **ADR written after the fact.** The record becomes a justification. Write it as a proposal in the pull request *before* implementation; discussion happens in the review.
+3. **Assumptions silently expire.** "200 msg/s" became 4,000. Include assumptions and a review date; a fitness function (an alert on message rate crossing 50 percent of the assumed ceiling) triggers re-evaluation.
+4. **Diagrams rot.** A diagram that cannot be generated from code or reviewed in a PR will drift; mark hand-drawn ones with a date and owner.
+5. **Resume-driven choice.** Check: would we pick this if nobody had to learn it? Does the team have on-call capacity to run it?
+
+### Reversibility rating
+| Decision | Door type | Cost to reverse | Approach |
+|---|---|---|---|
+| Programming language per service | Mostly one-way for that service | Rewrite | Decide with care, limit the variety |
+| Message contract (event schema) | One-way once consumers exist | Coordinated migration | Versioning policy, schema registry |
+| Choice of ORM | Two-way if behind a repository | Days to weeks | Decide quickly |
+| Cloud provider | One-way in practice | Months | Decide on strategic grounds, not portability dreams |
+| Database engine for a bounded context | Mostly one-way | Months, data migration | Prototype, ADR |
+| Feature-flag library | Two-way | Hours | Pick any |
+
+### Numbers and rules of thumb
+- An ADR is typically 200 to 500 words; if it takes a page and a half, you are writing a design document, which is fine, but link it.
+- Aim for roughly one ADR per team per month on an actively evolving system; far more means over-documenting, far fewer means invisible decisions.
+- A spike to de-risk an assumption: 1 to 3 days with a stated question and a stop condition.
+- C4: most systems need level 1 and 2 plus a handful of level 3 diagrams; level 4 is almost never worth drawing by hand.
+- Review architecture risks at a regular cadence (quarterly) and at triggers: 10 times load, a new compliance regime, a team reorganisation.
+
+### Senior-interview angles
+- "Tell me about a decision you got wrong." Choose a real example, name the assumption that failed, how you detected it and what the ADR and fitness function changed afterwards.
+- "How do you decide between two close options?" Choose the more reversible, run a time-boxed spike on the riskiest assumption, and record a review date.
+- "How do you get buy-in without authority?" Write the proposal as an ADR, invite objections in the PR, and show data from a prototype.
+- "Where does Conway's Law bite?" Four teams building a three-tier system produce four-ish modules; align team boundaries with bounded contexts before drawing the architecture.
+- "How much architecture upfront?" Enough to settle the one-way doors that the top quality attributes depend on (last responsible moment for the rest).
+
 ## Key points
 - Everything in architecture is a trade-off; aim for the least-worst option for your context.
 - Focus on hard-to-reverse decisions and decide reversible ones quickly.
@@ -167,3 +359,17 @@ Q: What is a fitness function?
 - [ ] A UML diagram type
 
 Why: Fitness functions such as load tests or dependency rules keep the architecture from drifting.
+
+Q: What is the main value of a review date or recorded assumptions in an ADR?
+- [ ] It lets the ADR be edited later without a new record
+- [x] It gives a trigger to re-test the assumptions (volume, cost, team) so the decision does not silently become wrong
+- [ ] It replaces the need for alternatives
+
+Why: Decisions rest on assumptions that change, and a review trigger makes that check deliberate.
+
+Q: Two options score within a few percent of each other in a weighted decision matrix. What is a sensible next step?
+- [ ] Trust the higher number because the matrix is precise
+- [x] Treat it as a tie, run a sensitivity check, and prefer the more reversible option after a short spike on the riskiest assumption
+- [ ] Choose the newest technology
+
+Why: Scores are subjective inputs, so near-ties should be broken by reversibility and evidence rather than false precision.

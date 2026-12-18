@@ -1,0 +1,117 @@
+{
+  "id": "cosmosdb",
+  "title": "Azure Cosmos DB: Complete Guide",
+  "subtitle": "RUs, partitioning, modeling, queries, indexing, consistency, SDKs and operations",
+  "parts": [
+    {
+      "title": "Foundations",
+      "chapters": [
+        {
+          "file": "01-what-is-cosmosdb.md",
+          "title": "What Is Azure Cosmos DB?",
+          "mins": 14
+        },
+        {
+          "file": "02-request-units.md",
+          "title": "Request Units and Throughput",
+          "mins": 15
+        },
+        {
+          "file": "03-partitioning.md",
+          "title": "Partitioning",
+          "mins": 15
+        },
+        {
+          "file": "04-data-modeling.md",
+          "title": "Data Modeling",
+          "mins": 15
+        }
+      ]
+    },
+    {
+      "title": "Querying & indexing",
+      "chapters": [
+        {
+          "file": "05-query-basics.md",
+          "title": "Query Basics",
+          "mins": 16
+        },
+        {
+          "file": "06-query-advanced.md",
+          "title": "Advanced Queries",
+          "mins": 18
+        },
+        {
+          "file": "07-indexing.md",
+          "title": "Indexing",
+          "mins": 17
+        }
+      ]
+    },
+    {
+      "title": "Consistency",
+      "chapters": [
+        {
+          "file": "08-consistency.md",
+          "title": "Consistency Levels",
+          "mins": 15
+        }
+      ]
+    },
+    {
+      "title": "Building apps",
+      "chapters": [
+        {
+          "file": "09-sdks.md",
+          "title": "SDKs: Python, .NET and FastAPI Integration",
+          "mins": 13
+        },
+        {
+          "file": "10-change-feed.md",
+          "title": "Change Feed",
+          "mins": 12
+        },
+        {
+          "file": "11-server-side.md",
+          "title": "Server-Side Programming, TTL and Unique Keys",
+          "mins": 13
+        }
+      ]
+    },
+    {
+      "title": "Operations",
+      "chapters": [
+        {
+          "file": "12-global-distribution.md",
+          "title": "Global Distribution and High Availability",
+          "mins": 13
+        },
+        {
+          "file": "13-performance.md",
+          "title": "Performance Tuning",
+          "mins": 12
+        },
+        {
+          "file": "14-security.md",
+          "title": "Security",
+          "mins": 13
+        },
+        {
+          "file": "15-backup-monitoring.md",
+          "title": "Backup, Restore and Monitoring",
+          "mins": 13
+        }
+      ]
+    },
+    {
+      "title": "Architecture",
+      "chapters": [
+        {
+          "file": "16-architecture-patterns.md",
+          "title": "Architecture Patterns, Cost and Interview Prep",
+          "mins": 18
+        }
+      ]
+    }
+  ]
+}

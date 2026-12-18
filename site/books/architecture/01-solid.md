@@ -134,6 +134,164 @@ class OrderService:
 
 A real-world example is a notification system. Initially it sends email only. When SMS arrives, a team following OCP and DIP introduces an `INotifier` abstraction and registers implementations. When push notifications arrive, they add a class and a registration line. Testing uses a fake notifier. The ordering code never learns which channels exist.
 
+## Going deeper
+
+### Before and after: SRP and DIP together in Python
+The chapter showed the split; here is the whole journey on one class, because in real code SRP and DIP violations travel together.
+
+```python
+# BEFORE: one class, three reasons to change, untestable without SMTP and a database
+import smtplib, sqlite3
+
+class InvoiceService:
+    def process(self, invoice_id: int) -> None:
+        db = sqlite3.connect("shop.db")
+        rows = db.execute("SELECT qty, unit_price FROM lines WHERE invoice_id=?", (invoice_id,)).fetchall()
+        total = sum(q * p for q, p in rows)           # finance rule
+        pdf = f"INVOICE {invoice_id}: {total:.2f}".encode()   # design rule
+        with smtplib.SMTP("mail.internal") as s:       # operations rule
+            s.sendmail("billing@x.io", "cust@x.io", pdf)
+```
+
+```python
+# AFTER: each class has one axis of change; the service depends on abstractions
+from typing import Protocol
+
+class LineSource(Protocol):
+    def lines(self, invoice_id: int) -> list[tuple[int, float]]: ...
+class Renderer(Protocol):
+    def render(self, invoice_id: int, total: float) -> bytes: ...
+class Mailer(Protocol):
+    def send(self, to: str, body: bytes) -> None: ...
+
+class InvoiceService:
+    def __init__(self, source: LineSource, renderer: Renderer, mailer: Mailer):
+        self._source, self._renderer, self._mailer = source, renderer, mailer
+
+    def process(self, invoice_id: int, to: str) -> None:
+        total = sum(q * p for q, p in self._source.lines(invoice_id))
+        self._mailer.send(to, self._renderer.render(invoice_id, total))
+
+# Test: no network, no disk
+class FakeMailer:
+    def __init__(self): self.sent = []
+    def send(self, to, body): self.sent.append((to, body))
+```
+
+The `Protocol` classes are owned by the high-level module, which is exactly what DIP asks for. Note that `process` is still a few lines; SRP did not turn it into an orchestra.
+
+### Before and after: OCP in C# with a switch
+```csharp
+// BEFORE: every new shipping option edits tested code
+public decimal ShippingCost(Order o) => o.Method switch
+{
+    "standard" => 4.99m,
+    "express"  => 12.99m,
+    "pickup"   => 0m,
+    _ => throw new ArgumentException(o.Method)
+};
+
+// AFTER: one class per variant, discovered by the container
+public interface IShippingRule { string Method { get; } decimal Cost(Order o); }
+public sealed class ExpressShipping : IShippingRule
+{
+    public string Method => "express";
+    public decimal Cost(Order o) => o.Weight > 5 ? 19.99m : 12.99m;
+}
+
+public sealed class ShippingCalculator(IEnumerable<IShippingRule> rules)
+{
+    private readonly Dictionary<string, IShippingRule> _byMethod =
+        rules.ToDictionary(r => r.Method);
+    public decimal Cost(Order o) => _byMethod.TryGetValue(o.Method, out var r)
+        ? r.Cost(o) : throw new ArgumentException(o.Method);
+}
+// Program.cs: builder.Services.AddSingleton<IShippingRule, ExpressShipping>();
+```
+
+### Before and after: LSP and ISP
+```python
+# BEFORE (LSP): ReadOnlyStore breaks callers that trust Store.save
+class Store:
+    def save(self, key, value): self._data[key] = value
+class ReadOnlyStore(Store):
+    def save(self, key, value): raise PermissionError("read only")  # surprise!
+
+# AFTER: model the capability, not the taxonomy
+class Reader(Protocol):
+    def get(self, key): ...
+class Writer(Protocol):
+    def save(self, key, value): ...
+class ReportJob:
+    def __init__(self, store: Reader): ...        # cannot even attempt a write
+```
+
+```csharp
+// BEFORE (ISP): a logger sink forced to implement what it cannot do
+public interface IFileOps { void Read(); void Write(); void Seek(long p); }
+public class NetworkStream : IFileOps { public void Seek(long p) => throw new NotSupportedException(); /*...*/ }
+
+// AFTER: compose capabilities, as System.IO does with CanSeek and separate abstractions
+public interface IReadable { void Read(); }
+public interface IWritable { void Write(); }
+public interface ISeekable { void Seek(long p); }
+```
+Interestingly, the .NET `Stream` class itself is a famous ISP/LSP compromise: it is one fat base class with `CanRead`, `CanWrite` and `CanSeek` flags, and `NotSupportedException` for the rest. It is a pragmatic trade-off made in 2002, not a model to copy.
+
+### Where SOLID lives in real frameworks
+| Principle | Where you see it |
+|---|---|
+| SRP | ASP.NET Core separates routing, model binding, filters and result execution; Django splits models, views, forms and templates |
+| OCP | Middleware pipeline in ASP.NET Core; Django middleware and signals; Spring `HandlerInterceptor` and `@Bean` overrides; FastAPI `Depends` |
+| LSP | `IEnumerable<T>` consumers accept any sequence; Java `List` implementations (with `Collections.unmodifiableList` as a known contract bend) |
+| ISP | `IReadOnlyList<T>` versus `IList<T>`; Python `collections.abc` (`Iterable`, `Sized`, `Container`) |
+| DIP | The built-in ASP.NET Core container, Spring IoC, FastAPI `Depends`, Django settings-driven backends such as `EMAIL_BACKEND` and `DEFAULT_FILE_STORAGE` |
+
+FastAPI makes DIP concrete: a route declares `repo: OrderRepo = Depends(get_repo)`, and tests replace it with `app.dependency_overrides[get_repo] = fake_repo`, with no patching of imports.
+
+```mermaid
+sequenceDiagram
+    participant C as Controller
+    participant S as OrderService
+    participant G as IPaymentGateway
+    participant X as StripeGateway
+    C->>S: "Checkout(order)"
+    S->>G: "Charge(total)"
+    G-->>X: "dispatch to implementation"
+    X-->>S: "PaymentResult"
+    S-->>C: "Confirmation"
+```
+
+### Variations
+- **OCP by composition:** decorators (retry, logging, caching) wrap an interface without touching it; ASP.NET Core `DelegatingHandler` for `HttpClient` is the same idea.
+- **OCP by data:** a rules table or configuration can be "open" without code at all. Sometimes a dictionary lookup beats a class hierarchy.
+- **Functional DIP:** pass a function (`Callable[[Order], None]`, `Func<Order, Task>`) instead of an interface when the abstraction has one method.
+- **SRP at module level:** the "actor" definition scales up to a package or service that answers to one team.
+
+### Pitfalls and anti-patterns
+- **Interface-per-class:** an `IFooService` with exactly one implementation and no test seam is noise. Add an interface at a real boundary (I/O, vendor, variation point), not everywhere.
+- **Class explosion:** SRP read as "one method per class" produces a call graph nobody can follow. If two classes always change together, merge them.
+- **Leaky inversion:** declaring `IRepository` in the infrastructure project defeats DIP, because the domain still references infrastructure. The interface must live with its consumer.
+- **LSP by documentation:** "do not call `Save` on the read-only variant" in a comment is a violation, not a fix.
+- **Service locator:** resolving dependencies from a global container inside methods looks like DIP but hides dependencies and breaks tests.
+- **Speculative OCP:** a strategy interface with a single strategy pays the indirection cost with no benefit.
+
+### Related principles and patterns
+| Idea | Relation to SOLID | Difference |
+|---|---|---|
+| Strategy | Main vehicle for OCP | A pattern with one structure; OCP is the goal |
+| Decorator | OCP plus SRP | Adds behaviour around, instead of choosing between |
+| Dependency injection | Implements DIP | Technique for wiring, not a design rule |
+| Service locator | Superficially DIP | Hides dependencies; usually an anti-pattern |
+| Hexagonal architecture | DIP at system scale | Ports owned by the core, adapters outside |
+
+### Senior interview angles
+- "Give me an example where following SRP made the code worse." Expect to discuss over-splitting and shotgun surgery across tiny classes.
+- "Is `Stream` in .NET a violation of ISP or LSP?" A strong answer names the capability flags and explains the historical trade-off.
+- "How do you spot an LSP violation in a code review?" Look for overrides that throw, that return null where the base promises a value, or that tighten argument checks. Contract tests that run the same suite against every implementation catch them automatically.
+- "DIP versus DI versus IoC container?" Principle, technique, tool. Add that you can practise DIP with plain constructor parameters and no container at all.
+- "How do you decide when to introduce an abstraction?" The second concrete case, or a hard boundary such as a network call, is the trigger; link it to YAGNI.
+
 ## Key points
 - SRP means one reason to change, tied to one stakeholder, not "one method".
 - OCP lets you add behaviour by adding code; polymorphism and strategies are the usual tools.
@@ -171,3 +329,17 @@ Q: A growing switch statement on payment type is edited for every new method. Wh
 - [ ] Single Responsibility, by moving the switch into a longer method
 
 Why: OCP replaces the modification-prone switch with polymorphic extension points.
+
+Q: Where should the IOrderRepository interface be declared to satisfy DIP?
+- [ ] In the infrastructure project next to its SQL implementation
+- [x] In the domain or application project that consumes it
+- [ ] In a shared Common project referenced by everyone
+
+Why: The high-level module must own the abstraction, otherwise it still compiles against low-level code.
+
+Q: Which practice reliably detects LSP violations across several implementations of one interface?
+- [ ] Making every method virtual
+- [x] Running one shared contract test suite against every implementation
+- [ ] Adding XML comments to the interface
+
+Why: A contract suite proves each subtype honours the same preconditions, postconditions and invariants.

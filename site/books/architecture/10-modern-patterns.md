@@ -193,6 +193,184 @@ A request enters an application service built by DI; the service reads `MailOpti
 
 **Real-world example.** ASP.NET Core ships with DI and options as first-class citizens; Django's ORM exposes a unit-of-work-like `atomic` block; Spring's `@Autowired` and `@Repository` do the same in Java.
 
+## Going deeper
+
+### DI before and after, with the testing payoff
+```python
+# BEFORE: hidden dependencies; a test must patch module globals
+import requests, datetime
+
+def is_trial_active(user_id):
+    user = requests.get(f"https://crm/api/users/{user_id}").json()
+    return datetime.datetime.utcnow() < datetime.datetime.fromisoformat(user["trial_end"])
+
+# AFTER: dependencies are parameters
+class TrialChecker:
+    def __init__(self, users: UserDirectory, clock: Callable[[], datetime]):
+        self._users, self._clock = users, clock
+    def is_active(self, user_id) -> bool:
+        return self._clock() < self._users.get(user_id).trial_end
+
+def test_expired_trial():
+    users = InMemoryUsers({1: User(trial_end=datetime(2026, 1, 1))})
+    assert not TrialChecker(users, lambda: datetime(2026, 6, 1)).is_active(1)
+```
+```csharp
+// FastAPI-style and ASP.NET-style: resolve per request. Lifetimes in action
+builder.Services.AddSingleton<IClock, SystemClock>();            // stateless, one forever
+builder.Services.AddScoped<AppDbContext>();                      // one per HTTP request
+builder.Services.AddTransient<IEmailBuilder, EmailBuilder>();    // cheap, new each time
+builder.Services.AddHttpClient<IGitHub, GitHubClient>();         // typed client, pooled handlers
+
+// BEFORE: captive dependency
+public class ReportCache(AppDbContext db) { }          // registered Singleton: db lives forever, not thread safe
+// AFTER: singleton asks for a scope when it needs scoped work
+public class ReportCache(IServiceScopeFactory scopes)
+{
+    public async Task Refresh()
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        ...
+    }
+}
+```
+FastAPI's equivalent is `Depends`, with `yield` dependencies for scoped cleanup:
+
+```python
+async def get_session():
+    async with SessionLocal() as s:     # opened per request, closed after the response
+        yield s
+
+@app.get("/orders/{oid}")
+async def read(oid: int, s: AsyncSession = Depends(get_session)): ...
+```
+
+### Repository and Unit of Work before and after
+```python
+# BEFORE: handler talks SQL, commits mid-way, partial failure leaves inconsistent data
+def cancel_order(oid):
+    cur.execute("UPDATE orders SET status='cancelled' WHERE id=%s", (oid,))
+    conn.commit()
+    cur.execute("UPDATE stock SET qty = qty + 1 WHERE sku=...")   # crashes: order cancelled, stock lost
+    conn.commit()
+
+# AFTER: aggregate behaviour, one transaction, persistence hidden
+def cancel_order(oid: int, uow: UnitOfWork) -> None:
+    with uow:
+        order = uow.orders.get(oid)
+        order.cancel()                   # domain rule: raises if already shipped
+        uow.stock.release(order.lines)
+        uow.commit()                     # both changes or neither
+```
+```csharp
+// EF Core: the DbContext is the unit of work; the repository is a thin aggregate-focused port
+public class EfOrderRepository(AppDbContext db) : IOrderRepository
+{
+    public Task<Order?> GetAsync(Guid id, CancellationToken ct) =>
+        db.Orders.Include(o => o.Lines).FirstOrDefaultAsync(o => o.Id == id, ct);
+    public Task AddAsync(Order o, CancellationToken ct) { db.Orders.Add(o); return Task.CompletedTask; }
+}
+// the application service calls SaveChangesAsync once, at the end of the use case
+```
+A fake in-memory repository for tests is a dictionary; it keeps unit tests of domain logic fast and DB-free, but supplement it with integration tests against a real database (Testcontainers) because an in-memory fake will not reproduce constraint or translation behaviour.
+
+### Specification before and after
+```csharp
+// BEFORE: repository method explosion and duplicated predicates
+Task<List<Customer>> FindActive();
+Task<List<Customer>> FindActivePremium();
+Task<List<Customer>> FindActivePremiumWithOverdueInvoices();
+
+// AFTER: composable specifications, translated by EF Core to a single SQL WHERE
+public static class CustomerSpecs
+{
+    public static Expression<Func<Customer, bool>> Active => c => c.IsActive;
+    public static Expression<Func<Customer, bool>> Premium => c => c.Plan == Plan.Premium;
+}
+// combine with a small helper (PredicateBuilder or LinqKit): Active.And(Premium)
+var list = await db.Customers.Where(CustomerSpecs.Active.And(CustomerSpecs.Premium)).ToListAsync();
+```
+Python equivalent with SQLAlchemy: build a list of `where` clauses (`conds = [User.active.is_(True), User.plan == "premium"]`) and apply `select(User).where(*conds)`. SQLAlchemy and Django (`Q(...) & Q(...)`) already expose composable criteria, so a hand-rolled specification is only for in-memory domain rules or to name business concepts.
+
+### Options before and after
+```python
+# BEFORE: configuration read ad hoc, errors appear at first use in production
+port = int(os.environ.get("MAIL_PORT", "587"))      # typo "MAIL_PROT" silently uses default
+
+# AFTER: one validated, typed object created at startup
+class MailSettings(BaseSettings):
+    host: str                                       # missing -> fails at startup
+    port: int = Field(587, ge=1, le=65535)
+    model_config = SettingsConfigDict(env_prefix="MAIL_", extra="forbid")   # typos rejected
+settings = MailSettings()
+```
+```csharp
+// IOptionsMonitor for live reload; named options for several instances
+builder.Services.Configure<MailOptions>("marketing", builder.Configuration.GetSection("Mail:Marketing"));
+public class Sender(IOptionsMonitor<MailOptions> opts)
+{
+    public void Send() => Use(opts.Get("marketing"));        // sees the latest values after a file change
+}
+```
+
+```mermaid
+sequenceDiagram
+    participant R as Request
+    participant C as Container
+    participant S as OrderService
+    participant U as UnitOfWork
+    participant D as Database
+    R->>C: "begin scope"
+    C->>S: "construct with scoped UnitOfWork"
+    S->>U: "orders.get(id)"
+    U->>D: "SELECT"
+    S->>U: "commit()"
+    U->>D: "UPDATE inside one transaction"
+    R->>C: "end scope: dispose"
+```
+
+### Real-world usage
+| Pattern | Where |
+|---|---|
+| DI | ASP.NET Core `IServiceCollection`, Spring IoC, FastAPI `Depends`, Django's settings-driven backends (explicit rather than injected), `dependency-injector` and `punq` for Python |
+| Repository | Spring Data `JpaRepository`, Ardalis `IRepository<T>`, Django managers (collection-like access to a model), DDD aggregates |
+| Unit of Work | `DbContext.SaveChanges`, SQLAlchemy `Session`, Django `transaction.atomic`, Hibernate `Session` |
+| Specification | Spring Data `Specification<T>`, EF Core expression trees, Django `Q` objects, Ardalis.Specification |
+| Options | `IOptions<T>` family, Spring `@ConfigurationProperties`, pydantic-settings, Django `settings` module |
+
+### Variations
+- **Generic versus specific repository:** a generic `IRepository<T>` gives CRUD cheaply but invites leaking `IQueryable`; specific ones express domain intent.
+- **CQRS-flavoured split:** repositories for writes on aggregates, direct SQL or projections for reads (Chapter 17).
+- **DI containers:** built-in (`Microsoft.Extensions.DependencyInjection`), Autofac, Scrutor for decoration, compile-time DI via source generators.
+- **Options sources:** JSON, environment variables, Key Vault, feature-flag stores; later sources override earlier ones.
+
+### Pitfalls and anti-patterns
+- **Service locator:** `provider.GetService<T>()` deep in business code.
+- **Constructor over-injection:** nine dependencies suggests the class has too many reasons to change.
+- **Leaky repository:** returning `IQueryable` or EF entities with tracking enabled to the UI, which pushes query logic outward and creates lazy-load surprises.
+- **Repository per table:** anemic CRUD wrappers that mirror the schema rather than the domain.
+- **Unit of Work spanning requests:** a long-lived `DbContext` accumulates stale tracked entities and breaks concurrency.
+- **Injecting `IOptions` everywhere:** pass the bound values (`options.Value`) to constructors of plain classes so they do not depend on the framework.
+- **Config in code paths:** reading `os.environ` deep in functions hides configuration and defeats validation.
+
+### Related patterns compared
+| Pattern | Answers | Alternatives |
+|---|---|---|
+| DI | Who creates collaborators? | Factories, service locator, manual wiring |
+| Repository | How does the domain load aggregates? | Active Record, Data Mapper only, query handlers |
+| Unit of Work | What commits together? | Per-call commits, sagas for multi-store |
+| Specification | How are rules named and combined? | Query methods, LINQ extension methods |
+| Options | How is config typed and validated? | Raw `IConfiguration`, constants |
+| Active Record | Persistence in the entity itself (Django, Rails) | Repository plus Data Mapper |
+
+### Senior interview angles
+- "Do you need a repository on top of EF Core?" Say when: aggregate boundaries, test seams, swapping stores; and when not: simple CRUD where it only forwards calls.
+- "Explain transient, scoped and singleton and give a bug for each misuse." Transient disposable never disposed by the container; scoped captured by singleton; singleton with mutable state under concurrency.
+- "How does `Depends` in FastAPI differ from a container?" Resolved per request through the function signature, cached within a request, overrideable for tests.
+- "Active Record versus Data Mapper?" Django models are Active Record (simple, coupled to the DB); SQLAlchemy ORM and EF Core are Data Mappers (domain objects free of persistence).
+- "How do you validate configuration in production?" Typed options with `ValidateOnStart`, health checks, and failing the readiness probe on missing settings.
+
 ## Key points
 - Prefer constructor injection and a single composition root; avoid service locators.
 - Understand lifetimes, and avoid singletons capturing scoped services.
@@ -230,3 +408,17 @@ Q: What does ValidateOnStart accomplish in the .NET options pattern?
 - [ ] It reloads configuration every request
 
 Why: Failing fast surfaces misconfiguration at deployment rather than at first use.
+
+Q: A singleton service needs a DbContext for background refreshes. What is the correct approach?
+- [ ] Register the DbContext as a singleton too
+- [x] Inject IServiceScopeFactory and create a scope for each unit of work
+- [ ] Store a static DbContext in a field
+
+Why: A scope gives the work its own scoped DbContext and disposes it, avoiding a captive dependency.
+
+Q: Why should repository tests with an in-memory fake be supplemented with integration tests?
+- [ ] Fakes cannot store data
+- [x] A fake does not reproduce database constraints, query translation or transaction behaviour
+- [ ] Integration tests are required by the Repository pattern
+
+Why: Real-database tests catch mapping and SQL translation problems that a dictionary-based fake hides.

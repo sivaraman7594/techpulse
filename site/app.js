@@ -531,6 +531,15 @@ const BOOKS = [
   { id: 'python', title: 'Python & FastAPI', kicker: 'Core to production', src: 'books/book.html?b=python',
     blurb: 'Python inside out, then FastAPI in depth: Pydantic, dependency injection, async, SQLAlchemy, security, testing, scaling and Azure deployment.',
     tags: ['Diagrams', 'Runnable code', 'Quizzes', 'Offline'] },
+  { id: 'graphql', title: 'GraphQL', kicker: 'Complete guide', src: 'books/book.html?b=graphql',
+    blurb: 'Schema and types, queries, mutations, subscriptions, resolvers, DataLoader, pagination, security, federation, Strawberry + FastAPI and GraphQL on Azure.',
+    tags: ['Schema + query + response samples', 'Diagrams', 'Quizzes', 'Offline'] },
+  { id: 'cosmosdb', title: 'Cosmos DB', kicker: 'Complete guide', src: 'books/book.html?b=cosmosdb',
+    blurb: 'Request units, partitioning, data modeling, the query language with dozens of samples, indexing, consistency, SDKs, change feed, global distribution and cost.',
+    tags: ['Query samples', 'Diagrams', 'Quizzes', 'Offline'] },
+  { id: 'snowflake', title: 'Snowflake', kicker: 'Complete guide', src: 'books/book.html?b=snowflake',
+    blurb: 'Architecture, SQL, semi-structured data, loading, warehouses, performance, Time Travel, streams/tasks/dynamic tables, Snowpark, security, sharing and cost.',
+    tags: ['SQL samples', 'Diagrams', 'Quizzes', 'Offline'] },
 ];
 const openBook = () => BOOKS.find(b => b.id === state.book);
 

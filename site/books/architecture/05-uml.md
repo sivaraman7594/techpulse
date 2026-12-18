@@ -144,6 +144,163 @@ erDiagram
 
 **Real-world example.** A team introduces payments and argues about when an order can be cancelled. A state diagram with six states settles the debate in ten minutes, becomes the basis for tests, and is stored as Mermaid in the repository next to the code.
 
+## Going deeper
+
+### From diagram to code and back: relationship before and after
+The most common UML mistake is drawing a relationship that the code does not implement. Here is the same domain, first with a muddled model, then with the lifetimes made explicit.
+
+```python
+# BEFORE: the diagram says "composition" but the code lets lines leak and be shared
+class OrderLine:
+    def __init__(self, sku, qty): self.sku, self.qty = sku, qty
+
+class Order:
+    def __init__(self, lines):          # caller keeps a reference to the same list
+        self.lines = lines
+
+shared = [OrderLine("A1", 2)]
+o1, o2 = Order(shared), Order(shared)   # one line "owned" by two orders
+shared[0].qty = 99                      # both orders silently changed
+```
+
+```python
+# AFTER: composition enforced: the Order creates and owns its lines
+class Order:
+    def __init__(self):
+        self._lines: list[OrderLine] = []
+    def add_line(self, sku: str, qty: int) -> None:
+        if qty <= 0:
+            raise ValueError("qty must be positive")
+        self._lines.append(OrderLine(sku, qty))
+    @property
+    def lines(self) -> tuple[OrderLine, ...]:
+        return tuple(self._lines)       # read-only view; no outside mutation of the list
+```
+
+```csharp
+// Aggregation, by contrast: Team references Players that exist independently
+public class Team
+{
+    private readonly List<Player> _players = new();
+    public void Sign(Player p) => _players.Add(p);     // Player created elsewhere
+    public void Release(Player p) => _players.Remove(p); // Player survives
+}
+```
+A reliable code test for the diamond: if the owner constructs the parts and nobody else holds them, draw composition; if parts are passed in and outlive the owner, draw aggregation or a plain association. Many experienced designers skip aggregation altogether because the distinction is vague, and use an association with multiplicity.
+
+### Reading a diagram into code: a checklist
+| Diagram feature | What to look for in code |
+|---|---|
+| Solid line, arrow | A field or property of the target type |
+| Dashed arrow (dependency) | A parameter, local variable or return type only |
+| Hollow triangle, solid | `class B : A`, `class B(A)` |
+| Hollow triangle, dashed | `class B : IA`, `class B(Protocol)` implementation |
+| `1..*` | Collection that must never be empty (enforce in constructor) |
+| `0..1` | Nullable reference, `Optional[T]`, `T?` |
+| Italic name or `<<abstract>>` | `abstract class`, `ABC` |
+| `<<interface>>` | `interface`, `Protocol` |
+
+### Sequence diagram with fragments: before and after
+A sequence diagram without error paths describes a system that never fails. Compare.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant G as Gateway
+    participant P as PaymentSvc
+    participant O as OrderSvc
+    C->>G: "POST /checkout"
+    G->>P: "authorize(card, total)"
+    alt "approved"
+        P-->>G: "authId"
+        G->>O: "create(order, authId)"
+        O-->>G: "orderId"
+        G-->>C: "201 Created"
+    else "declined"
+        P-->>G: "declined"
+        G-->>C: "402 Payment Required"
+    end
+    opt "client retries with same key"
+        C->>G: "POST /checkout (Idempotency-Key)"
+        G-->>C: "200 original result"
+    end
+```
+
+The `alt` makes the failure response visible; the `opt` records idempotency, which is a design decision that would otherwise live only in someone's head. In Mermaid you can also use `loop`, `par` and `Note over G,P: text`; remember that message text must not contain `;` or `#`.
+
+### State diagram before and after: guards and effects
+```mermaid
+stateDiagram-v2
+    [*] --> Draft
+    Draft --> Submitted : "submit [has lines]"
+    Submitted --> Approved : "approve [manager]"
+    Submitted --> Rejected : "reject"
+    Rejected --> Draft : "revise"
+    Approved --> [*]
+```
+
+```csharp
+// The diagram becomes a transition table, so illegal moves cannot compile into existence silently
+public enum State { Draft, Submitted, Approved, Rejected }
+public enum Trigger { Submit, Approve, Reject, Revise }
+
+static readonly Dictionary<(State, Trigger), State> Transitions = new()
+{
+    [(State.Draft, Trigger.Submit)] = State.Submitted,
+    [(State.Submitted, Trigger.Approve)] = State.Approved,
+    [(State.Submitted, Trigger.Reject)] = State.Rejected,
+    [(State.Rejected, Trigger.Revise)] = State.Draft,
+};
+
+public State Fire(State s, Trigger t) =>
+    Transitions.TryGetValue((s, t), out var next)
+        ? next
+        : throw new InvalidOperationException($"{t} not allowed in {s}");
+```
+The diagram, the table and the test cases (one per row plus a few illegal pairs) stay in sync because each is a view of the same facts.
+
+### Real-world usage
+- **Documentation sites** (Docusaurus, MkDocs, GitHub, Azure DevOps wikis) render Mermaid natively, so diagrams live next to the code.
+- **Microsoft Learn and AWS Well-Architected** papers rely on sequence and deployment diagrams; many .NET design docs use C4 and Mermaid.
+- **Django** `graph_models` (django-extensions) generates an ER diagram from models; **EF Core** tooling and **IntelliJ/Rider/Visual Studio** class diagrams generate class views from code. Generated diagrams are good for orientation and bad for explanation, because nobody curated them.
+- **PlantUML** and **Structurizr** give richer layout and "diagrams as code" for C4 with a single model rendering many views.
+- **OpenAPI** and **AsyncAPI** documents are the machine-readable equivalent of interface diagrams; generate the picture from the contract, not the other way round.
+
+### Variations: notation families
+| Notation | Strength | Weakness |
+|---|---|---|
+| UML (classic) | Formal, widely taught | Heavy, many unused types |
+| C4 model | Four zoom levels, simple, consistent | Does not model behaviour |
+| ArchiMate | Enterprise views and business layers | Steep learning curve |
+| BPMN | Business process with swimlanes | Overkill for software structure |
+| Event Storming stickies | Discovery with domain experts | Informal, not a long-term artefact |
+| Boxes and arrows on a whiteboard | Fast | Meaning varies unless you add a legend |
+
+### Pitfalls and when diagrams become an anti-pattern
+- **Big Design Up Front:** a hundred-class diagram approved before any code. The code will diverge and the diagram will rot.
+- **Diagram as decoration:** a box-and-arrow figure in a slide deck with unlabelled arrows. If an arrow does not say "calls over HTTP" or "publishes event", it communicates nothing.
+- **Mixed abstraction levels:** a diagram showing a load balancer and a private method side by side.
+- **Generated spaghetti:** reverse-engineering the whole code base into one class diagram gives hundreds of crossing lines. Filter to one package or one use case.
+- **Stale truth:** a diagram that contradicts the code is worse than none because people trust it. Date it, or generate it, or review it in the same pull request as the change.
+- **Aggregation obsession:** arguing about hollow versus filled diamonds is usually less productive than agreeing on lifetimes and ownership in code.
+
+### Comparing the diagrams you will actually draw
+| Question | Diagram | Mermaid keyword |
+|---|---|---|
+| What are the types and how do they relate? | Class | `classDiagram` |
+| In what order do things talk? | Sequence | `sequenceDiagram` |
+| What can happen to this entity? | State | `stateDiagram-v2` |
+| What does the data look like? | ER | `erDiagram` |
+| What is the flow with decisions? | Flowchart | `flowchart TD` |
+| What systems and containers exist? | C4 (PlantUML or Structurizr) | not native in Mermaid subset used here |
+
+### Senior interview angles
+- "When do you draw a diagram, and when do you write code or prose instead?" Diagram what is hard to see in code: flows across services, lifecycles and boundaries.
+- "Aggregation versus composition: how does it show up in code?" Lifetime ownership, who creates the part, who may hold references to it, and cascade delete semantics in the ORM.
+- "How do you keep diagrams from rotting?" Text formats in the repository, review them in pull requests, generate from contracts when possible, and keep each diagram to one question.
+- "Sequence diagram of a login with OAuth: what participants?" User agent, client app, authorization server, resource server; note the redirect and the token exchange as separate messages.
+- "How would you model an order's lifecycle so the team agrees on cancellation rules?" A state diagram with guards, converted into a transition table and tests.
+
 ## Key points
 - UML is most valuable as a lightweight sketching language, not a heavyweight specification.
 - Class diagrams show structure; learn association, aggregation, composition, inheritance, realisation and dependency.
@@ -182,3 +339,17 @@ Q: Why prefer text-based diagram formats like Mermaid?
 - [x] They are versioned with code, diff well and are easier to keep current
 
 Why: Diagrams stored beside the code are updated in the same pull requests and so rot less.
+
+Q: In code, which pattern most clearly signals composition rather than aggregation?
+- [ ] The part is passed into the owner's constructor and also used elsewhere
+- [x] The owner creates the parts itself and no one else holds references to them
+- [ ] The part appears only as a method parameter
+
+Why: Composition means the whole controls the part's lifetime, typically by creating and exclusively owning it.
+
+Q: Why should a sequence diagram of a payment flow include an alt fragment?
+- [ ] Mermaid requires one
+- [x] It makes failure and alternative paths visible instead of showing only the happy path
+- [ ] It speeds up the rendering
+
+Why: Alt and opt fragments record decisions such as declines and retries that would otherwise stay implicit.

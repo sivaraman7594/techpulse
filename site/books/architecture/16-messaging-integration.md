@@ -146,6 +146,155 @@ sequenceDiagram
 
 **Real-world example.** An online store publishes `OrderPlaced` to a Service Bus topic. Billing, Shipping and Analytics each own a subscription. Shipping runs ten competing consumers that autoscale on queue length; a poison message ends up in the dead-letter queue, triggering an alert. Billing records processed message IDs in the same transaction as invoice creation so redelivery is harmless.
 
+## Going deeper
+
+### Topic, subscriptions and filters as infrastructure
+The chapter describes subscription filters; here they are in Bicep, including a per-subscription dead-letter policy.
+
+```bicep
+resource topic 'Microsoft.ServiceBus/namespaces/topics@2024-01-01' = {
+  parent: ns
+  name: 'order-events'
+  properties: { requiresDuplicateDetection: true, duplicateDetectionHistoryTimeWindow: 'PT10M' }
+}
+
+resource shipEu 'Microsoft.ServiceBus/namespaces/topics/subscriptions@2024-01-01' = {
+  parent: topic
+  name: 'shipping-eu'
+  properties: {
+    maxDeliveryCount: 10
+    lockDuration: 'PT2M'
+    deadLetteringOnMessageExpiration: true
+    deadLetteringOnFilterEvaluationExceptions: true
+  }
+}
+
+resource euRule 'Microsoft.ServiceBus/namespaces/topics/subscriptions/rules@2024-01-01' = {
+  parent: shipEu
+  name: 'eu-only'
+  properties: {
+    filterType: 'CorrelationFilter'
+    correlationFilter: { label: 'OrderPlaced', properties: { region: 'EU' } }
+  }
+}
+```
+
+Correlation filters are matched by hash lookup and are much cheaper than SQL filters, so prefer them when equality on a few properties is enough. Remember that filters see only message *properties*, not the body, so the publisher must copy routing keys into `application_properties`.
+
+### Sessions for per-key ordering
+Competing consumers lose ordering. Sessions restore it per key: all messages with the same `session_id` go to one consumer at a time, in order.
+
+```python
+from azure.servicebus.aio import ServiceBusClient
+from azure.servicebus import ServiceBusMessage, NEXT_AVAILABLE_SESSION
+
+async def send(sender, order_id: str, event: dict):
+    await sender.send_messages(ServiceBusMessage(
+        json.dumps(event), session_id=order_id, message_id=event["eventId"],
+        application_properties={"region": event["region"]}))
+
+async def consume(client: ServiceBusClient):
+    async with client.get_queue_receiver(
+            "orders-ordered", session_id=NEXT_AVAILABLE_SESSION,
+            max_wait_time=30) as receiver:
+        async for msg in receiver:
+            await handle(msg)
+            await receiver.complete_message(msg)
+```
+
+```csharp
+var processor = client.CreateSessionProcessor("orders-ordered", new ServiceBusSessionProcessorOptions
+{
+    MaxConcurrentSessions = 8,           // parallelism across keys
+    MaxConcurrentCallsPerSession = 1,    // strict order within a key
+    SessionIdleTimeout = TimeSpan.FromSeconds(30)
+});
+processor.ProcessMessageAsync += async args =>
+{
+    await Handle(args.Message);
+    await args.CompleteMessageAsync(args.Message);
+};
+```
+
+Throughput is bounded by `MaxConcurrentSessions` times per-message latency; a "hot" key (one customer with half the traffic) serialises on one session. Choose a key with an even distribution.
+
+### Claim check, implemented
+```python
+from azure.storage.blob.aio import BlobServiceClient
+
+async def publish_with_claim_check(sender, blobs: BlobServiceClient, payload: bytes, meta: dict):
+    blob_name = f"{meta['tenant']}/{uuid.uuid4()}.bin"
+    await blobs.get_blob_client("claim-checks", blob_name).upload_blob(payload)
+    await sender.send_messages(ServiceBusMessage(
+        json.dumps({"blob": blob_name, "size": len(payload), **meta})))
+```
+
+Consumers download the blob by reference; a lifecycle rule deletes blobs after seven days so abandoned checks do not accumulate. Use this when payloads exceed about 64 KB; Standard tier caps messages at 256 KB.
+
+### Delayed retries with exponential backoff
+Immediate redelivery hammers a failing dependency. Move to a staged retry using scheduled messages:
+
+```csharp
+public async Task HandleFailure(ServiceBusReceivedMessage msg, ServiceBusSender sender,
+                                ServiceBusReceiver rx, Exception ex)
+{
+    int attempt = msg.ApplicationProperties.TryGetValue("attempt", out var a) ? (int)a : 0;
+    if (attempt >= 5)
+    {
+        await rx.DeadLetterMessageAsync(msg, "RetriesExhausted", ex.Message);
+        return;
+    }
+    var retry = new ServiceBusMessage(msg) { ScheduledEnqueueTime =
+        DateTimeOffset.UtcNow.AddSeconds(Math.Pow(2, attempt) * 5) };   // 5, 10, 20, 40, 80 s
+    retry.ApplicationProperties["attempt"] = attempt + 1;
+    await sender.SendMessageAsync(retry);
+    await rx.CompleteMessageAsync(msg);
+}
+```
+
+The scheduled copy keeps the original `MessageId`, so consumer-side deduplication still works. Add jitter in production to avoid synchronized retry waves.
+
+### Operating the dead-letter queue
+A DLQ nobody reads is a silent data-loss store. Minimum runbook:
+1. Alert when the DLQ count is above zero for 15 minutes (Azure Monitor metric `DeadletteredMessages`).
+2. Inspect `DeadLetterReason` and `DeadLetterErrorDescription` properties to classify: code bug, bad data or dependency outage.
+3. Fix the cause, then *resubmit* by receiving from `orders/$deadletterqueue` and sending a clone to the main queue (Service Bus Explorer or a small tool).
+4. Keep resubmission idempotent-safe: consumers already tolerate duplicates.
+
+### Failure scenarios
+| Failure | What happens | Handling |
+|---|---|---|
+| Consumer exceeds lock duration | Message reappears, a second consumer runs it concurrently | Renew the lock, or set `lockDuration` above p99 handler time; idempotent writes make this harmless |
+| Producer sends then crashes before recording success | Producer retries, creating a duplicate | Set `MessageId` deterministically (business key) and use broker duplicate detection |
+| Producer commits DB then fails to publish | Event lost | Transactional outbox (Chapter 18) |
+| Subscription filter has a bad expression | Messages dropped silently | Enable dead-lettering on filter evaluation exceptions; test rules |
+| Queue backlog after outage | Age of oldest message grows | Autoscale on queue length, but cap concurrency to protect the database |
+| Duplicate detection window expired | Late duplicate passes the broker | Consumer-side dedup table is authoritative |
+
+### Choosing between queue, topic and log
+| Question | Queue | Topic with subscriptions | Log (Event Hubs, Kafka) |
+|---|---|---|---|
+| Consumers per message | One | One per subscription | One per consumer group |
+| Retention after consume | Deleted | Deleted per subscription | Kept 1 to 90 days, replayable |
+| Per-message ack, DLQ | Yes | Yes | No, offset checkpoint only |
+| Ordering | Sessions | Sessions | Per partition |
+| Typical use | Work distribution | Business event fan-out | Telemetry, streaming, event sourcing feed |
+
+A log consumer checkpoints offsets rather than acknowledging messages, so a poison record blocks its partition unless you skip it explicitly and park it in your own error topic. This is the single biggest behavioural difference from queues.
+
+### Numbers and rules of thumb
+- A Standard Service Bus namespace handles low thousands of messages per second per entity; Premium scales with messaging units (1, 2, 4, 8, 16) and gives predictable latency, VNet integration and 100 MB messages.
+- Prefetch of 0 gives fairness; prefetch of 10 to 20 times concurrency boosts throughput for fast handlers.
+- Lock duration default is 1 minute, maximum 5; for longer work, renew or split the job.
+- Poison threshold: 5 to 10 deliveries is typical; more simply delays detection.
+- Alert on queue age, not depth: 10,000 messages that drain in a minute are fine, 50 messages that are an hour old are not.
+
+### Senior-interview angles
+- "Queue or topic?" One logical consumer group scaling out is a queue; several independent business reactions are a topic with subscriptions.
+- "How do you keep order with competing consumers?" Partition or session by entity key; accept lower parallelism per key.
+- "Request-reply over messaging: good idea?" Only when the caller must not depend on the callee being up; otherwise HTTP is simpler. If used, correlate by `reply_to` and `correlation_id` and time out the caller.
+- "What does exactly-once mean in Kafka?" Idempotent producer plus transactions inside Kafka; external side effects still need idempotency.
+
 ## Key points
 - Messaging provides temporal decoupling, load levelling and a durable buffer between systems.
 - Queues give each message to one consumer; topics give each subscriber a copy.
@@ -183,3 +332,17 @@ Q: What is a dead-letter queue for?
 - [ ] Increasing message priority
 
 Why: It isolates poison messages for inspection while the main queue continues.
+
+Q: How do you keep per-order ordering while running many competing consumers on Service Bus?
+- [ ] Use a single consumer for the whole queue
+- [x] Set the order id as the session id so each key is handled by one consumer at a time in sequence
+- [ ] Disable the lock duration
+
+Why: Sessions give FIFO per key while still allowing parallelism across different keys.
+
+Q: Which metric best signals a messaging backlog that is hurting users?
+- [ ] Total messages ever sent
+- [x] Age of the oldest message in the queue
+- [ ] CPU of the broker
+
+Why: Depth alone can be harmless if it drains quickly; message age shows how long work is actually waiting.

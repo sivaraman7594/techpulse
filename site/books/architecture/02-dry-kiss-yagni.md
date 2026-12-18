@@ -111,6 +111,151 @@ A real-world example: a startup builds an order-export feature. The first versio
 4. Before adding a technology, ask: can the current stack do this adequately?
 5. After writing, ask: could a new teammate understand this in five minutes?
 
+## Going deeper
+
+### DRY before and after: the wrong abstraction
+The chapter warns against the wrong kind of DRY; here is how it actually grows. Two report exports look alike, so someone merges them.
+
+```python
+# BEFORE: "DRY" merged two things that change for different reasons
+def export(rows, fmt, include_header=True, mask_pii=False, legacy_dates=False, partner=None):
+    out = []
+    if include_header and fmt == "csv":
+        out.append("id,email,created")
+    for r in rows:
+        email = "***" if mask_pii else r.email
+        created = r.created.strftime("%d/%m/%y") if legacy_dates else r.created.isoformat()
+        if partner == "acme":
+            out.append(f"{r.id};{email}")
+        elif fmt == "csv":
+            out.append(f"{r.id},{email},{created}")
+        else:
+            out.append(f'{{"id":{r.id},"email":"{email}"}}')
+    return "\n".join(out)
+```
+
+Every caller passes a different flag mix, and no one dares touch it. The repair is to inline back into two honest functions, then extract only the genuinely shared knowledge.
+
+```python
+# AFTER: shared knowledge (PII masking) is single-sourced; the rest stays separate
+def masked(email: str) -> str:               # the one rule that must never drift
+    name, _, domain = email.partition("@")
+    return name[:1] + "***@" + domain
+
+def export_csv(rows, mask=False):
+    yield "id,email,created"
+    for r in rows:
+        yield f"{r.id},{masked(r.email) if mask else r.email},{r.created.isoformat()}"
+
+def export_partner_acme(rows):
+    for r in rows:
+        yield f"{r.id};{masked(r.email)}"
+```
+
+The same cleanup in C#: replace the boolean parameters (control coupling) with two methods or a small options record.
+
+```csharp
+// BEFORE: flag arguments hide two behaviours behind one name
+string Format(Order o, bool forEmail, bool includeTax) { ... }
+
+// AFTER: names reveal intent; shared piece extracted once
+string FormatForEmail(Order o) => Header(o) + Lines(o) + TaxLine(o);
+string FormatForLedger(Order o) => Header(o) + Lines(o);
+static string Lines(Order o) => string.Join("\n", o.Lines.Select(l => $"{l.Sku} x{l.Qty}"));
+```
+
+### KISS before and after: patterns used as decoration
+```python
+# BEFORE: a factory, a strategy and an abstract base for a single greeting
+class GreetingStrategy(ABC):
+    @abstractmethod
+    def greet(self, name): ...
+class EnglishGreeting(GreetingStrategy):
+    def greet(self, name): return f"Hello {name}"
+class GreetingFactory:
+    @staticmethod
+    def create(lang): return {"en": EnglishGreeting}[lang]()
+
+# AFTER: a function. Add structure when a second language is a real requirement
+def greet(name: str) -> str:
+    return f"Hello {name}"
+```
+
+Python's first-class functions, C# delegates (`Func<T,R>`) and Java lambdas make many GoF classes unnecessary. Reaching for a class hierarchy first is the most common KISS violation among developers who just learned patterns.
+
+### YAGNI before and after: the speculative column
+```csharp
+// BEFORE: built for imaginary future customers
+public class Customer
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; }
+    public string? SecondaryName { get; set; }      // "might need"
+    public Dictionary<string, string> Custom { get; set; } = new(); // "flexibility"
+    public string TenantId { get; set; } = "default"; // multi-tenancy "later"
+}
+
+// AFTER: today's requirement, with a migration path when reality arrives
+public record Customer(Guid Id, string Name);
+```
+Adding a column later with an EF Core or Django migration is cheap. Removing a public API field that clients already consume is not, which is why the chapter's hard-to-reverse exception exists.
+
+### Where these ideas show up in real frameworks
+| Idea | Example |
+|---|---|
+| DRY | Django models generate forms, admin and migrations from one declaration; FastAPI derives validation, OpenAPI and docs from one Pydantic model; ASP.NET Core derives Swagger from controller signatures |
+| DRY pitfalls | Shared "common" NuGet or PyPI packages across microservices causing lock-step upgrades |
+| KISS | Django's "batteries included" monolith; ASP.NET Core minimal APIs for small endpoints; SQLite in production for low-traffic sites |
+| YAGNI | Spring Boot starters and auto-configuration that add only what you reference; `dotnet new web` with an empty pipeline |
+| Rule of Three | Language libraries add a helper to the standard library only after many users reinvent it (for example `itertools.batched`, added to Python 3.12 after years of recipes) |
+
+```mermaid
+classDiagram
+    class OrderExporter {
+        <<interface>>
+        +export(orders)
+    }
+    class CsvExporter
+    class ExcelExporter
+    class MaskingRule {
+        +mask(email)
+    }
+    OrderExporter <|.. CsvExporter
+    OrderExporter <|.. ExcelExporter
+    CsvExporter --> MaskingRule
+    ExcelExporter --> MaskingRule
+```
+The diagram shows the end state of the chapter's export example: the interface appeared at the third format, and the one rule that must never drift (masking) is shared, while formatting stays per class.
+
+### Variations
+- **WET (write everything twice)** and the **AHA** principle (avoid hasty abstractions) are softened DRY: wait for evidence.
+- **DRY for data, not code:** generating clients from an OpenAPI document removes duplication that no refactor could.
+- **Incidental versus essential duplication:** the same regular expression for an email in the browser and server is a duplicated rule, but unavoidable without code generation; mitigate with shared test vectors.
+- **KISS at system scale:** a modular monolith is often the simplest architecture that still allows later extraction (Chapter 13).
+
+### Pitfalls and when they become anti-patterns
+- DRY turns into the **God helper**: a `CommonUtils` with 40 flags. Symptom: boolean parameters and callers who pass `None` for most arguments.
+- KISS turns into **naive simplicity**: skipping idempotency, validation or timeouts because they feel "complex". Those are essential complexity, not accidental.
+- YAGNI turns into **no design at all**: hard-coding provider names across the code base, then paying for a rewrite. Keep seams at boundaries that are hard to reverse.
+- Over-applying all three together yields copy-pasted code with no tests; the principles assume a safety net of automated tests and refactoring.
+
+### Comparison with neighbouring ideas
+| Concept | Shared goal | Key difference |
+|---|---|---|
+| DRY | Single source of knowledge | Targets duplication; can add coupling |
+| Rule of Three | Timing of DRY | A heuristic for when, not whether |
+| YAGNI | Avoid speculative work | Concerns features and generality, not code hygiene |
+| Premature optimisation | Avoid speculative effort | Concerns performance specifically |
+| Over-engineering | Result of ignoring KISS/YAGNI | A symptom, not a principle |
+| Refactoring | Enables deferring decisions | The mechanism that makes YAGNI safe |
+
+### Senior interview angles
+- "Tell me about a time DRY hurt you." Describe a shared library or flag-laden helper and the cost of untangling it.
+- "How do you decide between duplicating a DTO across services and sharing a library?" Weigh deployment coupling against drift; usually duplicate and use consumer-driven contract tests.
+- "Is adding a repository interface with one implementation a YAGNI violation?" It depends: justified at a test or vendor seam, wasteful as ritual.
+- "How do you keep YAGNI from becoming an excuse for short-sighted design?" Identify the reversibility of each decision and invest early only in the irreversible ones.
+- "Is `if/else` really simpler than a strategy?" Count the variants and rate of change; one or two variants stay as branches.
+
 ## Key points
 - DRY is about duplicated knowledge, not merely similar-looking text.
 - The wrong abstraction costs more than duplication; apply the Rule of Three.
@@ -148,3 +293,17 @@ Q: What does KISS mean by simple?
 - [ ] Using only the newest language features
 
 Why: Simplicity is measured by reader effort, not by code length or cleverness.
+
+Q: A helper has grown boolean parameters such as legacy_dates and mask_pii that each caller sets differently. What is the best remedy?
+- [ ] Add more flags so every caller is covered
+- [x] Inline it back into separate functions and extract only the knowledge that is truly shared
+- [ ] Move it to a shared package used by all services
+
+Why: Flag arguments reveal a wrong abstraction, and undoing it is cheaper than extending it.
+
+Q: Which decision is the best candidate for early design effort despite YAGNI?
+- [ ] The colour of a button
+- [ ] The name of a private helper
+- [x] The shape of a public API contract consumed by external clients
+
+Why: Hard-to-reverse choices are costly to defer, whereas easily reversible ones can wait.

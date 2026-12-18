@@ -127,6 +127,185 @@ Practices: publish a **deprecation policy** with `Deprecation` and `Sunset` head
 
 **Real-world example.** A retailer exposes a public REST API through API Management (keys, quotas, versioned at `/v1`). Its mobile and web apps use separate BFFs. Internal services communicate with gRPC for low latency, and the analytics team consumes a GraphQL endpoint to compose data without new backend work.
 
+## Going deeper
+
+### Problem Details, idempotency and ETags in one FastAPI service
+The chapter lists these conventions; here they are implemented together so you can see how they interact.
+
+```python
+import hashlib, json
+from fastapi import FastAPI, Header, Request, Response, HTTPException
+from fastapi.responses import JSONResponse
+
+app = FastAPI()
+
+def problem(status: int, title: str, detail: str, type_: str = "about:blank", **ext):
+    return JSONResponse(status_code=status, media_type="application/problem+json",
+        content={"type": type_, "title": title, "status": status, "detail": detail, **ext})
+
+@app.exception_handler(DomainError)
+async def domain_error(request: Request, exc: DomainError):
+    return problem(422, "Business rule violated", str(exc),
+                   type_="https://api.shop.example/errors/rule", traceId=current_trace_id())
+
+@app.post("/v1/payments", status_code=201)
+async def create_payment(body: PaymentIn, response: Response,
+                         idempotency_key: str = Header(..., alias="Idempotency-Key")):
+    fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+    stored = await store.get(idempotency_key)
+    if stored:
+        if stored["fingerprint"] != fingerprint:
+            return problem(422, "Idempotency key reuse", "Key was used with a different body")
+        response.headers["Idempotent-Replayed"] = "true"
+        return stored["body"]                               # same result, no second charge
+    payment = await payments.charge(body)
+    await store.put(idempotency_key, {"fingerprint": fingerprint, "body": payment}, ttl=86400)
+    response.headers["Location"] = f"/v1/payments/{payment['id']}"
+    return payment
+
+@app.put("/v1/orders/{oid}")
+async def replace_order(oid: str, body: OrderIn, if_match: str = Header(...)):
+    current = await orders.get(oid)
+    if etag(current) != if_match:
+        return problem(412, "Precondition failed", "Order changed since you read it")
+    updated = await orders.replace(oid, body)
+    return JSONResponse(updated, headers={"ETag": etag(updated)})
+```
+
+A real implementation must make "check then store" atomic (a unique insert of the key in the same transaction, or Redis `SET key value NX`), otherwise two concurrent retries both charge. Store in-flight keys as `processing` and return 409 to the second caller.
+
+The C# equivalent uses built-in `ProblemDetails` and `Asp.Versioning`:
+
+```csharp
+builder.Services.AddProblemDetails();
+builder.Services.AddApiVersioning(o =>
+{
+    o.DefaultApiVersion = new ApiVersion(1, 0);
+    o.AssumeDefaultVersionWhenUnspecified = true;
+    o.ReportApiVersions = true;                       // api-supported-versions header
+    o.ApiVersionReader = new UrlSegmentApiVersionReader();
+}).AddApiExplorer(o => o.GroupNameFormat = "'v'VVV");
+
+var v1 = app.NewVersionedApi().MapGroup("/v{version:apiVersion}/orders").HasApiVersion(1.0);
+v1.MapGet("/", async ([FromQuery] string? cursor, [FromQuery] int limit, IOrderQueries q) =>
+{
+    var page = await q.PageAsync(cursor, Math.Clamp(limit, 1, 100));
+    return Results.Ok(new { items = page.Items, next = page.NextCursor });
+});
+```
+
+### Keyset (cursor) pagination
+Offset pagination (`OFFSET 100000`) scans and discards rows, and skips or repeats items when data changes. Keyset pagination is stable and constant-cost.
+
+```sql
+-- index: (created_at DESC, id DESC)
+SELECT id, created_at, total
+FROM orders
+WHERE (created_at, id) < (:last_created_at, :last_id)
+ORDER BY created_at DESC, id DESC
+LIMIT 50;
+```
+
+The cursor is the opaque base64 of `(created_at, id)`; the `id` tiebreaker prevents skipped rows when timestamps collide. The trade-off is no random page jumps.
+
+### GraphQL N+1, fixed with batching
+```python
+import strawberry
+from strawberry.dataloader import DataLoader
+
+async def load_customers(ids: list[int]) -> list["Customer"]:
+    rows = await db.fetch("SELECT * FROM customers WHERE id = ANY($1)", ids)   # one query
+    by_id = {r["id"]: Customer(**r) for r in rows}
+    return [by_id.get(i) for i in ids]                                          # same order as ids
+
+@strawberry.type
+class Order:
+    customer_id: strawberry.Private[int]
+    @strawberry.field
+    async def customer(self, info) -> "Customer":
+        return await info.context["customer_loader"].load(self.customer_id)
+```
+
+Without the loader, a query for 50 orders runs 1 + 50 customer queries; with it, 2. Also limit depth (for example 8), cost (assign points per field) and use persisted queries in production so only known operations run.
+
+### Gateway policies on Azure API Management
+```xml
+<policies>
+  <inbound>
+    <base />
+    <validate-jwt header-name="Authorization" failed-validation-httpcode="401">
+      <openid-config url="https://login.microsoftonline.com/{tenant}/v2.0/.well-known/openid-configuration" />
+      <required-claims><claim name="scp" match="any"><value>orders.read</value></claim></required-claims>
+    </validate-jwt>
+    <rate-limit-by-key calls="600" renewal-period="60" counter-key="@(context.Request.Headers.GetValueOrDefault("Authorization","").AsJwt()?.Subject)" />
+    <set-header name="x-correlation-id" exists-action="skip"><value>@(Guid.NewGuid().ToString())</value></set-header>
+  </inbound>
+  <outbound>
+    <set-header name="Sunset" exists-action="override"><value>Wed, 30 Jun 2027 00:00:00 GMT</value></set-header>
+  </outbound>
+</policies>
+```
+
+```bash
+az apim api import --resource-group rg-api --service-name apim-techpulse \
+  --path orders --api-id orders-v1 --api-version v1 --api-version-set-id orders-vs \
+  --specification-format OpenApiJson --specification-path ./openapi.v1.json
+```
+
+Keep policies in source control and deploy with Bicep or the APIM DevOps resource kit; hand-editing in the portal causes drift.
+
+### Detecting breaking changes in CI
+```yaml
+- name: OpenAPI breaking changes
+  run: |
+    docker run --rm -v ${{ github.workspace }}:/w tufin/oasdiff breaking \
+      /w/main/openapi.json /w/pr/openapi.json --fail-on ERR
+```
+Typical breaking changes the tool catches: removing a field or endpoint, making an optional request field required, narrowing an enum in a response, changing a type. Adding an optional request field or a new endpoint is safe. Combine this with consumer-driven Pact tests for consumers you cannot enumerate from the spec.
+
+### gRPC specifics worth knowing
+```csharp
+var channel = GrpcChannel.ForAddress("https://inventory", new GrpcChannelOptions
+{
+    ServiceConfig = new ServiceConfig { MethodConfigs = { new MethodConfig
+    {
+        Names = { MethodName.Default },
+        RetryPolicy = new RetryPolicy { MaxAttempts = 3, InitialBackoff = TimeSpan.FromMilliseconds(100),
+            MaxBackoff = TimeSpan.FromSeconds(1), BackoffMultiplier = 2,
+            RetryableStatusCodes = { StatusCode.Unavailable } } } } }
+});
+var reply = await client.GetStockAsync(req, deadline: DateTime.UtcNow.AddMilliseconds(300));
+```
+Always pass a deadline; it propagates to downstream calls. Long-lived HTTP/2 connections defeat L4 load balancers (all calls pile on one backend), so use client-side balancing, a mesh, or an L7 proxy.
+
+### Choosing and failure modes
+| Situation | Pick | Reason |
+|---|---|---|
+| Public developer API | REST + OpenAPI, URL or date versioning | Tooling, HTTP caching, simplicity |
+| Mobile app with 5 screens, flaky network | BFF or GraphQL | Fewer round trips, smaller payloads |
+| Internal hot path, polyglot | gRPC | Contract, speed, deadlines |
+| Event notification to customers | Webhooks with HMAC signature and retries | Push without polling |
+| Long job (video render) | 202 + status resource, or webhook | Avoid held connections |
+
+Failure scenarios:
+1. **Client times out and retries POST /payments.** Idempotency key returns the first result; without it, double charge.
+2. **Two editors save the same resource.** ETag mismatch returns 412; the second client refetches and merges.
+3. **A gateway deploy introduces a 30 s hang.** Gateway timeouts must be shorter than the client's; fail with 504 and a problem body rather than hanging.
+4. **Field removed "because nobody uses it".** Usage telemetry per version and field, then deprecate with `Sunset` for at least 6 to 12 months.
+
+### Numbers and rules of thumb
+- Protobuf payloads are typically 3 to 10 times smaller than JSON, and gRPC calls 2 to 5 times faster for small messages, which matters only at high volume.
+- Page size default 25 to 50, max 100; cap everything.
+- Idempotency keys retained 24 hours typically; Stripe-style APIs keep them for a day.
+- Support at least two major versions, announce retirement 6 to 12 months ahead for public APIs.
+- A gateway adds roughly 1 to 10 ms; a BFF hop similar. Count hops in the latency budget.
+
+### Senior-interview angles
+- "PUT or PATCH?" PUT replaces and is idempotent; PATCH is partial, and JSON Merge Patch is idempotent while JSON Patch operations (like append) may not be.
+- "Is POST idempotent?" Not by definition; make it so with idempotency keys.
+- "REST versus RPC for commands?" Model actions as sub-resources (`POST /orders/42/cancellations`) or accept action endpoints; consistency matters more than purity.
+- "Why not expose the database tables as the API?" Couples consumers to storage and makes every refactor a breaking change.
+
 ## Key points
 - Treat APIs as long-lived contracts; design them contract first.
 - REST fits public APIs: resources, correct methods and status codes, consistent errors and pagination.
@@ -164,3 +343,17 @@ Q: What is the purpose of a Backend for Frontend?
 - [ ] To encrypt all client traffic
 
 Why: Each client gets an API tailored to it instead of one generic compromise.
+
+Q: Why is keyset (cursor) pagination preferred over offset pagination for large, changing lists?
+- [ ] It allows jumping to any page number
+- [x] It has constant cost and does not skip or repeat items when rows are inserted
+- [ ] It removes the need for an index
+
+Why: Offset scans and discards rows and shifts as data changes, while a cursor seeks directly to the last seen key.
+
+Q: A client retries POST /payments after a timeout. What prevents a double charge?
+- [ ] Using PUT instead of POST in the client library
+- [x] An Idempotency-Key that makes the server return the stored result of the first request
+- [ ] Increasing the gateway timeout
+
+Why: The key lets the server recognise the repeat and replay the original response instead of charging again.

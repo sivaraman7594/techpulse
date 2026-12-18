@@ -184,6 +184,219 @@ Uses: undo, checkpoints in games, form drafts, transaction rollback, and snapsho
 
 **Real-world example.** A web API: middleware chain handles auth and logging; an in-process dispatcher (mediator) routes `CreateInvoice` to its handler; the handler streams results with an iterator; an invoice AST rendering uses a visitor for PDF and HTML; and an invoice editor keeps mementos for draft undo.
 
+## Going deeper
+
+### Chain of Responsibility: before and after
+```python
+# BEFORE: one function with every cross-cutting check, impossible to reorder or reuse
+def handle(req):
+    if not req.headers.get("Authorization"): return Response(401)
+    if rate_counter[req.ip] > 100:           return Response(429)
+    if not valid(req.body):                  return Response(400)
+    log.info("ok %s", req.path)
+    return route(req)
+
+# AFTER: each stage is a middleware; the chain is assembled from configuration
+Handler = Callable[[Request], Response]
+Middleware = Callable[[Handler], Handler]
+
+def auth(next_: Handler) -> Handler:
+    def h(req):
+        return Response(401) if "Authorization" not in req.headers else next_(req)
+    return h
+
+def rate_limit(next_: Handler) -> Handler:
+    def h(req):
+        rate_counter[req.ip] += 1
+        return Response(429) if rate_counter[req.ip] > 100 else next_(req)
+    return h
+
+def build(final: Handler, *mws: Middleware) -> Handler:
+    for mw in reversed(mws):        # first listed runs first
+        final = mw(final)
+    return final
+
+app = build(route, auth, rate_limit, validate)
+```
+```csharp
+// ASP.NET Core: order is the contract
+app.UseExceptionHandler("/error");   // outermost: catches everything below
+app.UseHttpsRedirection();
+app.UseAuthentication();             // before authorisation
+app.UseAuthorization();
+app.MapControllers();                // terminal
+```
+
+### Mediator: before and after
+```csharp
+// BEFORE: controller knows five collaborators and the order of calls
+public class OrdersController(IPricing p, IStock s, IOrders o, IEmail e, IAudit a) { ... }
+
+// AFTER: it knows a dispatcher and a request type
+public record PlaceOrder(Guid CustomerId, Sku Sku) : IRequest<OrderId>;
+
+public class PlaceOrderHandler(IPricing p, IStock s, IOrders o) : IRequestHandler<PlaceOrder, OrderId>
+{
+    public async Task<OrderId> Handle(PlaceOrder r, CancellationToken ct) { /* orchestration here */ }
+}
+// controller: return await _mediator.Send(new PlaceOrder(id, sku), ct);
+```
+```python
+# A hand-rolled dispatcher is only a dictionary
+class Mediator:
+    def __init__(self): self._handlers: dict[type, Callable] = {}
+    def register(self, cmd_type, handler): self._handlers[cmd_type] = handler
+    def send(self, cmd):  return self._handlers[type(cmd)](cmd)
+```
+Cross-cutting behaviour attaches naturally here: wrap `send` with a validation behaviour, a transaction behaviour and logging, which is Chain of Responsibility again.
+
+### Iterator: before and after, with laziness measured
+```python
+# BEFORE: loads a 10 GB file into a list, then filters
+def error_lines(path):
+    lines = open(path).readlines()            # memory spike
+    return [l for l in lines if "ERROR" in l]
+
+# AFTER: generator pipeline, constant memory
+def read_lines(path):
+    with open(path) as f:
+        yield from f
+def errors(lines):
+    return (l for l in lines if "ERROR" in l)
+
+first_ten = list(itertools.islice(errors(read_lines("app.log")), 10))   # stops reading after ten hits
+```
+```csharp
+// BEFORE: materialises pages, then returns
+public List<Order> AllOrders() { var all = new List<Order>(); /* fetch every page */ return all; }
+
+// AFTER: streams page by page; the consumer controls how far to go
+public async IAsyncEnumerable<Order> AllOrdersAsync([EnumeratorCancellation] CancellationToken ct = default)
+{
+    for (var page = 0; ; page++)
+    {
+        var batch = await _api.GetPageAsync(page, ct);
+        if (batch.Count == 0) yield break;
+        foreach (var o in batch) yield return o;
+    }
+}
+// await foreach (var o in svc.AllOrdersAsync()) { ... break when satisfied }
+```
+Gotcha: a generator's code runs only when iterated, so exceptions (such as a missing file) appear at the first `next()`, not at the call.
+
+### Visitor: before and after
+```python
+# BEFORE: each new operation edits every node class
+class Num:
+    def eval(self): ...
+    def to_string(self): ...
+    def to_json(self): ...          # the class grows with every operation
+
+# AFTER (classic double dispatch): operations live outside nodes
+class Num:
+    def __init__(self, v): self.v = v
+    def accept(self, vis): return vis.visit_num(self)
+class Add:
+    def __init__(self, l, r): self.l, self.r = l, r
+    def accept(self, vis): return vis.visit_add(self)
+
+class Eval:
+    def visit_num(self, n): return n.v
+    def visit_add(self, a): return a.l.accept(self) + a.r.accept(self)
+class Show:
+    def visit_num(self, n): return str(n.v)
+    def visit_add(self, a): return f"({a.l.accept(self)} + {a.r.accept(self)})"
+
+tree = Add(Num(1), Add(Num(2), Num(3)))
+print(tree.accept(Eval()), tree.accept(Show()))     # 6 (1 + (2 + 3))
+```
+```csharp
+// Modern C#: a sealed hierarchy and a switch expression; the compiler warns when a case is missing
+public abstract record Expr;
+public sealed record Num(int V) : Expr;
+public sealed record Add(Expr L, Expr R) : Expr;
+
+static int Eval(Expr e) => e switch
+{
+    Num n => n.V,
+    Add a => Eval(a.L) + Eval(a.R),
+    _ => throw new NotSupportedException()   // abstract records are not exhaustive-checked; prefer a closed hierarchy in F# or Java sealed interfaces
+};
+```
+
+### Memento: before and after
+```csharp
+// BEFORE: the caretaker copies public fields, breaking encapsulation, and the form can be mutated afterwards
+var backup = new Form { Name = form.Name, Items = form.Items };   // Items list shared!
+
+// AFTER: opaque, immutable snapshot taken by the originator
+public sealed class Form
+{
+    private string _name = ""; private List<string> _items = new();
+    public Snapshot Save() => new(_name, _items.ToImmutableList());
+    public void Restore(Snapshot s) { _name = s.Name; _items = s.Items.ToList(); }
+    public sealed record Snapshot(string Name, ImmutableList<string> Items);
+}
+```
+Pair this with Command for large documents: store inverse commands for cheap operations and mementos at checkpoints (for instance every 50 commands).
+
+### Where they live in frameworks
+| Pattern | Examples |
+|---|---|
+| Chain of Responsibility | ASP.NET Core middleware, Django middleware, Spring `FilterChain`, Express, logging handler chains in Python `logging`, .NET `DelegatingHandler` |
+| Mediator | MediatR and Mediator source generator, Spring `ApplicationEventPublisher` for in-process commands, Redux store, Django signals (loosely) |
+| Iterator | `IEnumerable<T>`, `IAsyncEnumerable<T>`, Python generators, Java `Iterator` and `Stream`, EF Core and Django `QuerySet` lazy evaluation |
+| Visitor | Roslyn `CSharpSyntaxWalker`, `System.Linq.Expressions.ExpressionVisitor`, Python `ast.NodeVisitor`, Java `FileVisitor` |
+| Memento | Browser history state, VM snapshots, game save files, EF Core `OriginalValues`, Event Sourcing snapshots |
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as AuthMw
+    participant R as RateLimitMw
+    participant H as Endpoint
+    C->>A: "request"
+    A->>R: "next()"
+    R->>H: "next()"
+    H-->>R: "response"
+    R-->>A: "response"
+    A-->>C: "response"
+```
+A pipeline is symmetrical: each stage sees the request on the way in and the response on the way out, which is what makes timing, error handling and compression possible as middleware.
+
+### Variations
+- **Chain forms:** first-handler-wins (classic), all-handle (pipeline), and a short-circuit pipeline where a stage may stop.
+- **Mediator versus message bus:** an in-process mediator is synchronous and typed; a bus crosses process boundaries and is asynchronous.
+- **External versus internal iterators:** `for` loops pull; `forEach` callbacks and reactive streams push.
+- **Acyclic and reflective visitors:** C# `dynamic` dispatch or `Accept` via reflection reduce boilerplate but give up compile-time checks.
+- **Snapshot strategies:** full copy, copy-on-write, diff, persistent immutable structures.
+
+### Pitfalls and anti-patterns
+- **Order bugs in chains:** CORS after authentication rejects preflight requests; exception handler placed inside the chain misses upstream errors.
+- **Silent fall-through:** no handler matched and the request is dropped or returns an unhelpful default. Add a terminal handler.
+- **Mediator as hidden spaghetti:** every call routed through `Send`, with handlers calling `Send` for other handlers. Treat deep handler-to-handler chains as a design smell.
+- **Multiple enumeration:** iterating a lazy LINQ query twice runs the database query twice.
+- **Mutating during iteration:** `RuntimeError: dictionary changed size during iteration` in Python, `InvalidOperationException` in .NET.
+- **Visitor on a changing hierarchy:** each new node breaks every visitor; use it only when the node set is stable.
+- **Unbounded mementos:** infinite undo grows without limit; cap depth or compress.
+
+### Related patterns compared
+| Pattern | Coordination style | Knows about |
+|---|---|---|
+| Chain of Responsibility | Linear, one way, ordered | Only the next handler |
+| Mediator | Hub and spoke, two way | All colleagues |
+| Observer | Broadcast, one way | Subscriber list (via interface) |
+| Command | Request object | Receiver |
+| Visitor | Operation across a structure | Every element type |
+| Interpreter | Evaluate a grammar tree | Node classes (often with Visitor) |
+
+### Senior interview angles
+- "Why does middleware order matter? Give a bug." Authorization before authentication always fails; exception handling must be first to see downstream throws.
+- "MediatR is a service locator in disguise: agree or disagree?" Argue both: handlers are discoverable and cross-cutting behaviours are neat, but the call graph hides and runtime failures replace compile-time ones.
+- "How does `yield` work internally?" The compiler generates a state machine class implementing `IEnumerator`; locals become fields and `MoveNext` resumes at the saved state. Python's generators suspend their frame.
+- "Visitor versus pattern matching: pick one for a compiler." Matching on sealed hierarchies for compact code; visitors when you need extensible third-party operations or a pre-existing OO tree.
+- "How would you implement undo for a text editor with a million edits?" Command history with periodic mementos, coalesce consecutive keystrokes, and persistent data structures.
+
 ## Key points
 - Chain of Responsibility passes a request along ordered handlers; middleware pipelines are the everyday form.
 - Mediator centralises interactions among peers but risks becoming a god object.
@@ -221,3 +434,17 @@ Q: In Memento, what is the caretaker's role?
 - [ ] It generates the state snapshot
 
 Why: The originator creates and reads snapshots; the caretaker merely holds them, preserving encapsulation.
+
+Q: Why does enumerating a lazy LINQ query twice often hurt performance?
+- [ ] LINQ caches the first result permanently
+- [x] The deferred query is executed again on each enumeration, such as hitting the database twice
+- [ ] The second enumeration always throws an exception
+
+Why: Deferred execution means the pipeline reruns unless you materialise it with ToList or similar.
+
+Q: Which middleware ordering is correct in an ASP.NET Core pipeline?
+- [ ] UseAuthorization before UseAuthentication
+- [x] UseAuthentication before UseAuthorization
+- [ ] Endpoints before the exception handler
+
+Why: Authorization needs an authenticated identity, and the exception handler must wrap later stages to catch their errors.

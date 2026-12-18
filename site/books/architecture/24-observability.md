@@ -136,6 +136,193 @@ The collector can filter, sample, enrich and route telemetry, keeping applicatio
 
 **Real-world example.** Checkout latency alerts fire when the SLO burn rate rises. The on-call engineer opens the dashboard: p99 latency is up for one region. Following an exemplar link to a slow trace, they see the inventory span waiting on a SQL query; logs correlated by trace ID show a missing index after a deployment, visible as a deployment marker. They roll back, and the burn rate recovers. Without correlated signals, this would have taken hours.
 
+## Going deeper
+
+### OpenTelemetry in FastAPI, end to end
+The chapter shows the .NET one-liner and a metrics snippet. This is a complete Python setup with tracing, metrics, log correlation and Azure Monitor export.
+
+```python
+import logging
+from fastapi import FastAPI
+from opentelemetry import trace, metrics
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
+from opentelemetry.instrumentation.logging import LoggingInstrumentor
+
+resource = Resource.create({
+    "service.name": "orders-api", "service.version": "2026.12.3",
+    "deployment.environment": "prod"})
+
+provider = TracerProvider(resource=resource,
+                          sampler=ParentBased(TraceIdRatioBased(0.1)))   # 10 percent head sampling
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint="http://otel-collector:4317")))
+trace.set_tracer_provider(provider)
+
+app = FastAPI()
+FastAPIInstrumentor.instrument_app(app, excluded_urls="health/.*")       # no spans for probes
+HTTPXClientInstrumentor().instrument()
+AsyncPGInstrumentor().instrument()
+LoggingInstrumentor().instrument(set_logging_format=True)                # adds trace_id and span_id to log records
+
+tracer = trace.get_tracer("orders")
+
+@app.post("/orders")
+async def place(cmd: PlaceOrder):
+    with tracer.start_as_current_span("orders.place") as span:
+        span.set_attribute("order.channel", cmd.channel)
+        try:
+            return await handle(cmd)
+        except Exception as e:
+            span.record_exception(e)
+            span.set_status(trace.StatusCode.ERROR)
+            raise
+```
+
+If your backend is Application Insights directly (no collector), replace the exporter block with `configure_azure_monitor(connection_string=..., sampling_ratio=0.1)` from `azure-monitor-opentelemetry`. In .NET the equivalent is `UseAzureMonitor()` plus `.ConfigureResource(r => r.AddService("orders-api"))` and `AddHttpClientInstrumentation()` and `AddSqlClientInstrumentation()`.
+
+### Propagating context through Service Bus
+HTTP is instrumented automatically; messages often are not, and this is exactly where traces break. Inject on send and extract on receive.
+
+```python
+from opentelemetry.propagate import inject, extract
+from opentelemetry.trace import SpanKind
+
+async def publish(sender, event: dict):
+    with tracer.start_as_current_span("orders publish", kind=SpanKind.PRODUCER) as span:
+        props = {}
+        inject(props)                                    # writes traceparent (and tracestate)
+        span.set_attribute("messaging.system", "servicebus")
+        await sender.send_messages(ServiceBusMessage(json.dumps(event), application_properties=props))
+
+async def consume(msg):
+    ctx = extract({k.decode() if isinstance(k, bytes) else k: v
+                   for k, v in (msg.application_properties or {}).items()})
+    with tracer.start_as_current_span("orders process", context=ctx, kind=SpanKind.CONSUMER):
+        await handle(msg)
+```
+
+```csharp
+// .NET: Azure.Messaging.ServiceBus emits Diagnostic-Id and links automatically when tracing is enabled
+AppContext.SetSwitch("Azure.Experimental.EnableActivitySource", true);
+builder.Services.AddOpenTelemetry().WithTracing(t => t.AddSource("Azure.*").AddSource("Orders"));
+```
+
+For a fan-out (one message creating a batch job) use span **links** instead of making the batch a child of one message.
+
+### Collector pipeline with tail sampling
+```yaml
+receivers:
+  otlp: { protocols: { grpc: {}, http: {} } }
+processors:
+  memory_limiter: { check_interval: 1s, limit_mib: 800 }
+  tail_sampling:
+    decision_wait: 10s
+    policies:
+      - { name: errors,  type: status_code, status_code: { status_codes: [ERROR] } }
+      - { name: slow,    type: latency,     latency: { threshold_ms: 1000 } }
+      - { name: sample,  type: probabilistic, probabilistic: { sampling_percentage: 5 } }
+  attributes/scrub:
+    actions: [ { key: http.request.header.authorization, action: delete } ]
+  batch: {}
+exporters:
+  azuremonitor: { connection_string: "${env:APPLICATIONINSIGHTS_CONNECTION_STRING}" }
+service:
+  pipelines:
+    traces:  { receivers: [otlp], processors: [memory_limiter, attributes/scrub, tail_sampling, batch], exporters: [azuremonitor] }
+    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [azuremonitor] }
+```
+
+This keeps every error and every trace slower than one second, plus 5 percent of the rest. Tail sampling needs all spans of a trace to reach the same collector instance, so put a load-balancing exporter in front when you run several.
+
+### Infrastructure: Log Analytics and workspace-based Application Insights
+```bicep
+resource law 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
+  name: 'log-orders-${env}'
+  location: location
+  properties: { sku: { name: 'PerGB2018' }, retentionInDays: 30, workspaceCapping: { dailyQuotaGb: 20 } }
+}
+resource ai 'Microsoft.Insights/components@2020-02-02' = {
+  name: 'appi-orders-${env}'
+  location: location
+  kind: 'web'
+  properties: { Application_Type: 'web', WorkspaceResourceId: law.id, IngestionMode: 'LogAnalytics' }
+}
+```
+A daily cap protects the bill but also drops telemetry when reached, possibly during the incident you most need data for; prefer budget alerts and sampling, and use the cap as a backstop.
+
+### Questions answered with KQL
+```kusto
+// 1. p95 latency and failure rate per operation, last hour
+requests
+| where timestamp > ago(1h)
+| summarize p95 = percentile(duration, 95), failed = countif(success == false), total = count() by operation_Name
+| extend failure_pct = round(100.0 * failed / total, 2)
+| order by p95 desc
+
+// 2. Follow one trace across every service
+union requests, dependencies, traces, exceptions
+| where operation_Id == "4bf92f3577b34da6a3ce929d0e0e4736"
+| project timestamp, itemType, cloud_RoleName, name, message, duration, success
+| order by timestamp asc
+
+// 3. Which dependency is slow after the last deploy?
+dependencies
+| where timestamp > ago(30m)
+| summarize p99 = percentile(duration, 99), calls = count() by target, type
+| order by p99 desc
+
+// 4. Dead-letter growth per queue (platform metrics)
+AzureMetrics
+| where MetricName == "DeadletteredMessages"
+| summarize max(Maximum) by Resource, bin(TimeGenerated, 5m)
+```
+
+### SLO burn-rate alerting, with the arithmetic
+An SLO of 99.9 percent over 30 days gives an error budget of 0.1 percent, about 43 minutes of full outage. **Burn rate** is the observed error rate divided by the budget rate. A burn rate of 1 consumes the budget exactly over the 30-day window; a burn rate of 14.4 would consume it in about 50 hours, which is 2 percent of the monthly budget every hour.
+
+| Alert | Window (long and short) | Burn rate | Budget consumed | Action |
+|---|---|---|---|---|
+| Fast burn | 1 h and 5 min | 14.4 | 2 percent in 1 h | Page now |
+| Medium burn | 6 h and 30 min | 6 | 5 percent in 6 h | Page |
+| Slow burn | 3 d and 6 h | 1 | 10 percent in 3 d | Ticket |
+
+Two windows (a long one for significance, a short one so the alert resets fast after recovery) are what stop flapping. With a 0.1 percent budget, a 14.4 burn rate means an error ratio above 1.44 percent sustained for an hour.
+
+### Failure scenarios and what the telemetry shows
+1. **Orders get slow only for tenant 42.** Metrics show nothing (tenant is not a label by design). A trace query filtered on span attribute `tenant.id = 42` reveals a SQL span doing a table scan: high-cardinality detail lives in traces.
+2. **Consumers stop but the API looks healthy.** HTTP RED metrics are green. The queue-age gauge climbs and the burn-rate alert for "order confirmed within 60 s" fires, which is why asynchronous SLIs are measured end to end.
+3. **A log line includes a bearer token.** A processor in the collector deletes known attributes, but the real fix is a logging filter; add a CI test that greps captured logs for `Bearer `.
+4. **Telemetry cost doubles overnight.** Check `union * | summarize sum(_BilledSize) by $table`; a debug flag or a new metric label with unbounded values is the usual cause.
+5. **Traces broken at the queue.** Spans show separate trace ids on each side; the cause is missing `traceparent` in message properties, fixed with the inject and extract code above.
+
+### Choosing what to use
+| Need | Choice | Note |
+|---|---|---|
+| Fastest start on Azure | Azure Monitor OpenTelemetry distro to Application Insights | Least moving parts |
+| Multi-cloud or portability | OTel SDK to Collector to several backends | Collector to operate |
+| Rich metrics, dashboards, open source | Prometheus plus Grafana (Azure Managed Prometheus and Managed Grafana) | PromQL skills needed |
+| Kubernetes platform signals | Container insights plus managed Prometheus | Cost control for logs |
+| Profiling | Application Insights Profiler, Pyroscope | Fourth signal |
+
+### Numbers and rules of thumb
+- Histogram buckets for latency: roughly 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000 ms; align one bucket boundary with your SLO threshold.
+- A metric series costs roughly the same whether it has one data point or thousands; 10 routes by 5 status classes by 3 regions is 150 series, fine; adding a 100,000-value label is not.
+- Keep log retention hot for 30 days, archive to cheaper storage after that; traces 7 to 30 days.
+- Sample healthy traces at 1 to 10 percent; keep all errors and slow traces.
+- Alert count: if the on-call gets more than about two actionable pages per shift, tune before adding more.
+
+### Senior-interview angles
+- "What is the difference between a metric and a trace attribute?" A metric label multiplies stored series so must be bounded; a span attribute is stored per span so can be high cardinality.
+- "How do you debug a latency regression after a release?" Compare p99 by dependency before and after the deployment marker, open exemplar traces, check span durations for the changed code path.
+- "Head versus tail sampling?" Head is cheap and cannot know the outcome; tail keeps errors and slow traces but needs buffering and routing by trace id.
+- "How do you make the observability stack itself reliable?" Separate workspace or backend for platform health, a synthetic probe that alerts if telemetry stops arriving (absence alerts), and no dependency of the collector on the systems it observes.
+
 ## Key points
 - Observability lets you investigate unknown problems; monitoring checks for known ones.
 - Logs give detail, metrics give trends and alerts, traces show cross-service flow.
@@ -174,3 +361,17 @@ Q: What does OpenTelemetry provide?
 - [x] A vendor-neutral standard for instrumenting and exporting logs, metrics and traces
 
 Why: It lets you instrument once and send telemetry to any compatible backend.
+
+Q: Why do traces often break at a message queue, and how is it fixed?
+- [ ] Queues drop trace data by design; nothing can be done
+- [x] The trace context is not carried automatically; inject traceparent into message properties on send and extract it on receive
+- [ ] Spans cannot be created in consumers
+
+Why: Context propagation over HTTP is usually automatic, but messaging often needs explicit inject and extract steps.
+
+Q: With a 99.9 percent monthly SLO, what does a burn rate of 14.4 sustained for one hour represent?
+- [ ] Nothing, because it is below the SLO
+- [x] About 2 percent of the monthly error budget, which is why it is a page-now alert
+- [ ] The whole budget in one hour
+
+Why: Burn rate is the observed error rate divided by the budget rate, and 14.4 for one hour of a 30-day window consumes 2 percent of the budget.

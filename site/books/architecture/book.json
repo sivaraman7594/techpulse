@@ -9,27 +9,27 @@
         {
           "file": "01-solid.md",
           "title": "SOLID Principles",
-          "mins": 7
+          "mins": 14
         },
         {
           "file": "02-dry-kiss-yagni.md",
           "title": "DRY, KISS and YAGNI",
-          "mins": 7
+          "mins": 13
         },
         {
           "file": "03-coupling-cohesion.md",
           "title": "Coupling and Cohesion",
-          "mins": 7
+          "mins": 12
         },
         {
           "file": "04-composition-over-inheritance.md",
           "title": "Composition over Inheritance",
-          "mins": 6
+          "mins": 12
         },
         {
           "file": "05-uml.md",
           "title": "UML and How to Read and Draw Diagrams",
-          "mins": 7
+          "mins": 14
         }
       ]
     },
@@ -39,27 +39,27 @@
         {
           "file": "06-creational-patterns.md",
           "title": "Creational Patterns",
-          "mins": 7
+          "mins": 14
         },
         {
           "file": "07-structural-patterns.md",
           "title": "Structural Patterns",
-          "mins": 8
+          "mins": 14
         },
         {
           "file": "08-behavioral-patterns-1.md",
           "title": "Behavioral Patterns, Part 1",
-          "mins": 7
+          "mins": 13
         },
         {
           "file": "09-behavioral-patterns-2.md",
           "title": "Behavioral Patterns, Part 2",
-          "mins": 7
+          "mins": 15
         },
         {
           "file": "10-modern-patterns.md",
           "title": "Modern Application Patterns",
-          "mins": 7
+          "mins": 14
         }
       ]
     },
@@ -69,22 +69,22 @@
         {
           "file": "11-layered-architecture.md",
           "title": "Layered and N-Tier Architecture",
-          "mins": 7
+          "mins": 14
         },
         {
           "file": "12-clean-hexagonal-onion.md",
           "title": "Clean, Hexagonal and Onion Architecture",
-          "mins": 7
+          "mins": 14
         },
         {
           "file": "13-monolith-vs-microservices.md",
           "title": "Monolith, Modular Monolith and Microservices",
-          "mins": 7
+          "mins": 14
         },
         {
           "file": "14-event-driven-serverless.md",
           "title": "Event-Driven and Serverless Architecture",
-          "mins": 8
+          "mins": 13
         }
       ]
     },
@@ -94,7 +94,7 @@
         {
           "file": "15-domain-driven-design.md",
           "title": "Domain-Driven Design",
-          "mins": 8
+          "mins": 14
         }
       ]
     },
@@ -104,22 +104,22 @@
         {
           "file": "16-messaging-integration.md",
           "title": "Messaging and Integration Patterns",
-          "mins": 8
+          "mins": 13
         },
         {
           "file": "17-cqrs-event-sourcing.md",
           "title": "CQRS and Event Sourcing",
-          "mins": 7
+          "mins": 14
         },
         {
           "file": "18-saga-outbox-transactions.md",
           "title": "Saga, Outbox, Inbox and Distributed Transactions",
-          "mins": 7
+          "mins": 14
         },
         {
           "file": "19-resiliency-patterns.md",
           "title": "Resiliency Patterns",
-          "mins": 8
+          "mins": 14
         }
       ]
     },
@@ -129,12 +129,12 @@
         {
           "file": "20-api-design.md",
           "title": "API Design",
-          "mins": 8
+          "mins": 14
         },
         {
           "file": "21-data-architecture.md",
           "title": "Data Architecture",
-          "mins": 9
+          "mins": 16
         }
       ]
     },
@@ -144,17 +144,17 @@
         {
           "file": "22-azure-reference-architecture.md",
           "title": "Azure Reference Architecture",
-          "mins": 8
+          "mins": 15
         },
         {
           "file": "23-security-architecture.md",
           "title": "Security Architecture",
-          "mins": 8
+          "mins": 15
         },
         {
           "file": "24-observability.md",
           "title": "Observability: Logs, Metrics and Traces",
-          "mins": 7
+          "mins": 15
         }
       ]
     },
@@ -164,12 +164,12 @@
         {
           "file": "25-decisions-tradeoffs-c4.md",
           "title": "Architecture Decisions and Trade-offs",
-          "mins": 8
+          "mins": 17
         },
         {
           "file": "26-designing-a-system-end-to-end.md",
           "title": "Designing a System End to End",
-          "mins": 9
+          "mins": 19
         }
       ]
     }

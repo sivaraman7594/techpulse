@@ -127,6 +127,182 @@ Each layer assumes the previous one could fail.
 
 **Real-world example.** A healthcare SaaS uses Entra External ID with MFA and passkeys, a BFF that keeps tokens server-side, APIM validating JWTs, services authorising at object level with tenant checks and SQL row-level security, managed identities to reach Key Vault and Service Bus, private endpoints for data, secret scanning in CI, and a SIEM receiving audit logs. A leaked developer laptop credential reaches nothing because access is just-in-time and device-bound.
 
+## Going deeper
+
+### Full token validation in FastAPI
+The chapter says to validate signature, issuer, audience, expiry and scope. This is what that looks like in a dependency, using the identity provider's published signing keys.
+
+```python
+import jwt                                   # PyJWT
+from jwt import PyJWKClient
+from fastapi import Depends, HTTPException, Security
+from fastapi.security import HTTPBearer
+
+TENANT = "11111111-2222-3333-4444-555555555555"
+ISSUER = f"https://login.microsoftonline.com/{TENANT}/v2.0"
+AUDIENCE = "api://orders"
+jwks = PyJWKClient(f"https://login.microsoftonline.com/{TENANT}/discovery/v2.0/keys", cache_keys=True)
+bearer = HTTPBearer(auto_error=False)
+
+def current_user(creds=Security(bearer)) -> dict:
+    if creds is None:
+        raise HTTPException(401, "Missing token", headers={"WWW-Authenticate": "Bearer"})
+    try:
+        key = jwks.get_signing_key_from_jwt(creds.credentials).key
+        claims = jwt.decode(creds.credentials, key, algorithms=["RS256"],   # never accept "none" or HS256
+                            audience=AUDIENCE, issuer=ISSUER,
+                            options={"require": ["exp", "iat", "iss", "aud"]}, leeway=30)
+    except jwt.PyJWTError:
+        raise HTTPException(401, "Invalid token", headers={"WWW-Authenticate": "Bearer"})
+    return claims
+
+def require_scope(scope: str):
+    def check(claims=Depends(current_user)):
+        if scope not in claims.get("scp", "").split():
+            raise HTTPException(403, "Insufficient scope")
+        return claims
+    return check
+
+@app.get("/orders/{oid}")
+async def get_order(oid: str, claims=Depends(require_scope("orders.read"))):
+    order = await repo.get(oid)
+    if order is None or order.tenant_id != claims["tid"]:     # object-level check, 404 not 403
+        raise HTTPException(404)
+    return order
+```
+
+Pinning `algorithms` prevents the classic algorithm-confusion attack, and returning 404 rather than 403 for another tenant's object avoids confirming that it exists.
+
+### The .NET version, with resource-based authorisation
+```csharp
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddMicrosoftIdentityWebApi(builder.Configuration.GetSection("AzureAd"));   // validates iss, aud, exp, signature
+
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy("CanApproveOrders", p => p.RequireAuthenticatedUser()
+        .RequireClaim("scp", "orders.approve"));
+
+public class OrderOwnerHandler : AuthorizationHandler<OperationAuthorizationRequirement, Order>
+{
+    protected override Task HandleRequirementAsync(AuthorizationHandlerContext ctx,
+        OperationAuthorizationRequirement req, Order order)
+    {
+        var tenant = ctx.User.FindFirstValue("tid");
+        if (order.TenantId.ToString() == tenant
+            && (req == Operations.Read || ctx.User.IsInRole("OrderManager")))
+            ctx.Succeed(req);
+        return Task.CompletedTask;
+    }
+}
+
+app.MapPost("/orders/{id:guid}/approve", async (Guid id, IAuthorizationService authz,
+    ClaimsPrincipal user, IOrderRepository repo) =>
+{
+    var order = await repo.GetAsync(id);
+    if (order is null) return Results.NotFound();
+    var result = await authz.AuthorizeAsync(user, order, Operations.Update);
+    return result.Succeeded ? Results.Ok(await Approve(order)) : Results.NotFound();
+}).RequireAuthorization("CanApproveOrders");
+```
+
+Policy answers "may this kind of caller do this kind of thing", the resource handler answers "may this caller do it to this object". You need both.
+
+### Row-level security as the last layer
+Even if application code forgets a tenant filter, the database can enforce it.
+
+```sql
+CREATE FUNCTION security.fn_tenant_filter(@TenantId uniqueidentifier)
+RETURNS TABLE WITH SCHEMABINDING AS
+RETURN SELECT 1 AS ok
+       WHERE @TenantId = CAST(SESSION_CONTEXT(N'tenant_id') AS uniqueidentifier);
+
+CREATE SECURITY POLICY security.OrdersPolicy
+  ADD FILTER PREDICATE security.fn_tenant_filter(TenantId) ON dbo.Orders,
+  ADD BLOCK  PREDICATE security.fn_tenant_filter(TenantId) ON dbo.Orders AFTER INSERT;
+```
+
+```csharp
+// set per connection, before any query
+await using var cmd = conn.CreateCommand();
+cmd.CommandText = "EXEC sp_set_session_context @key=N'tenant_id', @value=@t, @read_only=1";
+cmd.Parameters.AddWithValue("@t", tenantId);
+await cmd.ExecuteNonQueryAsync();
+```
+
+`read_only = 1` stops later code from switching tenants. With connection pooling, set it every time a connection is taken from the pool.
+
+### Secret rotation without downtime
+Use two-secret rotation so consumers keep working while the credential changes:
+1. Create secret version B in Key Vault while A is still valid at the provider.
+2. Apps pick up the new version (Key Vault reference refresh, or an options monitor reloading every few minutes).
+3. Verify traffic is using B (provider logs, last-used timestamps).
+4. Revoke A.
+
+```bash
+az keyvault secret set --vault-name kv-orders-prod --name partner-api-key --value "$NEW" --expires 2027-03-31T00:00:00Z
+az keyvault secret show --vault-name kv-orders-prod --name partner-api-key --query "attributes.expires"
+# near-expiry event to Event Grid triggers a rotation function
+az eventgrid event-subscription create --name kv-nearexpiry \
+  --source-resource-id $(az keyvault show -n kv-orders-prod --query id -o tsv) \
+  --endpoint-type azurefunction --endpoint $FUNC_ID --included-event-types Microsoft.KeyVault.SecretNearExpiry
+```
+
+```bicep
+resource kv 'Microsoft.KeyVault/vaults@2023-07-01' = {
+  name: 'kv-orders-${env}'
+  location: location
+  properties: {
+    sku: { family: 'A', name: 'standard' }
+    tenantId: tenant().tenantId
+    enableRbacAuthorization: true
+    enableSoftDelete: true
+    enablePurgeProtection: true
+    publicNetworkAccess: 'Disabled'
+    networkAcls: { defaultAction: 'Deny', bypass: 'AzureServices' }
+  }
+}
+```
+
+### STRIDE applied to one flow
+Flow: browser to BFF to API to SQL.
+
+| Threat | Example | Mitigation |
+|---|---|---|
+| Spoofing | Stolen access token replayed | Short lifetime, PKCE, token binding or DPoP, BFF with HTTP-only SameSite cookie |
+| Tampering | Modified order total in the request | Server computes totals, signature on webhooks (HMAC), TLS |
+| Repudiation | Admin denies approving a refund | Append-only audit log with user id, correlation id and immutable storage |
+| Information disclosure | Verbose errors leak stack traces; BOLA | Problem Details without internals, object-level checks, RLS |
+| Denial of service | Expensive GraphQL query, login flood | Rate limits, query cost limits, WAF, autoscale caps |
+| Elevation of privilege | Role claim edited client-side | Roles only from validated token; policy checks server-side |
+
+### Failure scenarios, step by step
+1. **Access token stolen from a browser SPA (XSS).** With tokens in localStorage the attacker has up to the token lifetime (an hour). With a BFF cookie that is HTTP-only, XSS can still make requests as the user but cannot exfiltrate the token. Detect via anomalous IP and revoke the refresh token and session.
+2. **Secret committed to Git.** Treat it as compromised immediately: rotate first, then purge history (the secret remains in forks and clones), then add a push-protection rule. Deleting the commit is not a fix.
+3. **Compromised CI pipeline.** Federated credentials scoped to one repo and environment, least-privilege deploy role (Contributor on one resource group, not subscription Owner), required reviewers on the `production` environment, and pinned third-party actions by commit SHA.
+4. **Insider with broad database access.** Just-in-time access through Privileged Identity Management, approval and expiry, plus audit logs sent to a separate workspace they cannot edit.
+5. **Customer reports seeing another tenant's data.** Look first for a missing tenant filter; RLS and the object-level check are what turn this from a breach into a blocked request.
+
+### Choosing an authorisation model
+| Model | Good for | Weakness |
+|---|---|---|
+| RBAC | Coarse job functions (Admin, Support) | Role explosion for fine-grained rules |
+| ABAC / policy engine (OPA, Cedar) | Rules on attributes: region, amount, time | Policy testing and tooling effort |
+| ReBAC (OpenFGA, Zanzibar style) | Sharing: "editor of this folder" | Needs a relationship store and consistency design |
+| Resource-based in code | Owner checks | Scattered if no shared abstraction |
+
+### Numbers and rules of thumb
+- Access tokens: 5 to 15 minutes for high-risk APIs, up to 60 minutes otherwise (Entra defaults around 60 to 90 minutes); refresh tokens rotated on use.
+- Key rotation: secrets 90 days or less; certificates 1 year or less with automated renewal; signing keys per provider policy.
+- bcrypt/Argon2 work factor: tune hashing to about 250 ms on your hardware if you must store passwords.
+- Run dependency scans on every build; fix critical vulnerabilities within days, not quarters.
+- Soft delete and purge protection on Key Vault are cheap insurance against accidental or malicious deletion.
+
+### Senior-interview angles
+- "JWT or session cookie?" For browsers, a server-side session or BFF cookie is safer; JWTs fit service-to-service and mobile with short lifetimes. Revocation is the hard part of JWTs.
+- "How do you stop BOLA?" Authorise every object access against the caller's identity in the owning service, use unguessable ids only as defence in depth, add tests that try cross-tenant ids.
+- "What does zero trust change for the network team?" Private endpoints and segmentation remain, but access decisions move to identity and device; VPNs stop being a trust grant.
+- "Client credentials versus managed identity?" Managed identity has no secret to manage; use client credentials with certificates or federated credentials only where managed identity is unavailable.
+
 ## Key points
 - Design for defence in depth, least privilege and assume breach.
 - Zero trust verifies every request using identity, device and risk, not network location.
@@ -165,3 +341,17 @@ Q: What does broken object-level authorisation (BOLA) refer to?
 - [ ] Expired certificates
 
 Why: Role checks alone are insufficient; each object access must be authorised.
+
+Q: Why should JWT validation pin the accepted signing algorithms instead of trusting the token header?
+- [ ] To make tokens smaller
+- [x] To prevent algorithm-confusion attacks such as a token declaring "none" or a symmetric algorithm
+- [ ] Because RS256 cannot be verified without a secret
+
+Why: The token header is attacker-controlled, so the verifier must decide which algorithms are acceptable.
+
+Q: A secret was committed to a Git repository and then deleted in the next commit. What must you do?
+- [ ] Nothing, because it is no longer in the latest commit
+- [x] Treat it as compromised: rotate it first, then clean history and add push protection
+- [ ] Wait for the next scheduled rotation
+
+Why: The value remains in history, clones and forks, so only rotation actually removes the risk.

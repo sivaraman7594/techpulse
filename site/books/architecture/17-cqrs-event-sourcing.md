@@ -138,6 +138,166 @@ CQRS does not require event sourcing; most CQRS systems use a plain database. Ev
 
 **Real-world example.** A payments ledger uses event sourcing: each transaction is an immutable event, so auditors can verify any balance at any date. Customer-facing balance screens read from a SQL projection, and a separate projection feeds a fraud model. When regulators demand a new report, the team builds a projection over historical events with no migration.
 
+## Going deeper
+
+### A minimal event store on PostgreSQL
+You do not need a dedicated product to understand the mechanics. The whole contract is an append-only table and an optimistic concurrency rule.
+
+```sql
+CREATE TABLE events (
+    global_pos   bigserial PRIMARY KEY,           -- total order for projections
+    stream_id    uuid        NOT NULL,
+    version      int         NOT NULL,            -- position inside the stream
+    type         text        NOT NULL,
+    schema_ver   int         NOT NULL DEFAULT 1,
+    data         jsonb       NOT NULL,
+    metadata     jsonb       NOT NULL DEFAULT '{}',   -- correlation, causation, user
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (stream_id, version)                    -- the concurrency guard
+);
+CREATE TABLE projection_checkpoints (name text PRIMARY KEY, last_pos bigint NOT NULL);
+```
+
+```python
+async def append(conn, stream_id, expected_version: int, events: list[dict]):
+    try:
+        async with conn.transaction():
+            for i, e in enumerate(events, start=1):
+                await conn.execute(
+                    "INSERT INTO events (stream_id, version, type, data, metadata) "
+                    "VALUES ($1,$2,$3,$4,$5)",
+                    stream_id, expected_version + i, e["type"],
+                    json.dumps(e["data"]), json.dumps(e.get("meta", {})))
+    except asyncpg.UniqueViolationError:
+        raise ConcurrencyError(stream_id, expected_version)
+
+async def load(conn, stream_id):
+    rows = await conn.fetch(
+        "SELECT type, data FROM events WHERE stream_id=$1 ORDER BY version", stream_id)
+    return [{"type": r["type"], **json.loads(r["data"])} for r in rows]
+```
+
+The unique `(stream_id, version)` constraint is the entire consistency mechanism: two writers who both loaded version 3 both try to insert version 4, and exactly one wins.
+
+### The same on Marten in C#
+```csharp
+builder.Services.AddMarten(o =>
+{
+    o.Connection(builder.Configuration.GetConnectionString("Pg")!);
+    o.Events.StreamIdentity = StreamIdentity.AsGuid;
+    o.Projections.Snapshot<AccountView>(SnapshotLifecycle.Inline);   // same-transaction read model
+    o.Projections.Add<MonthlyStatementProjection>(ProjectionLifecycle.Async);
+}).AddAsyncDaemon(DaemonMode.HotCold);                                // one active projector
+
+app.MapPost("/accounts/{id:guid}/withdraw", async (Guid id, WithdrawDto dto, IDocumentSession s) =>
+{
+    var account = await s.Events.AggregateStreamAsync<Account>(id)
+                  ?? throw new NotFoundException();
+    var evt = account.Withdraw(dto.Amount);              // throws on insufficient funds
+    s.Events.Append(id, evt);
+    await s.SaveChangesAsync();
+    return Results.Accepted();
+});
+```
+
+Inline projections update in the same transaction (strongly consistent, slower writes); async projections run in a background daemon (eventually consistent, no write penalty). Pick per read model, not globally.
+
+### CQRS handlers in FastAPI
+A hand-rolled mediator is a few lines; the point is that the command and query paths touch different code and different data access.
+
+```python
+from fastapi import FastAPI, Depends, HTTPException, Header
+
+app = FastAPI()
+
+@app.post("/orders", status_code=202)
+async def place_order(cmd: PlaceOrder, idem_key: str = Header(alias="Idempotency-Key"),
+                      uow: UnitOfWork = Depends(get_uow)):
+    async with uow:
+        if await uow.idempotency.seen(idem_key):
+            return await uow.idempotency.result(idem_key)
+        order = Order.create(cmd.customer_id, cmd.lines)
+        await uow.orders.add(order)
+        await uow.idempotency.store(idem_key, {"orderId": str(order.id)})
+        await uow.commit()
+    return {"orderId": str(order.id)}          # client can poll /orders/{id}
+
+@app.get("/customers/{cid}/orders", response_model=list[OrderSummary])
+async def list_orders(cid: str, db=Depends(get_read_db)):     # read replica or read store
+    rows = await db.fetch("SELECT id, total, status FROM order_summary "
+                          "WHERE customer_id=$1 ORDER BY placed_at DESC LIMIT 50", cid)
+    return [OrderSummary(**r) for r in rows]
+```
+
+Returning `202 Accepted` with the new id and letting the client poll or subscribe is the honest way to handle asynchronous projections. A cheaper alternative is "read your writes": return the created resource from the command and let the UI show it locally until the read model catches up.
+
+### An idempotent, resumable projection
+```python
+async def run_projection(conn, name="order_summary", batch=500):
+    while True:
+        async with conn.transaction():
+            pos = await conn.fetchval(
+                "SELECT last_pos FROM projection_checkpoints WHERE name=$1 FOR UPDATE", name) or 0
+            rows = await conn.fetch(
+                "SELECT global_pos, stream_id, type, data FROM events "
+                "WHERE global_pos > $1 ORDER BY global_pos LIMIT $2", pos, batch)
+            for r in rows:
+                await apply(conn, r)           # UPSERTs, so replay is safe
+            if rows:
+                await conn.execute(
+                    "INSERT INTO projection_checkpoints VALUES ($1,$2) "
+                    "ON CONFLICT (name) DO UPDATE SET last_pos = EXCLUDED.last_pos",
+                    name, rows[-1]["global_pos"])
+        if not rows:
+            await asyncio.sleep(0.5)
+```
+
+Updating the read model and the checkpoint in one transaction makes the projection exactly-once in effect. `FOR UPDATE` ensures only one runner advances it, which matches the hot/cold daemon above. One caveat: `bigserial` values can commit out of order, so a reader may skip an event whose position was allocated earlier but committed later. Marten and EventStoreDB handle this with a high-water mark; in a hand-rolled store, read only up to positions older than a few seconds.
+
+### Event evolution: upcasting
+```csharp
+public class AddressEventUpcaster : IEventUpcaster
+{
+    // v1: { "address": "10 Main St, Oslo" }  ->  v2: { "street": ..., "city": ... }
+    public object Upcast(string type, int version, JsonElement data) =>
+        (type, version) switch
+        {
+            ("AddressChanged", 1) => ParseLegacy(data.GetProperty("address").GetString()!),
+            _ => data.Deserialize(EventTypes.Resolve(type, version))!
+        };
+}
+```
+
+Rules: add optional fields freely; never rename or retype in place; for breaking change introduce `AddressChanged.v2` and upcast on read, or run a one-off stream copy into a new store. Test every historic version with stored fixtures.
+
+### Failure scenarios
+| Scenario | Result | Handling |
+|---|---|---|
+| Concurrent commands on one stream | Unique violation on `(stream_id, version)` | Reload, re-run the command, or return 409 |
+| Projection crashes mid-batch | Transaction rolls back, checkpoint unchanged | Restart resumes from the last checkpoint, UPSERTs make replay safe |
+| Bug found in a projection | Read model wrong, events still correct | Fix code, truncate read table, reset checkpoint to 0, replay (blue-green: build the new table, then swap) |
+| Event contains wrong data | Cannot edit | Append a corrective event (`AmountCorrected`) |
+| User asks to be forgotten | Immutable log holds personal data | Crypto-shredding: delete the subject's key so payload fields become unreadable |
+| Stream has 50,000 events | Slow load | Snapshot every N events (typically 100 to 1,000) |
+
+### Azure options and rules of thumb
+| Need | Option |
+|---|---|
+| Event store | PostgreSQL with Marten, Azure SQL append-only table, Cosmos DB (stream as partition key, transactional batch) |
+| Async projections | Cosmos DB change feed with Functions, or a Container Apps worker with checkpoints |
+| Read stores | Azure SQL read replica, Cosmos DB, Azure AI Search, Redis |
+| Publishing to others | Outbox from the event table to Service Bus (Chapter 18) |
+
+- Keep streams short by design: one aggregate instance per stream, ideally under 1,000 events; model long-lived things (an account over 20 years) with periodic "closing the books" streams.
+- Projection lag target: seconds. Alert when lag exceeds your UI tolerance, for example 30 seconds.
+- Storage grows indefinitely; 1 million small events is typically under 1 GB with JSONB, but plan archival.
+
+### Senior-interview angles
+- "Do I need Kafka for event sourcing?" No. A transactional database with a unique constraint is a better event store; Kafka is a transport and cannot enforce per-stream expected versions.
+- "How do you query by an attribute across streams?" You do not query the event store; build a projection.
+- "Event sourcing versus audit table?" An audit table records changes beside the truth; event sourcing makes the events the truth and state derivable. Use the audit table if you only need history, not replay.
+- "How do you handle a user acting on stale read data?" Include the aggregate version in the read model and send it back with the command so the write side can reject conflicting work.
+
 ## Key points
 - CQRS separates command and query models; it can be as light as separate code paths over one database.
 - Asynchronous read models introduce eventual consistency that the UI must handle.
@@ -175,3 +335,17 @@ Q: How can personal data be handled in an immutable event log under privacy laws
 - [x] Encrypt personal data per subject and destroy the key (crypto-shredding) or keep it out of events
 
 Why: Because events cannot be altered, making data unreadable or avoiding storing it are the workable options.
+
+Q: A projection has a bug and produced wrong read data. What is the correct fix in an event-sourced system?
+- [ ] Edit the historic events to match the read model
+- [x] Fix the projection code, reset its checkpoint and replay the events into a rebuilt read model
+- [ ] Delete the event store
+
+Why: Events are the source of truth and the read model is disposable, so rebuilding from history is safe.
+
+Q: In a database-backed event store, what enforces optimistic concurrency per stream?
+- [ ] A global table lock on every append
+- [x] A unique constraint on (stream id, version) so only one writer can insert the next version
+- [ ] Reading the stream twice
+
+Why: Two writers inserting the same version collide on the constraint, and the loser must reload and retry.

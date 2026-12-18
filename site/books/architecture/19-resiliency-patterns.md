@@ -165,6 +165,157 @@ Related practices: **graceful degradation** (serve cached or partial results), *
 
 **Real-world example.** A product page calls pricing, inventory and recommendations. Recommendations start timing out. The 5-concurrency bulkhead fills, its circuit breaker opens after a burst of failures, and the page renders without recommendations while pricing and inventory remain fast. The breaker half-opens after 30 seconds, probes, and closes once recommendations recover. Dashboards and alerts show the circuit transitions.
 
+## Going deeper
+
+### Polly v8 pipeline for non-HTTP calls
+The chapter shows the HTTP resilience handler. For any other call (a database, a gRPC client, an SDK) build a `ResiliencePipeline` explicitly, and remember that strategies run in the order added: the first is the outermost.
+
+```csharp
+builder.Services.AddResiliencePipeline("pricing", (pipeline, ctx) =>
+{
+    var logger = ctx.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    pipeline
+        .AddFallback(new FallbackStrategyOptions<PriceQuote>
+        {
+            ShouldHandle = new PredicateBuilder<PriceQuote>()
+                .Handle<BrokenCircuitException>().Handle<TimeoutRejectedException>(),
+            FallbackAction = _ => Outcome.FromResultAsValueTask(PriceQuote.Cached)
+        })
+        .AddConcurrencyLimiter(permitLimit: 20, queueLimit: 10)       // bulkhead
+        .AddCircuitBreaker(new CircuitBreakerStrategyOptions<PriceQuote>
+        {
+            FailureRatio = 0.5, MinimumThroughput = 20,
+            SamplingDuration = TimeSpan.FromSeconds(30),
+            BreakDuration = TimeSpan.FromSeconds(15),
+            OnOpened = a => { logger.LogWarning("Pricing circuit OPEN"); return default; }
+        })
+        .AddRetry(new RetryStrategyOptions<PriceQuote>
+        {
+            MaxRetryAttempts = 3, Delay = TimeSpan.FromMilliseconds(200),
+            BackoffType = DelayBackoffType.Exponential, UseJitter = true,
+            ShouldHandle = new PredicateBuilder<PriceQuote>().Handle<HttpRequestException>()
+        })
+        .AddTimeout(TimeSpan.FromSeconds(1));                          // per attempt
+});
+
+// usage
+public class PriceClient([FromKeyedServices("pricing")] ResiliencePipeline<PriceQuote> pipe, IPricingApi api)
+{
+    public ValueTask<PriceQuote> Get(string sku, CancellationToken ct) =>
+        pipe.ExecuteAsync(async t => await api.GetAsync(sku, t), ct);
+}
+```
+
+Note the order: fallback outermost (it must see circuit-open and timeout outcomes), then bulkhead, breaker, retry, and the timeout innermost so each attempt has its own deadline. Putting the breaker inside the retry would count each retry as a separate sample, which usually opens it too eagerly.
+
+### Hedging for tail latency
+```csharp
+pipeline.AddHedging(new HedgingStrategyOptions<HttpResponseMessage>
+{
+    MaxHedgedAttempts = 1,
+    Delay = TimeSpan.FromMilliseconds(150),       // roughly p95 of healthy latency
+    ShouldHandle = new PredicateBuilder<HttpResponseMessage>()
+        .HandleResult(r => (int)r.StatusCode >= 500)
+});
+```
+Hedging sends a second request if the first is slower than the delay. Use it only for idempotent reads, and set the delay near p95, otherwise it simply adds load (a delay at p50 raises traffic by about 50 percent).
+
+### Python: tenacity plus a circuit breaker
+tenacity does not include a breaker, so combine it with `pybreaker` (or `aiobreaker` for asyncio). The breaker is outside the retry so retries within one logical call count once.
+
+```python
+import httpx, pybreaker
+from tenacity import (retry, stop_after_attempt, stop_after_delay, wait_random_exponential,
+                      retry_if_exception, before_sleep_log)
+
+breaker = pybreaker.CircuitBreaker(fail_max=5, reset_timeout=15,
+                                   exclude=[ClientError])      # 4xx must not trip it
+
+def is_retryable(e: BaseException) -> bool:
+    if isinstance(e, httpx.HTTPStatusError):
+        return e.response.status_code in (429, 502, 503, 504)
+    return isinstance(e, (httpx.ConnectError, httpx.ReadTimeout))
+
+@breaker
+@retry(stop=stop_after_attempt(4) | stop_after_delay(8),
+       wait=wait_random_exponential(multiplier=0.25, max=5),
+       retry=retry_if_exception(is_retryable),
+       before_sleep=before_sleep_log(log, logging.WARNING), reraise=True)
+async def get_price(client: httpx.AsyncClient, sku: str) -> dict:
+    r = await client.get(f"/prices/{sku}", timeout=httpx.Timeout(1.0, connect=0.3))
+    r.raise_for_status()
+    return r.json()
+
+@app.get("/products/{sku}")
+async def product(sku: str):
+    try:
+        price = await get_price(app.state.http, sku)
+    except pybreaker.CircuitBreakerError:
+        price = cache.get(sku) or {"amount": None, "stale": True}   # fallback
+    return {"sku": sku, "price": price}
+```
+
+`stop_after_attempt(4) | stop_after_delay(8)` enforces both a count and an overall deadline, which is the combination the chapter recommends.
+
+### Retry amplification, with numbers
+With three layers (browser, gateway, service) each making 3 attempts, one user click becomes up to 27 calls on the dependency. If the dependency's capacity is 1,000 rps and normal traffic is 700 rps, a 40 percent failure rate pushes effective load to roughly 700 x (1 + 0.4 + 0.16 + ...) which exceeds capacity, so failures increase and the system cannot recover: a **metastable failure**. Defences: retries at one layer only, retry budgets (for example at most 10 percent extra load), circuit breakers, and load shedding at the dependency.
+
+### Failure scenarios, step by step
+1. **Dependency slows from 50 ms to 20 s.** Without a timeout, threads pile up; with a 1 s timeout each call fails fast, the failure ratio crosses 50 percent over 20 calls, and the breaker opens. Callers get the fallback in microseconds.
+2. **Half-open flapping.** The probe succeeds once but the dependency is still weak, the breaker closes, floods it and reopens. Mitigate with a larger `MinimumThroughput`, several required successes before closing, or a longer break duration with jitter.
+3. **Deployment sends 503s for 10 seconds.** Three retries with exponential backoff (0.2, 0.4, 0.8 s with jitter) cover only 1.4 s. Either lengthen backoff to cover typical deploys or rely on readiness probes so new pods only receive traffic when ready.
+4. **429 from a rate-limited upstream.** Honour `Retry-After`, do not trip the breaker (the dependency is healthy, just protecting itself), and slow your client with a local token bucket.
+
+### Azure mapping and configuration
+| Concern | Azure feature |
+|---|---|
+| Edge rate limit | API Management `rate-limit-by-key`, Front Door WAF rate rules |
+| Retries on backend | APIM `retry` policy, Service Bus client retry options, Azure SDK built-in retry |
+| Health probes | Container Apps probes, AKS probes, App Service health check, Front Door probes |
+| Fault injection | Azure Chaos Studio |
+| Regional failover | Front Door or Traffic Manager with health probes, zone-redundant services |
+
+```xml
+<inbound>
+  <rate-limit-by-key calls="100" renewal-period="60"
+      counter-key="@(context.Subscription.Id)" remaining-calls-variable-name="remaining" />
+</inbound>
+<backend>
+  <retry condition="@(context.Response.StatusCode == 503)" count="2" interval="1" delta="1" first-fast-retry="true">
+    <forward-request buffer-request-body="true" timeout="5" />
+  </retry>
+</backend>
+```
+
+```bicep
+properties: {
+  template: {
+    containers: [{
+      name: 'api'
+      image: image
+      probes: [
+        { type: 'Startup',   httpGet: { path: '/health/startup', port: 8080 }, failureThreshold: 30, periodSeconds: 2 }
+        { type: 'Liveness',  httpGet: { path: '/health/live',    port: 8080 }, periodSeconds: 10, failureThreshold: 3 }
+        { type: 'Readiness', httpGet: { path: '/health/ready',   port: 8080 }, periodSeconds: 5,  failureThreshold: 2 }
+      ]
+    }]
+  }
+}
+```
+
+### Numbers and rules of thumb
+- Timeout: roughly 2 to 3 times the p50 or just above p99 of healthy latency; never infinite.
+- Retries: 2 to 3 attempts, first retry fast, total delay under the caller's deadline.
+- Breaker: sample window 30 to 60 s, minimum throughput 10 to 20, break duration 15 to 60 s.
+- Bulkhead size from Little's law: concurrency = throughput x latency. At 100 rps and 200 ms that is 20 in-flight; size the pool at 1.5 to 2 times that.
+- Availability maths: five dependencies at 99.9 percent each give about 99.5 percent combined if all are required; every fallback that removes a hard dependency recovers availability.
+
+### Senior-interview angles
+- "Where do you put retries?" At one layer, close to the call that knows whether it is idempotent; everything above it should fail fast.
+- "Why not retry on a timeout?" You can, but the original request may still be executing; require an idempotency key.
+- "Circuit breaker versus rate limiter?" The breaker protects the caller from a failing dependency; the limiter protects the service from its callers.
+- "What would you monitor?" Breaker state transitions, retry rate as a fraction of requests, rejected-by-bulkhead count, fallback ratio, and p99 per dependency.
+
 ## Key points
 - Distinguish transient from persistent faults; retries suit only the former.
 - Always set timeouts, and keep inner timeouts shorter than outer deadlines.
@@ -203,3 +354,17 @@ Q: Why should a liveness probe avoid checking external dependencies?
 - [ ] Dependencies never fail
 
 Why: Liveness should reflect only whether the process itself needs restarting; readiness handles dependencies.
+
+Q: In a Polly pipeline with fallback, bulkhead, circuit breaker, retry and timeout, which strategy should be outermost?
+- [ ] The per-attempt timeout
+- [x] The fallback, so it can handle circuit-open, timeout and exhausted-retry outcomes
+- [ ] The retry, so every strategy runs multiple times
+
+Why: Strategies run outermost first, and only an outer fallback sees the failures produced by the inner ones.
+
+Q: Three layers each retry a failing call three times. What can one user request cause at the dependency?
+- [ ] 3 calls
+- [ ] 9 calls
+- [x] Up to 27 calls, which can push a struggling dependency into metastable failure
+
+Why: Retries multiply across layers, so retry at one layer and use budgets and circuit breakers.

@@ -124,6 +124,167 @@ Container-based serverless (Azure Container Apps, AWS Fargate, Google Cloud Run)
 
 **Real-world example.** An image-sharing app stores uploads in blob storage. An upload event triggers a function that generates thumbnails and publishes `ImageProcessed` to a topic. A moderation function and a notification function each subscribe. At night there is almost no traffic and little cost; during a viral spike the platform scales out, and the queue absorbs bursts so the moderation database is not overwhelmed.
 
+## Going deeper
+
+### A production-grade idempotent consumer
+The chapter's handler checks and marks in two steps, which has a race: two copies of the same message processed concurrently can both pass the check. The reliable fix is to make the *effect and the dedup record one atomic write*, using a unique constraint as the arbiter.
+
+```sql
+CREATE TABLE processed_messages (
+    consumer      varchar(100) NOT NULL,
+    message_id    varchar(100) NOT NULL,
+    processed_at  timestamptz  NOT NULL DEFAULT now(),
+    PRIMARY KEY (consumer, message_id)
+);
+```
+
+```python
+import json
+import asyncpg
+import azure.functions as func
+
+app = func.FunctionApp()
+
+@app.service_bus_queue_trigger(arg_name="msg", queue_name="order-placed",
+                               connection="ServiceBusConnection")
+async def loyalty(msg: func.ServiceBusMessage):
+    event = json.loads(msg.get_body())
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            inserted = await conn.fetchval(
+                """INSERT INTO processed_messages (consumer, message_id)
+                   VALUES ('loyalty', $1) ON CONFLICT DO NOTHING RETURNING 1""",
+                msg.message_id)
+            if inserted is None:
+                return                      # duplicate: ack silently
+            await conn.execute(
+                "UPDATE loyalty SET points = points + $2 WHERE customer_id = $1",
+                event["customerId"], int(event["total"] // 10))
+```
+
+The C# equivalent uses the isolated worker model and lets Service Bus handle completion:
+
+```csharp
+public class LoyaltyFunction(LoyaltyDbContext db, ILogger<LoyaltyFunction> log)
+{
+    [Function("Loyalty")]
+    public async Task Run(
+        [ServiceBusTrigger("order-placed", Connection = "ServiceBusConnection")]
+        ServiceBusReceivedMessage message, ServiceBusMessageActions actions)
+    {
+        var e = message.Body.ToObjectFromJson<OrderPlaced>();
+        await using var tx = await db.Database.BeginTransactionAsync();
+        try
+        {
+            db.Processed.Add(new ProcessedMessage("loyalty", message.MessageId));
+            var acct = await db.Loyalty.FindAsync(e.CustomerId);
+            acct!.Points += (int)(e.Total / 10);
+            await db.SaveChangesAsync();          // PK violation if duplicate
+            await tx.CommitAsync();
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            log.LogInformation("Duplicate {Id}", message.MessageId);
+        }
+        await actions.CompleteMessageAsync(message);
+    }
+}
+```
+
+### Infrastructure: queue, dead-letter and retry settings
+Retry behaviour is split between the broker (`maxDeliveryCount`) and the function host. Set both deliberately.
+
+```bicep
+resource ns 'Microsoft.ServiceBus/namespaces@2024-01-01' = {
+  name: 'sb-techpulse-prod'
+  location: resourceGroup().location
+  sku: { name: 'Standard', tier: 'Standard' }
+}
+
+resource q 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' = {
+  parent: ns
+  name: 'order-placed'
+  properties: {
+    maxDeliveryCount: 5                 // then moved to the DLQ
+    lockDuration: 'PT1M'                // must exceed worst-case handler time
+    deadLetteringOnMessageExpiration: true
+    defaultMessageTimeToLive: 'P2D'
+    requiresDuplicateDetection: true
+    duplicateDetectionHistoryTimeWindow: 'PT10M'
+  }
+}
+```
+
+```json
+{
+  "version": "2.0",
+  "extensions": {
+    "serviceBus": {
+      "maxConcurrentCalls": 16,
+      "maxAutoLockRenewalDuration": "00:05:00",
+      "autoCompleteMessages": false
+    }
+  }
+}
+```
+
+`maxConcurrentCalls` is your downstream protection dial: 16 per instance times 20 instances is 320 concurrent database calls. Broker-side duplicate detection only catches duplicates *published* within the window; it does nothing for redelivery, so the consumer-side table is still required.
+
+### Failure scenarios, step by step
+```mermaid
+sequenceDiagram
+    participant P as Producer
+    participant Q as Queue
+    participant F as Function
+    participant D as Dead-letter queue
+    P->>Q: "Send OrderPlaced"
+    Q->>F: "Deliver (count 1)"
+    F-->>Q: "Throws, lock released"
+    Q->>F: "Deliver (count 2)"
+    F-->>Q: "Throws again"
+    Q->>F: "Deliver (count 5)"
+    F-->>Q: "Throws again"
+    Q->>D: "Move after max delivery"
+```
+
+1. **Handler crashes after the DB write but before completing the message.** The lock expires, the message is redelivered, the PK insert conflicts, the duplicate is acknowledged. Net effect: exactly-once *effect* on at-least-once delivery.
+2. **Poison message (malformed JSON).** Retrying never helps. Catch deserialisation errors and dead-letter immediately with a reason (`DeadLetterMessageAsync(message, "SchemaError", ex.Message)`) rather than burning five deliveries.
+3. **Downstream outage.** All messages fail and land in the DLQ after five tries, a self-inflicted data loss scenario. Use a circuit breaker (Chapter 19) or throw a transient error with a longer lock so messages stay queued; alert on active-message age, not just DLQ depth.
+4. **Event loop.** Service A reacts to `StockChanged` by changing stock, publishing `StockChanged`. Add a causation id and a hop counter, and drop events whose hop count exceeds a threshold.
+5. **Out-of-order events.** `OrderCancelled` arrives before `OrderPlaced`. Either use sessions (ordering per `sessionId = orderId`) or store a version number and ignore events older than the stored version.
+
+### Choosing the messaging service on Azure
+| Need | Service | Why |
+|---|---|---|
+| Commands, work queues, transactions, DLQ, sessions | Service Bus | Rich broker semantics, FIFO per session |
+| Reactive routing of discrete events (blob created, resource changed) | Event Grid | Push, filtering, near-zero ops, at-least-once |
+| High-volume telemetry or streams, replay | Event Hubs | Partitioned log, consumer groups, Kafka endpoint |
+| Existing Kafka ecosystem, self-managed control | Kafka (Confluent or AKS) | Compaction, rich tooling |
+| Simple background queue, cheap | Storage Queues | 64 KB messages, no ordering, very cheap |
+
+Hosting plan for the consumer:
+
+| Plan | Cold start | Scale | Use when |
+|---|---|---|---|
+| Consumption | Yes (seconds) | 0 to 200 instances | Spiky, tolerant of latency |
+| Flex Consumption | Reduced with always-ready | Per-function scaling, up to 1000 | Default for new event workloads |
+| Premium (EP1+) | Pre-warmed, none | Min instances, VNet | Latency sensitive, private networking |
+| Container Apps + KEDA | Optional min replicas | Scale rule on queue length | Existing containers, long handlers |
+
+### Numbers and rules of thumb
+- Service Bus Standard messages are up to 256 KB (Premium 100 MB); keep events under 64 KB, and use the claim-check pattern for blobs.
+- Event Hubs throughput unit: 1 MB/s or 1,000 events/s ingress per unit; partitions cap parallel consumers, and the partition count cannot be lowered later (size for peak consumers, commonly 8 to 32).
+- Cold start: .NET isolated roughly 1 to 3 seconds on Consumption, Python roughly 1 to 5 depending on imports; measure p95 rather than the average.
+- A function that waits on another HTTP call is paying for idle time; prefer fire-and-forget through a queue.
+- Cost crossover: steady load above roughly 30 to 40 percent utilisation of a small always-on instance usually favours containers.
+
+### Senior-interview angles
+- "How do you get exactly-once?" You do not; you get at-least-once delivery plus an idempotent effect. Describe the unique-key transaction above.
+- "Event notification or state transfer?" Notification when the data is volatile or sensitive; state transfer when consumers must keep working with the producer down. Mention the staleness and schema-coupling cost.
+- "How do you debug a choreography?" Propagate `traceparent` and a business correlation id in message properties, and keep an event catalogue (AsyncAPI) so the implicit flow is documented.
+- "Why did our function bill explode?" Retry loop plus unbounded scale. Answer with `maxConcurrentCalls`, `WEBSITE_MAX_DYNAMIC_APPLICATION_SCALE_OUT`, budgets and DLQ alerts.
+
 ## Key points
 - Events are immutable past-tense facts; commands are requests directed at one handler.
 - Event notification keeps messages small; event-carried state transfer increases consumer autonomy.
@@ -162,3 +323,17 @@ Q: Why must consumers in an event-driven system be idempotent?
 - [ ] Events are always processed in parallel
 
 Why: Retries and redelivery mean the same event can arrive more than once, and effects must not repeat.
+
+Q: What is the most reliable way to make a consumer idempotent when two copies of a message may be processed concurrently?
+- [ ] Check an in-memory set before processing
+- [x] Insert the message id into a table with a unique key in the same transaction as the business effect
+- [ ] Enable broker duplicate detection only
+
+Why: The unique constraint makes the check and the effect atomic; broker duplicate detection does not cover redelivery.
+
+Q: A message with malformed JSON keeps failing in a queue consumer. What is the best handling?
+- [ ] Retry it indefinitely
+- [x] Dead-letter it immediately with a reason instead of consuming all delivery attempts
+- [ ] Delete it silently
+
+Why: Retrying a permanent failure cannot succeed; dead-lettering preserves the message for inspection and replay.

@@ -189,6 +189,143 @@ Collaborative techniques help discover boundaries and language: **Event Storming
 
 **Real-world example.** An insurer separates Underwriting, Policy Administration, Claims and Billing into bounded contexts. "Policy" differs between them: underwriting sees risk assessment, administration sees coverage terms, and claims sees entitlements. A `PolicyIssued` integration event flows between contexts, and an anticorruption layer shields the new Claims context from a 20-year-old mainframe.
 
+## Going deeper
+
+### A complete aggregate with invariants, value objects and events
+The chapter's `Order` sketch omits the parts that make aggregates hard: money arithmetic, a collection-wide invariant, event collection and optimistic concurrency. A fuller C# version:
+
+```csharp
+public abstract class AggregateRoot
+{
+    private readonly List<IDomainEvent> _events = new();
+    public IReadOnlyList<IDomainEvent> DomainEvents => _events;
+    public int Version { get; protected set; }          // optimistic concurrency token
+    protected void Raise(IDomainEvent e) => _events.Add(e);
+    public void ClearEvents() => _events.Clear();
+}
+
+public sealed class Order : AggregateRoot
+{
+    private const int MaxLines = 100;
+    private readonly List<OrderLine> _lines = new();
+    public OrderId Id { get; }
+    public CustomerId CustomerId { get; }
+    public OrderStatus Status { get; private set; } = OrderStatus.Draft;
+    public IReadOnlyList<OrderLine> Lines => _lines;
+    public Money Total => _lines.Aggregate(Money.Zero("EUR"), (s, l) => s + l.LineTotal);
+
+    public Order(OrderId id, CustomerId customer) { Id = id; CustomerId = customer; }
+
+    public void AddLine(ProductId product, int qty, Money unitPrice)
+    {
+        Guard(Status == OrderStatus.Draft, "Order is locked");
+        Guard(qty > 0, "Quantity must be positive");
+        Guard(_lines.Count < MaxLines, "Too many lines");
+        var existing = _lines.FirstOrDefault(l => l.ProductId == product);
+        if (existing is null) _lines.Add(new OrderLine(product, qty, unitPrice));
+        else existing.Increase(qty);
+    }
+
+    public void Submit()
+    {
+        Guard(Status == OrderStatus.Draft, "Already submitted");
+        Guard(_lines.Count > 0, "Cannot submit an empty order");
+        Status = OrderStatus.Submitted;
+        Raise(new OrderSubmitted(Id, CustomerId, Total, DateTime.UtcNow));
+    }
+
+    private static void Guard(bool ok, string msg) { if (!ok) throw new DomainException(msg); }
+}
+```
+
+EF Core mapping keeps the persistence concern outside the domain: private backing field for lines, a `rowversion` column, and value converters for IDs.
+
+```csharp
+modelBuilder.Entity<Order>(b =>
+{
+    b.HasKey(o => o.Id);
+    b.Property(o => o.Id).HasConversion(id => id.Value, v => new OrderId(v));
+    b.Property(o => o.Version).IsRowVersion();
+    b.HasMany(o => o.Lines).WithOne().OnDelete(DeleteBehavior.Cascade);
+    b.Navigation(o => o.Lines).UsePropertyAccessMode(PropertyAccessMode.Field);
+    b.Ignore(o => o.DomainEvents);
+});
+```
+
+Dispatching events inside the same transaction by overriding `SaveChangesAsync` is the common approach: collect events from tracked aggregates, write them to an outbox table (Chapter 18) in the same commit, and let a relay publish them.
+
+```python
+from dataclasses import dataclass, field
+
+@dataclass
+class Order:
+    id: str
+    status: str = "draft"
+    lines: list = field(default_factory=list)
+    events: list = field(default_factory=list)
+
+    def submit(self):
+        if self.status != "draft":
+            raise DomainError("already submitted")
+        if not self.lines:
+            raise DomainError("empty order")
+        self.status = "submitted"
+        self.events.append(OrderSubmitted(self.id, self.total()))
+
+# FastAPI application service: one aggregate, one transaction
+@router.post("/orders/{order_id}/submit", status_code=204)
+async def submit(order_id: str, uow: UnitOfWork = Depends(get_uow)):
+    async with uow:
+        order = await uow.orders.get(order_id)      # raises 404
+        order.submit()
+        await uow.orders.save(order, expected_version=order.version)
+        await uow.commit()                          # also writes events to outbox
+```
+
+### Failure scenario: two users edit the same aggregate
+1. User A and user B both load `Order` at version 7.
+2. A adds a line; the save runs `UPDATE ... WHERE id = @id AND version = 7` and bumps it to 8.
+3. B tries to submit with version 7; zero rows are updated and a `DbUpdateConcurrencyException` is thrown.
+4. The application service reloads, re-applies the command to version 8 (commands are usually safe to retry), or returns HTTP 409 so the client refreshes.
+
+If this happens constantly, the aggregate is too big or too hot; split it. A frequent mistake is making `Customer` own all `Orders`; every new order contends on one row.
+
+### Where a rule spans aggregates
+"A customer cannot exceed their credit limit" involves `Customer` and `Order`. Options:
+
+| Option | Consistency | Cost |
+|---|---|---|
+| One huge aggregate | Strong | Contention, big loads |
+| Domain service reads both, one transaction on two aggregates | Strong, but breaks the one-aggregate rule | Coupled stores, hard to split later |
+| Event-driven reservation: `OrderSubmitted` then `Customer.ReserveCredit()`, compensate on failure | Eventual | Needs a saga (Chapter 18) |
+| Accept the rule is approximate, reconcile nightly | Weak | Fine when the business tolerates it |
+
+Ask the domain expert what the cost of a brief violation actually is; the answer usually decides.
+
+### Mapping DDD concepts onto Azure and code structure
+| DDD concept | Typical implementation |
+|---|---|
+| Bounded context | Module in a modular monolith, or a Container App with its own database |
+| Context relationships | Service Bus topics for integration events, APIM for open host services |
+| Anticorruption layer | Adapter project or Azure Function translating a legacy API or mainframe feed |
+| Aggregate storage | Azure SQL (rowversion), or Cosmos DB with the aggregate as one document and `_etag` concurrency |
+| Read models | Separate projections (Chapter 17), Azure AI Search for lookups |
+
+Cosmos DB suits aggregates well: one document is one atomic unit, and the partition key is the aggregate id. Keep the document under a few hundred KB; an aggregate that grows unbounded (a log of entries) is a modelling smell.
+
+### Numbers and rules of thumb
+- Most aggregates in healthy models have 1 to 3 entity types and tens of child objects, not thousands. If loading one takes more than a few milliseconds, review it.
+- A bounded context is usually owned by one team of up to about 8 people (two-pizza size); if two teams edit it, the boundary is probably wrong.
+- Event Storming workshops: 3 to 4 hours for a big-picture session with developers and domain experts in the same room; color-coded sticky notes (orange events, blue commands, yellow aggregates).
+- Rough split of effort: core domain gets rich models and tests, generic subdomains get packages, supporting gets simple CRUD.
+
+### Senior-interview angles
+- "Entity versus value object for Address?" Value object unless the business tracks it over time (for example a registered office with history); explain immutability and equality.
+- "Why reference aggregates by ID?" Loading boundaries, transactional boundaries and independent deployment; mention lazy-loading surprises.
+- "Is the repository a generic CRUD interface?" No; one repository per aggregate root, with intention-revealing methods, returning fully-formed aggregates.
+- "How do you introduce DDD in a legacy system?" Strangle with an anticorruption layer, model one core subdomain first, and do not rewrite everything.
+- "Are domain events and integration events the same?" No: domain events are internal and can change freely, integration events are versioned contracts with a published schema.
+
 ## Key points
 - Ubiquitous language ties business terms to code within a bounded context.
 - Classify subdomains as core, supporting or generic to direct investment.
@@ -227,3 +364,17 @@ Q: What is the purpose of an anticorruption layer?
 - [ ] To merge two contexts into one
 
 Why: The layer protects the downstream context's model from upstream concepts.
+
+Q: Two users modify the same aggregate concurrently. How is the lost update prevented?
+- [ ] By locking every table in the database
+- [x] By an optimistic concurrency version checked in the UPDATE, so the second save fails and is retried or rejected
+- [ ] By making the aggregate larger
+
+Why: A version column turns a silent overwrite into a detectable conflict at save time.
+
+Q: A business rule must hold across two aggregates. What is the usual DDD-friendly approach?
+- [ ] Merge all aggregates into one
+- [x] Coordinate them with domain events and eventual consistency, compensating if needed
+- [ ] Hold object references and modify both in one transaction
+
+Why: Keeping one aggregate per transaction preserves small boundaries; events and compensation handle cross-aggregate rules.

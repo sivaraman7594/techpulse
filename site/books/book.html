@@ -23,6 +23,8 @@ blockquote { margin:0 0 1em; padding:8px 14px; border-left:4px solid var(--acc);
 code { font:14px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace; background:var(--code); padding:1px 5px; border-radius:4px; }
 pre { background:var(--code); padding:12px; border-radius:8px; overflow:auto; border:1px solid var(--line); }
 pre code { padding:0; background:none; }
+pre { position:relative; }
+pre .copy { position:sticky; float:right; left:100%; top:0; font-size:12px; padding:2px 8px; opacity:.8; }
 .tw { overflow-x:auto; margin:1em 0; }
 table { border-collapse:collapse; min-width:100%; font-size:.94em; }
 th, td { border:1px solid var(--line); padding:6px 10px; text-align:left; vertical-align:top; }
@@ -199,6 +201,11 @@ async function chapter(c) {
     const after = main.querySelector('blockquote') || main.querySelector('h1');
     after ? after.after(d) : main.prepend(d);
   }
+  main.querySelectorAll('pre > code:not(.language-mermaid)').forEach(code => {
+    const b = document.createElement('button'); b.className = 'copy'; b.textContent = 'Copy';
+    b.onclick = () => navigator.clipboard?.writeText(code.textContent).then(() => { b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1200); });
+    code.parentElement.prepend(b);
+  });
   main.querySelectorAll('table').forEach(t => { const w = document.createElement('div'); w.className = 'tw'; t.replaceWith(w); w.append(t); });
   main.querySelectorAll('.quiz').forEach(q => q.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || q.dataset.done) return;

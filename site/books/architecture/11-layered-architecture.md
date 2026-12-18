@@ -132,6 +132,160 @@ Enforce the rules with tooling: architecture tests (NetArchTest, ArchUnitNET, im
 
 **Real-world example.** A line-of-business invoicing application with an Angular front end, an ASP.NET Core API in three projects (Api, Application, Domain+Data), and SQL Server. It runs as two tiers in the cloud: an App Service for the API and a managed SQL database in a private network. As the business logic grows richer, the team moves repository interfaces into the domain project, which is the first step toward clean architecture.
 
+## Going deeper
+
+### Before and after: a leaky layered design
+The chapter lists the pitfalls; here is one endpoint exhibiting three of them, then repaired.
+
+```python
+# BEFORE: controller reaches into the ORM, returns entities, business rule lives in the route
+@app.post("/orders")
+def place(req: dict, db: Session = Depends(get_db)):
+    cust = db.query(CustomerEntity).get(req["customer_id"])      # presentation touches data layer
+    if cust.balance < req["total"]:                              # business rule in the controller
+        raise HTTPException(400, "insufficient funds")
+    o = OrderEntity(customer=cust, total=req["total"])
+    db.add(o); db.commit()
+    return o                                                     # ORM entity serialised to the client
+```
+
+```python
+# AFTER: each layer does its own job; dependencies go downward and interfaces live with the consumer
+# api/orders.py (presentation)
+@router.post("/orders", response_model=OrderOut, status_code=201)
+def place(req: PlaceOrderIn, svc: OrderService = Depends(get_order_service)):
+    return OrderOut.from_domain(svc.place(req.customer_id, req.total))
+
+# services/order_service.py (application)
+class OrderService:
+    def __init__(self, customers: CustomerRepository, orders: OrderRepository, uow: UnitOfWork):
+        self._customers, self._orders, self._uow = customers, orders, uow
+    def place(self, customer_id: int, total: Decimal) -> Order:
+        with self._uow:
+            customer = self._customers.get(customer_id)
+            order = customer.place_order(total)          # rule lives in the domain
+            self._orders.add(order)
+            self._uow.commit()
+            return order
+
+# domain/customer.py
+class Customer:
+    def place_order(self, total: Decimal) -> "Order":
+        if self.balance < total:
+            raise InsufficientFunds(self.id, total)
+        self.balance -= total
+        return Order(customer_id=self.id, total=total)
+```
+The controller now translates HTTP to a service call and domain exceptions to status codes. A single exception handler maps `InsufficientFunds` to 409 or 422, so no layer below knows about HTTP.
+
+### Cross-cutting concerns without breaking layers
+```csharp
+// BEFORE: transaction and logging code repeated in every service method
+public async Task PlaceAsync(...)
+{
+    _log.LogInformation("Placing");
+    using var tx = await _db.Database.BeginTransactionAsync();
+    try { /* work */ await tx.CommitAsync(); }
+    catch { await tx.RollbackAsync(); throw; }
+}
+
+// AFTER: a decorator or pipeline behaviour applied once at the composition root
+builder.Services.AddScoped<IOrderService, OrderService>();
+builder.Services.Decorate<IOrderService, TransactionalOrderService>();   // Scrutor
+builder.Services.Decorate<IOrderService, LoggingOrderService>();
+// Global concerns: UseExceptionHandler, authorisation policies, FluentValidation filters, response caching
+```
+Python equivalents: FastAPI dependencies for auth and sessions, Django middleware for request-scoped concerns, and decorators such as `@transactional` for application services.
+
+### Strict versus relaxed layering in code
+```csharp
+// Strict: the pass-through method adds nothing but obeys the rule
+public class OrderService { public Task<Order?> Get(Guid id) => _repo.GetAsync(id); }
+
+// Relaxed for reads: a query endpoint reads projections directly, skipping the service layer
+app.MapGet("/orders/{id}", async (Guid id, AppDbContext db) =>
+    await db.Orders.Where(o => o.Id == id)
+        .Select(o => new OrderSummary(o.Id, o.Total, o.Lines.Count))
+        .FirstOrDefaultAsync());
+```
+This hybrid (writes through the domain, reads straight to a projection) is the pragmatic fix for the sinkhole anti-pattern and a first step toward CQRS (Chapter 17).
+
+### Mapping between layers
+| Boundary | Type crossing it | Typical mapper |
+|---|---|---|
+| Client to API | Request DTO | Pydantic model, ASP.NET model binding |
+| API to application | Command or primitive arguments | Manual or Mapster |
+| Application to domain | Domain entities and value objects | Constructed in the application service |
+| Domain to persistence | Entity (shared with ORM) or persistence model | EF Core configuration, SQLAlchemy mapping |
+| Application to API | Response DTO | `from_domain` factory, AutoMapper or Mapperly |
+
+Hand-written mappers or compile-time generators (Mapperly, source generators) are easier to debug than reflection-based ones, and make mapping failures visible at build time.
+
+```mermaid
+classDiagram
+    class OrdersController {
+        +Place(request)
+    }
+    class IOrderService {
+        <<interface>>
+        +Place(customerId, total)
+    }
+    class OrderService
+    class IOrderRepository {
+        <<interface>>
+        +Add(order)
+    }
+    class EfOrderRepository
+    class Order
+    OrdersController --> IOrderService
+    IOrderService <|.. OrderService
+    OrderService --> IOrderRepository
+    OrderService --> Order
+    IOrderRepository <|.. EfOrderRepository
+```
+The interface `IOrderRepository` sits with the application or domain code, and `EfOrderRepository` points up at it: that one arrow direction is what separates a defensible layered design from a database-centric one.
+
+### Real-world usage
+| Framework | How layering shows up |
+|---|---|
+| ASP.NET Core | Templates and the Microsoft eShopOnWeb reference apply layers; Razor Pages and minimal APIs encourage vertical slices |
+| Django | MTV (model, template, view) maps to data, presentation and request handling; business logic is often added in a `services.py` module because fat models and fat views both age badly |
+| FastAPI | Routers (presentation), `Depends` (wiring), service classes, SQLAlchemy models; the "full-stack-fastapi-template" uses this shape |
+| Spring Boot | `@RestController`, `@Service`, `@Repository` stereotypes are layers encoded in annotations |
+| Android / iOS | MVVM and MVP are layered presentation patterns |
+
+### Variations
+- **Three-layer (UI, business, data)** versus **four-layer** with a separate application layer for use cases.
+- **MVC, MVP, MVVM** are layering within the presentation layer, not alternatives to layered architecture.
+- **Layered with a shared kernel:** a small `Common` project for value types and abstractions, kept deliberately tiny.
+- **Vertical slice with layered core:** feature folders at the top, a domain assembly underneath.
+- **Backend for Frontend:** a presentation layer split per client type that composes underlying services.
+
+### Pitfalls and anti-patterns
+- **Sinkhole** (see above): measure how many endpoints add real logic before inventing layers for them.
+- **Fat controller and fat service:** logic piles up in whichever class is nearest. Move rules onto entities and value objects.
+- **Circular layer references:** the data layer calling an application service to "reuse a rule". Extract the rule to the domain.
+- **Shared DTOs everywhere:** one class serving as API contract, domain model and table, so any change ripples through every layer.
+- **Chatty cross-tier calls:** an N-tier split where the web tier calls the data tier 40 times per page. Batch calls or move logic closer to data.
+- **Reuse by inheritance across layers:** a base class mixing persistence and validation. Prefer composition (Chapter 4).
+- **Stored procedures as a hidden business layer:** logic splits across two places and two deployment mechanisms.
+
+### Layered architecture compared
+| Style | Dependency direction | Typical sweet spot | Main cost |
+|---|---|---|---|
+| Layered | Downward to data | CRUD and simple workflows | Domain coupled to persistence |
+| Vertical slice | Within each feature | Feature-oriented teams | Duplication of small bits |
+| Hexagonal / clean | Inward to domain | Complex long-lived rules | Ceremony, mapping |
+| MVC / MVVM | UI internal | Presentation structure | Not a whole-system style |
+| Microkernel | Plugins to core | Extensible products | Contract design |
+
+### Senior interview angles
+- "Your layered app has a 2-second page; where do you look?" Chatty calls between layers or tiers, N+1 queries, mapping overhead, missing caching at the right layer.
+- "Where does validation belong?" Input shape in presentation, business invariants in the domain, uniqueness and referential rules in the database as well; each layer validates what it owns.
+- "Should controllers call repositories directly?" Not when logic is involved; acceptable for pure reads, as a deliberate relaxation.
+- "What is the difference between layering and tiering when moving to the cloud?" Layers are code; moving the data layer to a managed database is a tier change with new latency and security properties.
+- "How do you stop layer violations?" Architecture tests in CI, project references and `internal` types, code review checklists.
+
 ## Key points
 - Layers are logical divisions; tiers are physical deployments.
 - Typical layers: presentation, application, domain and data access, with dependencies flowing downward.
@@ -170,3 +324,17 @@ Q: When is layered architecture a particularly good fit?
 - [ ] A real-time streaming platform with event sourcing
 
 Why: Layered designs are simple and familiar, ideal for modest domains.
+
+Q: Where should the rule "an order cannot exceed the customer's credit" live in a well-layered application?
+- [ ] In the controller, so it can return a clear HTTP status
+- [x] In the domain, on the entity or a domain service, with the controller translating the resulting exception
+- [ ] In a stored procedure only
+
+Why: Business invariants belong in the domain so that every entry point enforces them and presentation stays thin.
+
+Q: What is a pragmatic way to cure the sinkhole anti-pattern for simple queries?
+- [ ] Add another layer between the service and repository
+- [x] Let read endpoints query projections directly while writes still pass through the domain
+- [ ] Return ORM entities from the controller
+
+Why: Selectively relaxing layering for reads removes empty pass-through code without weakening the write-side rules.

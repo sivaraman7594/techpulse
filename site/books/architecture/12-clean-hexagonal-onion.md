@@ -156,6 +156,173 @@ Pragmatic advice: apply it to the core domain where business rules are complex a
 
 **Real-world example.** A subscription billing service has complex proration and tax rules. Its core is free of framework references and is tested with thousands of fast unit tests. Stripe is behind an `IPaymentGateway` port; when the company adds a second provider, only a new adapter is written. Meanwhile, the admin reporting module of the same company is plain CRUD with direct EF Core queries.
 
+## Going deeper
+
+### Before and after: extracting the core from a framework
+```python
+# BEFORE: Django view and model are the application; testing needs a database and the test client
+class Subscription(models.Model):
+    plan = models.CharField(max_length=20)
+    renews_on = models.DateField()
+
+def upgrade(request, sub_id):
+    sub = Subscription.objects.get(pk=sub_id)
+    days_left = (sub.renews_on - date.today()).days
+    credit = days_left * PRICES[sub.plan] / 30            # proration rule in the view
+    stripe.Charge.create(amount=int((PRICES[request.POST["plan"]] - credit) * 100), ...)
+    sub.plan = request.POST["plan"]; sub.save()
+    return JsonResponse({"ok": True})
+```
+```python
+# AFTER: pure domain, a port, a use case, then thin adapters
+
+# domain/subscription.py (no imports from Django or Stripe)
+@dataclass
+class Subscription:
+    id: int; plan: str; renews_on: date
+    def upgrade_cost(self, new_plan: str, today: date, prices: Mapping[str, Decimal]) -> Decimal:
+        credit = Decimal((self.renews_on - today).days) * prices[self.plan] / 30
+        return max(prices[new_plan] - credit, Decimal(0))
+
+# application/upgrade.py
+class SubscriptionRepository(Protocol):
+    def get(self, id: int) -> Subscription: ...
+    def save(self, s: Subscription) -> None: ...
+class Payments(Protocol):
+    def charge(self, subscription_id: int, amount: Decimal) -> str: ...
+
+class UpgradePlan:
+    def __init__(self, subs: SubscriptionRepository, pay: Payments, clock: Callable[[], date], prices):
+        ...
+    def execute(self, sub_id: int, new_plan: str) -> Decimal:
+        sub = self._subs.get(sub_id)
+        cost = sub.upgrade_cost(new_plan, self._clock(), self._prices)
+        self._pay.charge(sub_id, cost)
+        sub.plan = new_plan
+        self._subs.save(sub)
+        return cost
+
+# adapters: Django ORM repository, Stripe payments, and the Django view as a driving adapter
+def upgrade_view(request, sub_id):
+    cost = container.upgrade_plan().execute(sub_id, request.POST["plan"])
+    return JsonResponse({"charged": str(cost)})
+
+# test: no Django, no network, runs in microseconds
+def test_upgrade_gives_credit():
+    sub = Subscription(1, "basic", date(2026, 7, 16))
+    assert sub.upgrade_cost("pro", date(2026, 7, 1), PRICES) == ...
+```
+The model class that remains in the Django app (`SubscriptionRecord`) is only a persistence mapping, translated to and from the domain object inside the repository adapter.
+
+### C# project references as enforcement
+```csharp
+// Domain.csproj: no ProjectReference, no framework packages beyond the BCL
+// Application.csproj: <ProjectReference Include="..\Domain\Domain.csproj" />
+// Infrastructure.csproj: references Application (to implement its ports)
+// Api.csproj: references Application and Infrastructure (composition root only)
+
+// BEFORE (domain polluted by persistence attributes and EF types)
+public class Order
+{
+    [Key] public int Id { get; set; }
+    public virtual ICollection<OrderLine> Lines { get; set; }      // virtual for lazy loading proxies
+}
+
+// AFTER: a real aggregate; EF mapping lives in Infrastructure via IEntityTypeConfiguration
+public sealed class Order
+{
+    private readonly List<OrderLine> _lines = new();
+    public OrderId Id { get; }
+    public IReadOnlyList<OrderLine> Lines => _lines;
+    public void AddLine(Sku sku, int qty)
+    {
+        if (qty <= 0) throw new DomainException("Quantity must be positive");
+        _lines.Add(new OrderLine(sku, qty));
+    }
+}
+// Infrastructure: builder.OwnsMany(o => o.Lines) / builder.HasField("_lines")
+```
+EF Core can map private fields, constructors and value objects through fluent configuration, so "persistence ignorance" does not require a second set of persistence classes in most cases.
+
+### Driving and driven adapters in one test suite
+```csharp
+public class PlaceOrderHandlerTests
+{
+    [Fact]
+    public async Task Charges_before_saving()
+    {
+        var repo = new InMemoryOrderRepository();
+        var pay = new FakePaymentGateway(result: "ch_1");
+        var sut = new PlaceOrderHandler(repo, pay);
+
+        var id = await sut.Handle(new PlaceOrder(CustomerId.New(), [new(Sku.From("A1"), 2)]), default);
+
+        Assert.Equal("ch_1", repo.Single(id).PaymentRef);
+        Assert.Equal(1, pay.Charges);
+    }
+}
+// A second suite runs the same contract against the real EfOrderRepository using Testcontainers
+```
+Run one contract test class against both the in-memory and the SQL adapter, so the fake never drifts from the real behaviour.
+
+```mermaid
+sequenceDiagram
+    participant Q as Queue consumer
+    participant H as HTTP controller
+    participant U as PlaceOrderHandler
+    participant R as IOrderRepository
+    participant P as IPaymentGateway
+    H->>U: "Handle(PlaceOrder)"
+    Q->>U: "Handle(PlaceOrder)"
+    U->>P: "ChargeAsync"
+    U->>R: "AddAsync"
+```
+Two different driving adapters call the same use case with the same command type. The core cannot tell which one called it, and that is the whole point.
+
+### Real-world usage
+| Place | What corresponds |
+|---|---|
+| ASP.NET Core | `Microsoft.Extensions.*` abstractions are ports; Jason Taylor's CleanArchitecture and Ardalis' template are widely copied layouts; Ardalis' guidance also recommends feature folders inside Application |
+| Spring | Spring Data repository interfaces are driven ports, controllers are driving adapters; `jMolecules` and ArchUnit encode hexagonal rules |
+| Python | `cosmicpython` (Architecture Patterns with Python) uses ports, adapters, unit of work and a message bus; FastAPI plus SQLAlchemy fits this layout well |
+| Django | Typically adapted: keep the ORM as the adapter, put rules in plain modules (`domain/`, `services/`) and keep views thin |
+| Frameworks as drivers | Test harnesses are first-class adapters: same use case, no web server |
+
+### Variations
+- **Vertical slices over clean:** each use case folder has its handler, request, validator and its own data access, sharing only the domain; keeps clean's inward dependencies without global repositories.
+- **Ports granularity:** one port per use case (`ISendInvoice`) or per capability (`IInvoiceGateway`); per-capability is the common compromise.
+- **Presenter pattern:** the use case writes to an output port (`IPlaceOrderPresenter`), so formatting for web, CLI or PDF stays outside.
+- **Functional core, imperative shell** (Gary Bernhardt): the same dependency rule achieved with pure functions in the core and I/O at the edge, with no interfaces needed.
+- **Modular monolith modules:** each module has its own hexagon exposing a small public port to others.
+
+### Pitfalls and anti-patterns
+- **Interface for everything:** `IClock`, `IGuidGenerator` and `IStringFormatter` where nothing varies. Keep ports for I/O and genuine variation.
+- **Anemic core:** ports and handlers surround entities that are still property bags, so the architecture protects nothing. Business rules should live in entities.
+- **Passing ORM entities across the boundary:** tracked entities or lazy proxies leak into the use case, silently coupling it to the ORM.
+- **Application layer referencing infrastructure:** a stray `using Microsoft.EntityFrameworkCore;` in a handler. Catch it with an architecture test.
+- **Mapper explosion:** four copies of each type and a mapper between each. Merge models that do not diverge, such as ORM-mapped domain entities.
+- **Framework attributes in the domain:** validation or serialisation attributes make the domain depend on libraries. A few pragmatic exceptions (nullable annotations, immutable collections) are fine.
+- **Over-trusting swap-ability:** replacing SQL with a document store rarely works without redesign, since query capabilities leak into the port. The real gain is testability and deferred decisions.
+
+### Related styles compared
+| Aspect | Hexagonal | Onion | Clean |
+|---|---|---|---|
+| Origin | Cockburn, 2005 | Palermo, 2008 | Martin, 2012 |
+| Central metaphor | Ports and adapters, symmetry | Concentric rings | Four named rings, use cases |
+| Emphasis | Inbound and outbound boundaries | Rich domain model, layers around it | Use cases as first-class objects |
+| Dependency rule | Inward | Inward | Inward |
+| Typical naming | Ports, adapters | Domain, services, infrastructure | Entities, use cases, adapters, frameworks |
+
+Compared with classic layered architecture (Chapter 11): same horizontal separation, opposite dependency direction for infrastructure. Compared with microservices (Chapter 13): clean architecture structures code inside a deployable unit; microservices decide how many deployable units exist.
+
+### Senior interview angles
+- "Show where the dependency inversion happens." The repository interface lives in the application or domain project; the EF implementation is in infrastructure; the composition root wires them.
+- "Isn't it over-engineering for CRUD?" Agree: use it where rules are rich, and mix with plain slices elsewhere.
+- "Where do transactions belong?" In the application layer (unit of work or pipeline behaviour), never in the domain and not in controllers.
+- "How do you handle queries that return lots of data without loading aggregates?" Separate read-side query ports returning DTOs straight from SQL; that is CQRS-lite.
+- "How would you prove the dependency rule holds?" Architecture tests failing the build on forbidden references, plus project reference structure.
+- "How do domain events cross the boundary?" The domain raises them, the application layer dispatches them after commit, and infrastructure handlers (outbox, message bus) react.
+
 ## Key points
 - Hexagonal, Onion and Clean share the dependency rule: dependencies point inward to the domain.
 - Ports are interfaces owned by the core; adapters implement or drive them.
@@ -193,3 +360,17 @@ Q: When is full clean architecture likely overkill?
 - [ ] A domain core expected to live for a decade
 
 Why: The ceremony of ports and mappers adds little value when there are no real rules to protect.
+
+Q: Why run the same contract tests against both an in-memory repository and the real database adapter?
+- [ ] To avoid writing unit tests for the domain
+- [x] To ensure the fast fake behaves like the real adapter and does not drift
+- [ ] Because the dependency rule requires two implementations
+
+Why: A shared contract suite keeps the fake trustworthy while the real adapter proves actual database behaviour.
+
+Q: In a Clean Architecture solution, which project should reference the EF Core package?
+- [ ] Domain
+- [ ] Application
+- [x] Infrastructure
+
+Why: Persistence technology is an outer-ring detail, so only the infrastructure adapter project depends on it.

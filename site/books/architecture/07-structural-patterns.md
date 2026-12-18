@@ -224,6 +224,195 @@ A text editor stores one `Glyph` object per character and font, and each positio
 - Two independent hierarchies? **Bridge.**
 - Too many similar objects? **Flyweight.**
 
+## Going deeper
+
+### Adapter: before and after
+```python
+# BEFORE: domain code speaks the vendor's dialect and units
+class CheckoutService:
+    def pay(self, order):
+        resp = stripe.Charge.create(amount=int(order.total * 100), currency="usd",
+                                    source=order.token)        # vendor type leaks
+        if resp["status"] != "succeeded":                     # vendor strings leak
+            raise RuntimeError(resp["failure_message"])
+
+# AFTER: the domain owns the port; the adapter owns the translation
+class PaymentGateway(Protocol):
+    def charge(self, amount: Decimal, token: str) -> PaymentResult: ...
+
+class StripeAdapter:
+    def charge(self, amount, token):
+        try:
+            c = stripe.Charge.create(amount=int(amount * 100), currency="usd", source=token)
+            return PaymentResult(ok=True, reference=c["id"])
+        except stripe.error.CardError as e:
+            return PaymentResult(ok=False, reason=e.user_message)
+```
+```csharp
+// Object adapter versus class adapter: prefer holding the adaptee (composition)
+public sealed class LegacyTaxAdapter(LegacyTaxEngine engine) : ITaxCalculator
+{
+    public Money Calculate(Money net, Region r) =>
+        Money.FromCents(engine.CalcTaxCents((int)net.Cents, r.LegacyCode));
+}
+```
+
+### Decorator: before and after
+```python
+# BEFORE: logging, caching and retry tangled into the repository
+class UserRepo:
+    def get(self, uid):
+        log.info("get %s", uid)
+        if uid in self._cache: return self._cache[uid]
+        for attempt in range(3):
+            try:
+                u = self._db.fetch(uid); self._cache[uid] = u; return u
+            except TimeoutError:
+                time.sleep(2 ** attempt)
+
+# AFTER: each concern is a wrapper with the same interface, composed at startup
+class CachedRepo:
+    def __init__(self, inner): self._inner, self._cache = inner, {}
+    def get(self, uid):
+        if uid not in self._cache:
+            self._cache[uid] = self._inner.get(uid)
+        return self._cache[uid]
+
+class RetryingRepo:
+    def __init__(self, inner, attempts=3): self._inner, self._n = inner, attempts
+    def get(self, uid):
+        for i in range(self._n):
+            try: return self._inner.get(uid)
+            except TimeoutError:
+                if i == self._n - 1: raise
+                time.sleep(2 ** i)
+
+repo = CachedRepo(RetryingRepo(SqlUserRepo(db)))   # cache outermost: hits skip retries entirely
+```
+In ASP.NET Core, decorators are registered with Scrutor (`services.Decorate<IOrderRepository, LoggingRepository>()`); in Spring use `@Primary` wrappers or AOP; Python function decorators wrap callables with `functools.wraps` to preserve metadata.
+
+### Facade, Proxy and Composite: before and after
+```csharp
+// BEFORE: every controller repeats the multi-step dance
+var cust = _customers.Find(id);
+var stock = _inventory.Check(sku);
+var price = _pricing.Quote(sku, cust.Tier);
+var order = _orders.Create(cust, sku, price);
+_events.Publish(new OrderCreated(order.Id));
+
+// AFTER: a facade exposes the use case, the subsystem classes remain public for special cases
+public class OrderingFacade(ICustomers c, IInventory i, IPricing p, IOrders o, IEvents e)
+{
+    public OrderId Place(CustomerId id, Sku sku) { /* the same five steps, in one tested place */ }
+}
+```
+```python
+# Virtual proxy: expensive object created on first use
+class LazyReport:
+    def __init__(self, loader): self._loader, self._real = loader, None
+    def render(self):
+        if self._real is None:
+            self._real = self._loader()          # hit the database only now
+        return self._real.render()
+```
+```csharp
+// Composite with a safe interface: leaves cannot be given children
+public interface IMenuItem { decimal Price { get; } }
+public record Dish(string Name, decimal Price) : IMenuItem;
+public class Combo(string name, IEnumerable<IMenuItem> items) : IMenuItem
+{
+    public decimal Price => items.Sum(i => i.Price) * 0.9m;   // composites can nest combos
+}
+```
+
+### Bridge and Flyweight: before and after
+```python
+# BEFORE: N x M classes
+class PdfSalesReport: ...
+class HtmlSalesReport: ...
+class PdfInventoryReport: ...
+class HtmlInventoryReport: ...
+
+# AFTER: N + M classes; adding Markdown touches one class
+class Report:
+    def __init__(self, renderer): self.renderer = renderer
+class SalesReport(Report):
+    def produce(self): return self.renderer.render("Sales", self.rows())
+class InventoryReport(Report):
+    def produce(self): return self.renderer.render("Inventory", self.rows())
+```
+```python
+# Flyweight: measuring the benefit
+import sys
+class Tree:                       # before: every tree stores its own heavy model
+    def __init__(self, x, y, model): self.x, self.y, self.model = x, y, model.copy()
+class TreeType:                   # after: shared, immutable intrinsic state
+    def __init__(self, name, mesh): self.name, self.mesh = name, mesh
+class PlacedTree:
+    __slots__ = ("x", "y", "kind") # extrinsic state only, 3 slots instead of a dict
+    def __init__(self, x, y, kind): self.x, self.y, self.kind = x, y, kind
+```
+With 1,000,000 trees and a 2 MB mesh, copying costs about 2 TB; sharing costs 2 MB plus a few dozen bytes per tree.
+
+### How these appear in frameworks
+| Pattern | Examples |
+|---|---|
+| Adapter | `StreamReader` over a `Stream`; Django database backends; Spring `HandlerAdapter`; `IAsyncEnumerable` to `IObservable` bridges |
+| Decorator | `GZipStream`, `BufferedStream`; ASP.NET `DelegatingHandler`; Python `@property`, `@lru_cache`; Spring `Cacheable` via proxy |
+| Facade | `HttpClient`, `File.ReadAllText`, Django `QuerySet`, Spring `JdbcTemplate`, `requests` over `urllib3` |
+| Proxy | EF Core lazy-loading proxies, Castle DynamicProxy, Spring AOP and `@Transactional`, Django `SimpleLazyObject`, gRPC stubs |
+| Composite | WPF visual tree, Django form fields and formsets, `Path` tree in `System.IO` APIs, ASP.NET `HealthCheck` aggregation |
+| Bridge | ADO.NET `DbConnection` abstractions, `ILogger` providers, SQLAlchemy dialects |
+| Flyweight | `string.Intern`, Java `Integer.valueOf` cache, Python interned strings and small ints, `Enum` members |
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant Ca as CachedRepo
+    participant R as RetryingRepo
+    participant S as SqlUserRepo
+    C->>Ca: "get(42)"
+    Ca->>R: "get(42) on miss"
+    R->>S: "get(42)"
+    S-->>R: "timeout"
+    R->>S: "get(42) retry"
+    S-->>R: "User"
+    R-->>Ca: "User"
+    Ca-->>C: "User (now cached)"
+```
+
+### Variations
+- **Two-way adapter** implements both interfaces so old and new code can share an object during migration.
+- **Static versus dynamic proxy:** hand-written wrappers are explicit and debuggable; runtime-generated proxies (AOP) remove boilerplate but require virtual members or interfaces and obscure stack traces.
+- **Composite with visitor:** traverse the tree with operations kept outside the node classes (Chapter 9).
+- **Facade layers:** an SDK might have a high-level facade for 90 percent of use and a low-level client for the rest.
+
+### Pitfalls and anti-patterns
+- **Leaky adapter:** returning vendor exceptions or types from the port. If the domain imports the SDK namespace, the adapter has failed.
+- **Decorator soup:** eight wrappers with order dependencies and an inheritance of `if` checks inside each. Collapse related ones.
+- **Facade as god class:** hundreds of methods; split by use case or bounded context.
+- **Transparent proxies that lie:** lazy-loading proxies throw `LazyInitializationException` or run queries during serialisation (the N+1 problem). Make loading explicit where it matters.
+- **Composite everywhere:** forcing a tree abstraction on data that is flat.
+- **Premature Flyweight:** shared state that later needs mutation introduces subtle aliasing bugs. Make it immutable or skip it.
+
+### Related patterns compared
+| Pattern | Interface relation | Purpose | Visible to client? |
+|---|---|---|---|
+| Adapter | Different from target | Compatibility | Yes, client sees the target interface |
+| Decorator | Same as wrapped | Add responsibility | Yes, client chooses it |
+| Proxy | Same as subject | Control access or creation | Usually no |
+| Facade | New, simpler | Reduce complexity | Yes |
+| Bridge | Two hierarchies | Independent variation | Designed up front |
+| Composite | Uniform leaf and node | Tree treatment | Yes |
+| Flyweight | Same | Memory | Hidden via factory |
+
+### Senior interview angles
+- "Adapter or Facade?" Adapter changes one interface to match another; Facade creates a new, simpler one over many classes.
+- "Decorator versus middleware versus AOP?" All wrap calls; middleware is a decorator pipeline for requests, AOP weaves it declaratively via proxies.
+- "Why does `@Transactional` not work on self-invocation in Spring?" The proxy intercepts external calls only; a call within `this` bypasses it.
+- "What causes the N+1 problem with lazy proxies?" Each uninitialised association triggers its own query; fix with eager joins or projection.
+- "How would you migrate from one payment vendor to another with no downtime?" Adapter behind a port, a routing decorator for percentage-based rollout, and shadow calls for comparison.
+
 ## Key points
 - Structural patterns organise objects into larger flexible structures; intent separates look-alikes.
 - Adapter translates an incompatible interface and protects your domain from vendor APIs.
@@ -261,3 +450,17 @@ Q: What does Flyweight split object state into?
 - [ ] Persistent and transient state
 
 Why: Sharing the intrinsic part across many objects is how the pattern saves memory.
+
+Q: In a stack of repository decorators, why might the cache wrapper be placed outermost?
+- [ ] Caches must always be the first class constructed
+- [x] Cache hits then return immediately without triggering the inner retry or database logic
+- [ ] The compiler requires caches to wrap retries
+
+Why: Decorator order determines which work is skipped; an outer cache avoids needless inner calls.
+
+Q: Why does a Spring method calling another @Transactional method on this bypass the transaction?
+- [ ] Transactions are disabled for private fields
+- [x] The proxy only intercepts calls arriving from outside, and a self-call skips it
+- [ ] Spring forbids nested transactions
+
+Why: Proxy-based AOP wraps the bean, so internal calls never pass through the wrapper.
