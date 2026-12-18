@@ -521,6 +521,16 @@ const BOOKS = [
   { id: 'angular', title: 'Angular', kicker: 'The living book', src: 'book/angular/index.html', art: 'angular',
     blurb: 'Modern Angular inside out: signals, change detection, DI and the router as live diagrams, real Angular code you can edit and run, every approach compared, testing and deployment.',
     tags: ['20 parts', 'Live Angular code', 'Architecture deep dives', 'Approaches compared', 'Offline'] },
+  // Markdown books (site/books/<id>/*.md + book.json) shown by the light viewer books/book.html.
+  { id: 'sqlserver', title: 'SQL Server', kicker: 'Zero to expert', src: 'books/book.html?b=sqlserver',
+    blurb: 'Engine internals, T-SQL, indexes, execution plans, transactions and locking, HA/DR, security, Azure SQL and a troubleshooting playbook.',
+    tags: ['Diagrams', 'Quizzes', 'Search', 'Offline'] },
+  { id: 'architecture', title: 'Patterns & Architecture', kicker: 'Design for real systems', src: 'books/book.html?b=architecture',
+    blurb: 'SOLID, all GoF patterns, clean/hexagonal, microservices, DDD, CQRS, sagas, resiliency, API and data architecture on Azure.',
+    tags: ['Class & flow diagrams', 'Quizzes', 'Search', 'Offline'] },
+  { id: 'python', title: 'Python & FastAPI', kicker: 'Core to production', src: 'books/book.html?b=python',
+    blurb: 'Python inside out, then FastAPI in depth: Pydantic, dependency injection, async, SQLAlchemy, security, testing, scaling and Azure deployment.',
+    tags: ['Diagrams', 'Runnable code', 'Quizzes', 'Offline'] },
 ];
 const openBook = () => BOOKS.find(b => b.id === state.book);
 

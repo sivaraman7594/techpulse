@@ -1,13 +1,13 @@
 // Offline support: app shell is served cache-first and refreshed in the background;
 // data/*.json is network-first so updates always win when online.
-const VERSION = 'tp-v8';
+const VERSION = 'tp-v9';
 // Books: the shared engine plus each book's chapters are cached up front. The React playground runtime
 // (book/react/vendor/*, ~3 MB with Babel) and the Angular runtime (book/angular/vendor/*, ~3.5 MB) are cached on
-// first use by the fetch handler below instead.
+// first use by the fetch handler below instead, as are the markdown books' chapters and Mermaid (books/vendor/mermaid.min.js).
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icons/icon.svg',
   'icons/icon-192.png', 'icons/icon-512.png',
   'azure-from-zero/index.html', 'azure-from-zero/chapters.js', 'azure-from-zero/services.js', 'azure-from-zero/extras.js',
-  'book/engine.js', 'book/book.css', 'book/azure/index.html', 'book/react/index.html', 'book/react/book.config.js',
+  'books/book.html', 'books/vendor/marked.min.js', 'book/engine.js', 'book/book.css', 'book/azure/index.html', 'book/react/index.html', 'book/react/book.config.js',
   ...['01-foundations', '02-identity', '03-networking', '04-entry', '05-compute', '06-integration', '07-messaging', '08-data',
     '09-security', '10-observability', '11-reliability', '12-scale', '13-cost', '14-devops', '15-governance', '16-ai', '17-cases',
     '18-ref-services', '18-ref-integration', '18-ref-functions-apim']
@@ -45,7 +45,7 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  e.respondWith(caches.match(e.request).then(hit => {
+  e.respondWith(caches.match(e.request, { ignoreSearch: url.pathname.endsWith('/books/book.html') }).then(hit => {
     const net = fetch(e.request).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(e.request, copy)); }
       return res;

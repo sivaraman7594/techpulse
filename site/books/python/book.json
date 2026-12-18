@@ -1,0 +1,137 @@
+{
+  "id": "python",
+  "title": "Python & FastAPI",
+  "subtitle": "Core and advanced Python, then FastAPI from first app to production on Azure",
+  "parts": [
+    {
+      "title": "Python core",
+      "chapters": [
+        {
+          "file": "01-how-python-runs.md",
+          "title": "How Python Runs and Setting Up a Project",
+          "mins": 8
+        },
+        {
+          "file": "02-types-and-data-model.md",
+          "title": "Types, Variables, Strings and Numbers",
+          "mins": 6
+        },
+        {
+          "file": "03-collections.md",
+          "title": "Collections and Comprehensions",
+          "mins": 6
+        },
+        {
+          "file": "04-functions.md",
+          "title": "Functions, Scope and Closures",
+          "mins": 6
+        },
+        {
+          "file": "05-oop.md",
+          "title": "Object-Oriented Programming",
+          "mins": 6
+        },
+        {
+          "file": "06-errors-files-logging.md",
+          "title": "Errors, Context Managers, File I/O and Logging",
+          "mins": 6
+        }
+      ]
+    },
+    {
+      "title": "Advanced Python",
+      "chapters": [
+        {
+          "file": "07-iterators-generators-decorators.md",
+          "title": "Iterators, Generators and Decorators",
+          "mins": 6
+        },
+        {
+          "file": "08-type-hints.md",
+          "title": "Type Hints in Depth",
+          "mins": 7
+        },
+        {
+          "file": "09-concurrency.md",
+          "title": "Concurrency: Threads, Processes and asyncio",
+          "mins": 7
+        },
+        {
+          "file": "10-testing-quality-packaging.md",
+          "title": "Testing, Code Quality and Packaging",
+          "mins": 7
+        }
+      ]
+    },
+    {
+      "title": "FastAPI",
+      "chapters": [
+        {
+          "file": "11-fastapi-architecture.md",
+          "title": "FastAPI Architecture and Your First App",
+          "mins": 9
+        },
+        {
+          "file": "12-routing-and-parameters.md",
+          "title": "Routing and Parameters",
+          "mins": 8
+        },
+        {
+          "file": "13-pydantic-v2-in-depth.md",
+          "title": "Pydantic v2 in Depth",
+          "mins": 7
+        },
+        {
+          "file": "14-dependency-injection.md",
+          "title": "Dependency Injection",
+          "mins": 8
+        },
+        {
+          "file": "15-async-in-fastapi.md",
+          "title": "Async in FastAPI",
+          "mins": 7
+        },
+        {
+          "file": "16-databases-sqlalchemy.md",
+          "title": "Databases with SQLAlchemy 2.0",
+          "mins": 8
+        },
+        {
+          "file": "17-security.md",
+          "title": "Security: OAuth2, JWT, and Entra ID",
+          "mins": 8
+        }
+      ]
+    },
+    {
+      "title": "FastAPI in production",
+      "chapters": [
+        {
+          "file": "18-errors-middleware-observability.md",
+          "title": "Errors, Middleware, and Observability",
+          "mins": 8
+        },
+        {
+          "file": "19-testing-fastapi.md",
+          "title": "Testing FastAPI",
+          "mins": 8
+        },
+        {
+          "file": "20-project-structure-clean-architecture.md",
+          "title": "Project Structure and Clean Architecture",
+          "mins": 8
+        },
+        {
+          "file": "21-performance-and-scaling.md",
+          "title": "Performance and Scaling",
+          "mins": 9
+        },
+        {
+          "file": "22-deployment.md",
+          "title": "Deployment: Docker and Azure",
+          "mins": 11
+        }
+      ]
+    }
+  ]
+}

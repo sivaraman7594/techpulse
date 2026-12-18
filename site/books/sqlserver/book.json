@@ -1,0 +1,142 @@
+{
+  "id": "sqlserver",
+  "title": "SQL Server: Zero to Expert",
+  "subtitle": "Engine internals, T-SQL, performance, concurrency, operations and Azure SQL",
+  "parts": [
+    {
+      "title": "Foundations",
+      "chapters": [
+        {
+          "file": "01-architecture.md",
+          "title": "What SQL Server Is and How the Engine Works",
+          "mins": 7
+        },
+        {
+          "file": "02-storage-and-data-types.md",
+          "title": "Databases, Files, Pages and Table Design",
+          "mins": 7
+        },
+        {
+          "file": "03-tsql-querying.md",
+          "title": "T-SQL Querying: SELECT, Joins, Set Operators and Subqueries",
+          "mins": 7
+        },
+        {
+          "file": "04-grouping-ctes-window-functions.md",
+          "title": "Grouping, CTEs and Window Functions",
+          "mins": 7
+        }
+      ]
+    },
+    {
+      "title": "Performance",
+      "chapters": [
+        {
+          "file": "05-indexes.md",
+          "title": "Indexes: B-Trees, Clustered, Nonclustered, Covering, Filtered and Columnstore",
+          "mins": 7
+        },
+        {
+          "file": "06-execution-plans-statistics.md",
+          "title": "Execution Plans, Statistics and Cardinality Estimation",
+          "mins": 7
+        },
+        {
+          "file": "07-query-tuning.md",
+          "title": "Query Tuning: Sargability, Parameter Sniffing, Query Store and Intelligent QP",
+          "mins": 8
+        }
+      ]
+    },
+    {
+      "title": "Transactions and Concurrency",
+      "chapters": [
+        {
+          "file": "08-transactions-and-log.md",
+          "title": "Transactions and the Transaction Log",
+          "mins": 7
+        },
+        {
+          "file": "09-isolation-locking-blocking.md",
+          "title": "Isolation Levels, Locking, Row Versioning, Blocking and Deadlocks",
+          "mins": 7
+        }
+      ]
+    },
+    {
+      "title": "Programming",
+      "chapters": [
+        {
+          "file": "10-programmability.md",
+          "title": "Views, Stored Procedures, Functions, Triggers and Error Handling",
+          "mins": 7
+        },
+        {
+          "file": "11-json-temporal-partitioning-merge.md",
+          "title": "JSON, Temporal Tables, Partitioning, Sequences and MERGE Pitfalls",
+          "mins": 7
+        }
+      ]
+    },
+    {
+      "title": "Data Modeling",
+      "chapters": [
+        {
+          "file": "12-data-modeling.md",
+          "title": "Data Modeling: Normalization, Keys, Relationships and Star Schemas",
+          "mins": 7
+        }
+      ]
+    },
+    {
+      "title": "Operations",
+      "chapters": [
+        {
+          "file": "13-tempdb-memory-waits.md",
+          "title": "tempdb, Memory, Wait Statistics, DMVs and Extended Events",
+          "mins": 7
+        },
+        {
+          "file": "14-backup-restore.md",
+          "title": "Backup and Restore Strategy",
+          "mins": 7
+        },
+        {
+          "file": "15-high-availability-dr.md",
+          "title": "High Availability and Disaster Recovery",
+          "mins": 8
+        },
+        {
+          "file": "16-security.md",
+          "title": "Security: Principals, Permissions, RLS, Encryption, Auditing and SQL Injection",
+          "mins": 7
+        }
+      ]
+    },
+    {
+      "title": "Cloud and Apps",
+      "chapters": [
+        {
+          "file": "17-azure-sql.md",
+          "title": "Azure SQL Database and Managed Instance",
+          "mins": 8
+        },
+        {
+          "file": "18-connecting-from-apps.md",
+          "title": "Connecting from Applications: Pooling, ORMs, Retry Logic, Python and .NET",
+          "mins": 8
+        }
+      ]
+    },
+    {
+      "title": "Troubleshooting",
+      "chapters": [
+        {
+          "file": "19-troubleshooting-playbook.md",
+          "title": "Troubleshooting Playbook",
+          "mins": 9
+        }
+      ]
+    }
+  ]
+}

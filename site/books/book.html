@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TechPulse Book</title>
+<style>
+:root { --bg:#fff; --fg:#1b1f24; --mut:#5b6573; --line:#e3e7ed; --card:#f6f8fa; --acc:#2563eb; --ok:#16a34a; --bad:#dc2626; --code:#f3f5f8; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { --bg:#0f1318; --fg:#e6e9ee; --mut:#9aa4b2; --line:#252c35; --card:#161b22; --acc:#60a5fa; --ok:#4ade80; --bad:#f87171; --code:#1a2029; } }
+:root[data-theme=dark] { --bg:#0f1318; --fg:#e6e9ee; --mut:#9aa4b2; --line:#252c35; --card:#161b22; --acc:#60a5fa; --ok:#4ade80; --bad:#f87171; --code:#1a2029; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+header { position:sticky; top:0; z-index:5; display:flex; gap:8px; align-items:center; padding:8px 12px; background:var(--bg); border-bottom:1px solid var(--line); }
+header .t { flex:1; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+button, .btn { font:inherit; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:6px 12px; cursor:pointer; text-decoration:none; }
+button.pri { background:var(--acc); color:#fff; border-color:var(--acc); }
+main { max-width:860px; margin:0 auto; padding:12px 16px 80px; }
+h1 { font-size:1.6em; line-height:1.25; margin:.6em 0 .3em; }
+h2 { font-size:1.3em; margin:1.6em 0 .5em; padding-top:.4em; border-top:1px solid var(--line); }
+h3 { font-size:1.08em; margin:1.3em 0 .4em; }
+a { color:var(--acc); }
+blockquote { margin:0 0 1em; padding:8px 14px; border-left:4px solid var(--acc); background:var(--card); border-radius:0 8px 8px 0; color:var(--mut); }
+code { font:14px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace; background:var(--code); padding:1px 5px; border-radius:4px; }
+pre { background:var(--code); padding:12px; border-radius:8px; overflow:auto; border:1px solid var(--line); }
+pre code { padding:0; background:none; }
+.tw { overflow-x:auto; margin:1em 0; }
+table { border-collapse:collapse; min-width:100%; font-size:.94em; }
+th, td { border:1px solid var(--line); padding:6px 10px; text-align:left; vertical-align:top; }
+th { background:var(--card); }
+.diagram { margin:1.2em 0; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--card); overflow-x:auto; text-align:center; }
+.diagram svg { max-width:100%; height:auto; }
+.diagram.err pre { text-align:left; }
+.muted { color:var(--mut); font-size:.92em; }
+.bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin:8px 0 16px; }
+.bar i { display:block; height:100%; background:var(--ok); }
+.part { margin:22px 0 6px; font-size:.8em; letter-spacing:.08em; text-transform:uppercase; color:var(--mut); }
+.ch { display:flex; gap:10px; align-items:center; width:100%; text-align:left; margin:6px 0; padding:10px 12px; }
+.ch .n { color:var(--mut); min-width:2ch; }
+.ch .x { flex:1; }
+.ch.done .n::after { content:" ✓"; color:var(--ok); }
+input[type=search] { width:100%; font:inherit; padding:9px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); }
+.hit { display:block; text-align:left; width:100%; margin:6px 0; }
+.hit small { display:block; color:var(--mut); }
+mark { background:#facc1566; color:inherit; }
+.quiz { margin:1.2em 0; padding:12px 14px; border:1px solid var(--line); border-radius:10px; }
+.quiz p { margin:0 0 8px; font-weight:600; }
+.quiz button { display:block; width:100%; text-align:left; margin:6px 0; }
+.quiz button.ok { border-color:var(--ok); background:color-mix(in srgb,var(--ok) 15%,transparent); }
+.quiz button.no { border-color:var(--bad); background:color-mix(in srgb,var(--bad) 15%,transparent); }
+.quiz .why { margin-top:6px; color:var(--mut); }
+.nav { display:flex; gap:10px; justify-content:space-between; margin-top:32px; }
+.nav button { flex:1; }
+.otp { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:4px 12px; margin:10px 0; }
+.otp summary { cursor:pointer; padding:6px 0; color:var(--mut); }
+.otp a { display:block; padding:3px 0; text-decoration:none; }
+</style>
+</head>
+<body>
+<header>
+  <button id="home" title="Contents">☰</button>
+  <span class="t" id="title">Loading…</span>
+  <button id="prev" title="Previous chapter">‹</button>
+  <button id="next" title="Next chapter">›</button>
+</header>
+<main id="main"><p class="muted">Loading…</p></main>
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/mermaid.min.js"></script>
+<script>
+const id = new URLSearchParams(location.search).get('b') || '';
+const $ = s => document.querySelector(s);
+const main = $('#main');
+const KEY = 'tpbook.' + id;
+const prog = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } })();
+prog.done = prog.done || [];
+const save = () => localStorage.setItem(KEY, JSON.stringify(prog));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let book, flat = [], cur = null;
+const texts = {};
+
+const dark = () => { const t = document.documentElement.getAttribute('data-theme'); return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; };
+const initMermaid = () => mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark() ? 'dark' : 'default', flowchart: { htmlLabels: false } });
+
+async function getText(file) {
+  if (texts[file] == null) {
+    const r = await fetch(`${id}/${file}`);
+    if (!r.ok) throw new Error(r.status);
+    texts[file] = await r.text();
+  }
+  return texts[file];
+}
+
+async function start() {
+  try {
+    const r = await fetch(`${id}/book.json`);
+    book = await r.json();
+  } catch {
+    main.innerHTML = '<p>Could not load this book. Open it once while online to keep it offline.</p>';
+    return;
+  }
+  document.title = book.title;
+  book.parts.forEach(p => p.chapters.forEach(c => flat.push({ ...c, part: p.title })));
+  window.addEventListener('hashchange', route);
+  route();
+}
+
+function route() {
+  const file = decodeURIComponent(location.hash.slice(1));
+  const c = flat.find(x => x.file === file);
+  c ? chapter(c) : home();
+}
+
+function setHead(title) {
+  $('#title').textContent = title;
+  const i = cur ? flat.indexOf(cur) : -1;
+  $('#prev').disabled = i <= 0; $('#next').disabled = i < 0 || i >= flat.length - 1;
+}
+
+function home() {
+  cur = null; setHead(book.title);
+  const done = flat.filter(c => prog.done.includes(c.file)).length;
+  const last = flat.find(c => c.file === prog.last);
+  const mins = flat.reduce((s, c) => s + (c.mins || 0), 0);
+  let html = `<h1>${esc(book.title)}</h1><p class="muted">${esc(book.subtitle || '')}</p>
+    <p class="muted">${flat.length} chapters · about ${Math.round(mins / 60)} h reading · ${done} done</p>
+    <div class="bar"><i style="width:${flat.length ? done / flat.length * 100 : 0}%"></i></div>
+    ${last ? `<button class="pri" onclick="location.hash='${encodeURIComponent(last.file)}'">Continue: ${esc(last.title)} ›</button>` : ''}
+    <p><input type="search" id="q" placeholder="Search the whole book…"></p><div id="hits"></div>`;
+  let n = 0;
+  for (const p of book.parts) {
+    html += `<div class="part">${esc(p.title)}</div>`;
+    for (const c of p.chapters) {
+      n++;
+      html += `<button class="ch${prog.done.includes(c.file) ? ' done' : ''}" onclick="location.hash='${encodeURIComponent(c.file)}'"><span class="n">${n}</span><span class="x">${esc(c.title)}</span><span class="muted">${c.mins} min</span></button>`;
+    }
+  }
+  main.innerHTML = html;
+  let t;
+  $('#q').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => search(e.target.value.trim()), 250); });
+  window.scrollTo(0, 0);
+}
+
+async function search(q) {
+  const box = $('#hits');
+  if (q.length < 2) { box.innerHTML = ''; return; }
+  box.innerHTML = '<p class="muted">Searching…</p>';
+  await Promise.all(flat.map(c => getText(c.file).catch(() => '')));
+  const ql = q.toLowerCase(), out = [];
+  for (const c of flat) {
+    const lines = (texts[c.file] || '').split('\n');
+    let sec = c.title;
+    for (const ln of lines) {
+      if (/^##\s/.test(ln)) sec = ln.replace(/^#+\s*/, '');
+      const at = ln.toLowerCase().indexOf(ql);
+      if (at >= 0 && !ln.startsWith('<!--')) {
+        const s = ln.slice(Math.max(0, at - 50), at + q.length + 70);
+        out.push({ c, sec, s });
+        if (out.length >= 40) break;
+      }
+    }
+    if (out.length >= 40) break;
+  }
+  const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+  box.innerHTML = out.length ? out.map(h => `<button class="hit" onclick="location.hash='${encodeURIComponent(h.c.file)}'"><small>${esc(h.c.title)} › ${esc(h.sec)}</small>…${esc(h.s).replace(rx, m => `<mark>${m}</mark>`)}…</button>`).join('') : '<p class="muted">No matches.</p>';
+}
+
+function quizHtml(md) {
+  return md.split(/^Q:\s*/m).slice(1).map((blk, qi) => {
+    const lines = blk.trim().split('\n');
+    const q = lines.shift();
+    const opts = [], why = [];
+    for (const l of lines) {
+      const m = l.match(/^\s*[-*]\s*\[( |x|X)\]\s*(.*)$/);
+      if (m) opts.push({ ok: m[1] !== ' ', t: m[2] });
+      else if (/^Why:/i.test(l)) why.push(l.replace(/^Why:\s*/i, ''));
+    }
+    return `<div class="quiz"><p>${qi + 1}. ${marked.parseInline(q)}</p>${opts.map(o => `<button data-ok="${o.ok}">${marked.parseInline(o.t)}</button>`).join('')}<div class="why" hidden>${marked.parseInline(why.join(' '))}</div></div>`;
+  }).join('');
+}
+
+async function chapter(c) {
+  cur = c; setHead(c.title);
+  prog.last = c.file; save();
+  main.innerHTML = '<p class="muted">Loading…</p>';
+  let md;
+  try { md = await getText(c.file); } catch { main.innerHTML = '<p>Could not load this chapter. Open it once while online to keep it offline.</p>'; return; }
+  if (cur !== c) return;
+  md = md.replace(/^<!--.*?-->\s*/gm, '');
+  let quiz = '';
+  const qi = md.search(/^##\s+Quiz\s*$/m);
+  if (qi >= 0) { quiz = md.slice(qi).replace(/^##\s+Quiz\s*$/m, ''); md = md.slice(0, qi); }
+  main.innerHTML = marked.parse(md, { gfm: true }) + (quiz ? `<h2 id="quiz">Quiz</h2>${quizHtml(quiz)}` : '');
+  // On-this-page list
+  const hs = [...main.querySelectorAll('h2')];
+  hs.forEach((h, i) => h.id = h.id || 's' + i);
+  if (hs.length > 2) {
+    const d = document.createElement('details'); d.className = 'otp';
+    d.innerHTML = '<summary>On this page</summary>' + hs.map(h => `<a href="#" data-to="${h.id}">${esc(h.textContent)}</a>`).join('');
+    d.addEventListener('click', e => { const to = e.target.dataset.to; if (to) { e.preventDefault(); document.getElementById(to).scrollIntoView({ behavior: 'smooth' }); } });
+    const after = main.querySelector('blockquote') || main.querySelector('h1');
+    after ? after.after(d) : main.prepend(d);
+  }
+  main.querySelectorAll('table').forEach(t => { const w = document.createElement('div'); w.className = 'tw'; t.replaceWith(w); w.append(t); });
+  main.querySelectorAll('.quiz').forEach(q => q.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || q.dataset.done) return;
+    q.dataset.done = 1;
+    q.querySelectorAll('button').forEach(x => { if (x.dataset.ok === 'true') x.classList.add('ok'); });
+    if (b.dataset.ok !== 'true') b.classList.add('no');
+    q.querySelector('.why').hidden = false;
+  }));
+  const i = flat.indexOf(c);
+  const nav = document.createElement('div'); nav.className = 'nav';
+  const isDone = () => prog.done.includes(c.file);
+  nav.innerHTML = `<button id="done">${isDone() ? '✓ Done' : 'Mark as done'}</button>` + (i < flat.length - 1 ? `<button class="pri" id="nx">Next: ${esc(flat[i + 1].title)} ›</button>` : '');
+  main.append(nav);
+  $('#done').onclick = () => { isDone() ? prog.done.splice(prog.done.indexOf(c.file), 1) : prog.done.push(c.file); save(); $('#done').textContent = isDone() ? '✓ Done' : 'Mark as done'; };
+  if ($('#nx')) $('#nx').onclick = () => { if (!isDone()) { prog.done.push(c.file); save(); } location.hash = encodeURIComponent(flat[i + 1].file); };
+  window.scrollTo(0, 0);
+  await drawDiagrams();
+}
+
+let seq = 0;
+async function drawDiagrams() {
+  initMermaid();
+  for (const code of [...main.querySelectorAll('pre code.language-mermaid')]) {
+    const src = code.textContent, box = document.createElement('div');
+    box.className = 'diagram'; box.dataset.src = src;
+    code.parentElement.replaceWith(box);
+    await renderOne(box);
+  }
+}
+async function renderOne(box) {
+  try {
+    const { svg } = await mermaid.render('m' + (++seq), box.dataset.src);
+    box.className = 'diagram'; box.innerHTML = svg;
+  } catch {
+    box.className = 'diagram err';
+    box.innerHTML = `<p class="muted">Diagram (text form)</p><pre>${esc(box.dataset.src)}</pre>`;
+    document.getElementById('dm' + seq)?.remove(); // Mermaid leaves an error box in <body>
+
+  }
+}
+// Re-draw diagrams when the app switches theme.
+new MutationObserver(async () => { if (!cur) return; initMermaid(); for (const b of main.querySelectorAll('.diagram')) await renderOne(b); })
+  .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+$('#home').onclick = () => { location.hash = ''; };
+$('#prev').onclick = () => { const i = flat.indexOf(cur); if (i > 0) location.hash = encodeURIComponent(flat[i - 1].file); };
+$('#next').onclick = () => { const i = flat.indexOf(cur); if (i >= 0 && i < flat.length - 1) location.hash = encodeURIComponent(flat[i + 1].file); };
+start();
+</script>
+</body>
+</html>
