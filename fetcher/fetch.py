@@ -1073,6 +1073,8 @@ def doc_clean(md, src, repo, branch, path):
             cands = [ref[2:], posixpath.join(src.get("root", ""), ref[2:])]
         else:
             cands = [posixpath.normpath(posixpath.join(posixpath.dirname(path), ref))]
+            if src.get("include_root"):   # e.g. FastAPI resolves includes from docs/en/
+                cands.insert(0, posixpath.normpath(posixpath.join(src["include_root"], ref)))
         for c in cands:
             try:
                 return code_region(raw_text(repo, branch, c), region, line_range)
@@ -1123,6 +1125,19 @@ def doc_clean(md, src, repo, branch, path):
             code = snippet(ref, region, rng) if ref else None
             if code:
                 out.extend(["```" + lang, code, "```"])
+            continue
+        m = re.match(r"\{\*\s*(\S+).*?\*\}$", s)   # FastAPI: {* ../../docs_src/x.py hl[3] *}
+        if m:
+            code = snippet(m.group(1))
+            if code:
+                out.extend(["```python", code, "```"])
+            continue
+        if s.startswith("///"):                       # FastAPI admonitions: /// tip ... ///
+            word = s.strip("/ ").split("|")[0].strip()
+            if word:
+                out.append(word.title() + ":")
+            continue
+        if path.endswith(".mdx") and re.match(r"(import\s.+\sfrom\s|export\s)", s):
             continue
         if s.startswith(":::") or re.match(r">?\s*\[!(INCLUDE|div|VIDEO)", s, re.I) or s.startswith("[//]: #"):
             continue
@@ -1204,7 +1219,7 @@ def doc_url(src, branch, path, anchor):
         if rel.startswith(prefix):
             rel = rel[len(prefix):]
             break
-    rel = re.sub(r"\.(md|rst)$", "", rel)
+    rel = re.sub(r"\.(mdx?|rst)$", "", rel)
     rel = re.sub(r"(^|/)_?index$", "", rel)
     if w.get("lower"):
         rel = rel.lower()
