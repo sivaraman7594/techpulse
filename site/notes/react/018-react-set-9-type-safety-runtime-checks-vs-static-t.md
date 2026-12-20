@@ -2,6 +2,53 @@
 # React set 9 - Type Safety: Runtime Checks vs. Static Typing (TypeScript), Async Safety: "Is Mounted" Checks…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Four topics: TypeScript instead of runtime prop checks, AbortController for safe async effects, SVGs as components, and headless UI libraries. Catch errors at compile time and cancel work you no longer need.
+
+```mermaid
+sequenceDiagram
+    participant C as Component
+    participant F as fetch
+    C->>F: start request with signal
+    C->>C: unmount or deps change
+    C->>F: controller.abort()
+    F-->>C: AbortError (ignore)
+```
+
+### Key points
+- **Static typing** - TypeScript props catch wrong usage before runtime.
+- **PropTypes** - runtime-only checks and no longer the recommended approach.
+- **Is-mounted flags** - an anti-pattern for guarding setState after unmount.
+- **AbortController** - cancels the request itself, saving bandwidth and avoiding races.
+- **SVG components** - inline SVG can be styled with CSS and props.
+- **Headless UI** - libraries give behavior and accessibility, you supply the styles.
+
+### Quick example
+```tsx
+import { useEffect, useState } from "react";
+
+function User({ id }: { id: number }) {
+  const [name, setName] = useState("");
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fetch(`/api/users/${id}`, { signal: ctrl.signal })
+      .then(r => r.json())
+      .then(u => setName(u.name))
+      .catch(e => { if (e.name !== "AbortError") throw e; });
+    return () => ctrl.abort();
+  }, [id]);
+  return <p>{name}</p>;
+}
+// Output: fast id changes never show a stale user from an earlier request
+```
+
+> [!TIP]
+> Mention race conditions: abort the old request so a slow earlier response cannot overwrite a newer one.
+<!-- visual:end -->
+
 Here are four more advanced comparisons focusing on type safety, asynchronous safety, asset management, and modern UI library architecture.
 
 ---

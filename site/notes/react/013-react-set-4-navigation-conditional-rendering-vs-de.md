@@ -2,6 +2,51 @@
 # React set 4 - Navigation: Conditional Rendering vs. Declarative Routing,Overlays: Z-Index Wars vs. Portals,…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Three comparisons: state-switched pages versus declarative routing, z-index fights versus portals, and folder-by-type versus folder-by-feature. Use the URL as the source of truth for navigation.
+
+```mermaid
+flowchart LR
+    U["URL change"] --> R["Router"]
+    R -->|"/"| H["HomePage"]
+    R -->|"/about"| A["AboutPage"]
+    P["Modal component"] --> T["createPortal"]
+    T --> B["document.body"]
+```
+
+### Key points
+- **State-based pages** - URL never changes, back button and bookmarks break.
+- **React Router** - maps paths to components and uses the History API.
+- **Link** - updates the URL without a full reload.
+- **Portal** - renders children into another DOM node while keeping React tree behavior.
+- **Z-index wars** - modals nested in stacked parents get clipped; portals escape that.
+- **Folder-by-feature** - keeps related components, hooks and tests together and scales better.
+
+### Quick example
+```tsx
+import { BrowserRouter, Routes, Route, Link } from "react-router-dom";
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <Link to="/about">About</Link>
+      <Routes>
+        <Route path="/" element={<h1>Home</h1>} />
+        <Route path="/about" element={<h1>About</h1>} />
+      </Routes>
+    </BrowserRouter>
+  );
+}
+// Output: clicking About changes the URL to /about and shows "About"
+```
+
+> [!TIP]
+> For modals, mention portals plus focus trapping and Escape handling for accessibility.
+<!-- visual:end -->
+
 Here are three more critical comparisons where Advanced React patterns solve specific headaches found in basic implementations: **Navigation, CSS Layouts, and Project Architecture.**
 
 ---

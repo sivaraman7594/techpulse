@@ -2,6 +2,47 @@
 # React set 30 - Multi-Step Forms (Wizards), Client-Side Data Exporting (CSV/PDF), Rich Text Editors (WYSIWYG…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five topics: multi-step forms, CSV/PDF export, rich text editors, deep linking with modal routing, and push notifications. Keep wizard state in one place and let the URL drive modals.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Step1
+    Step1 --> Step2: next if valid
+    Step2 --> Step1: back
+    Step2 --> Step3: next if valid
+    Step3 --> Step2: back
+    Step3 --> Submitted: submit
+    Submitted --> [*]
+```
+
+### Key points
+- **Wizard:** hold all step data in a parent (state, reducer or context) and validate per step.
+- **Persist drafts** so a refresh does not lose progress.
+- **CSV export:** build a string, create a `Blob`, and download via an object URL; escape quotes and commas.
+- **PDF export:** use a library; heavy ones should be lazy loaded.
+- **Rich text:** use an established editor (Tiptap, Lexical, Slate) and sanitize saved HTML.
+- **Modal routing:** put the modal in the URL so it can be shared and the back button closes it.
+- **Push notifications** need a service worker, user permission and a server that sends the push.
+
+### Quick example
+```tsx
+function downloadCsv(rows) {
+  const csv = rows.map((r) => r.map((c) => `"${String(c).replaceAll('"', '""')}"`).join(",")).join("\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: "data.csv" });
+  a.click();
+  URL.revokeObjectURL(url); // file data.csv is saved
+}
+```
+
+> [!TIP]
+> Ask for notification permission after a user action, not on page load; browsers may block unsolicited prompts.
+<!-- visual:end -->
+
 Here are five more topics comparing **Basic**, **Moderate**, and **Advanced** implementations, focusing on **Complex UI Patterns, Data Exporting, and Browser Integration**.
 
 ---

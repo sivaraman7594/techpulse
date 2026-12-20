@@ -2,6 +2,62 @@
 # advanced scenario-based questions and detailed answers regarding Token Handling in a React/.NET application
 > From your notes · React · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Scenario Q&A on token handling in a React and .NET app: security (XSS, CSRF), UX edge cases, scaling, backend details and error handling. Core idea: short-lived access token, httpOnly refresh cookie, one central place that refreshes on 401.
+
+```mermaid
+sequenceDiagram
+    participant R as React app
+    participant A as .NET API
+    R->>A: request with access token
+    A-->>R: 401 expired
+    R->>A: POST refresh (httpOnly cookie)
+    A-->>R: new access token
+    R->>A: retry original request
+    A-->>R: 200 data
+```
+
+```mermaid
+flowchart LR
+    N["Token handling"] --> S["1 Security"]
+    N --> U["2 UX and edge cases"]
+    N --> G["3 Architecture"]
+    N --> B["4 .NET backend"]
+    N --> E["5 Error handling"]
+    S --> S1["XSS: httpOnly cookie"]
+    S --> S2["CSRF: SameSite, token"]
+```
+
+### Key points
+- **XSS:** anything JS can read (localStorage) can be stolen; keep refresh tokens in httpOnly cookies.
+- **CSRF:** cookies are sent automatically, so use `SameSite` and anti-forgery tokens.
+- **Access token:** short-lived and kept in memory.
+- **Refresh:** one in-flight refresh; queue parallel 401 requests and retry them.
+- **Rotation:** issue a new refresh token each time and revoke the old one.
+- **Multi-tab:** sync logout across tabs (storage or BroadcastChannel event).
+- **Errors:** distinguish 401 (re-authenticate) from 403 (not allowed) and network failure.
+
+### Quick example
+```typescript
+let refreshing: Promise<string> | null = null;
+
+api.interceptors.response.use(undefined, async (error) => {
+  if (error.response?.status !== 401 || error.config._retry) throw error;
+  error.config._retry = true;
+  refreshing ??= refreshToken().finally(() => (refreshing = null));
+  const token = await refreshing;           // all failed calls share one refresh
+  error.config.headers.Authorization = `Bearer ${token}`;
+  return api(error.config);                 // original request retried once
+});
+```
+
+> [!TIP]
+> Common mistake: firing several refresh calls at once; with rotation, the second one invalidates the first.
+<!-- visual:end -->
+
 Here are advanced scenario-based questions and detailed answers regarding Token Handling in a React/.NET application, covering Security, User Experience, Architecture, and Edge Cases.
 
 ---

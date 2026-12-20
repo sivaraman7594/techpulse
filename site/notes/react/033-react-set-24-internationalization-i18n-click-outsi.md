@@ -2,6 +2,48 @@
 # React set 24 - Internationalization (i18n), Click Outside Detection, Toast/Notification System, Keyboard Sh…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five reusable UI features: i18n, click-outside detection, toasts, keyboard shortcuts and authentication architecture. Most are best built once as a hook or provider and reused.
+
+```mermaid
+flowchart TD
+    L["User opens app"] --> A{"Token valid?"}
+    A -->|"Yes"| P["Render protected routes"]
+    A -->|"No"| R["Redirect to login"]
+    R --> S["Login success"]
+    S --> T["Store token or session"]
+    T --> P
+    P --> E["API returns 401"]
+    E --> R
+```
+
+### Key points
+- **i18n:** keep strings in translation files and use a library (for example react-i18next) instead of hardcoding.
+- **Click outside:** attach a document listener in an effect and check `ref.current.contains(event.target)`.
+- **Toasts:** a context provider plus a `useToast` hook lets any component trigger them.
+- **Keyboard shortcuts:** register `keydown` in an effect, ignore inputs, and remove on cleanup.
+- **Auth architecture:** an AuthProvider, protected-route wrapper and API layer that handles 401.
+- **Token storage:** prefer httpOnly cookies over localStorage to reduce XSS exposure.
+
+### Quick example
+```tsx
+function useClickOutside(ref, onOutside) {
+  useEffect(() => {
+    const h = (e) => { if (!ref.current?.contains(e.target)) onOutside(); };
+    document.addEventListener("mousedown", h);
+    return () => document.removeEventListener("mousedown", h);
+  }, [ref, onOutside]);
+}
+// click anywhere outside the menu -> onOutside() closes it
+```
+
+> [!TIP]
+> When asked about auth in React, say the real security is on the server; client route guards are only UX.
+<!-- visual:end -->
+
 Here are five more topics comparing **Basic**, **Moderate**, and **Advanced** implementations, focusing on user interaction patterns and application architecture.
 
 ---

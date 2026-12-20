@@ -2,6 +2,56 @@
 # JWT Token Handling in a React application communicating with a .NET backend
 > From your notes · React · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A full guide to JWT handling between React and a .NET API: Axios interceptors that attach the access token and refresh it on 401 (with a request queue), an AuthContext, backend login and refresh endpoints with rotation, real-world scenarios (parallel 401s, secure downloads, revocation, cross-tab logout), error handling and a security checklist. Safest storage keeps the refresh token in an HttpOnly cookie.
+
+```mermaid
+sequenceDiagram
+    participant R as React
+    participant A as .NET API
+    R->>A: POST login (credentials)
+    A-->>R: access token + refresh token
+    R->>A: GET data with Bearer token
+    A-->>R: 401 token expired
+    R->>A: POST refresh (refresh token)
+    A-->>R: new access token
+    R->>A: retry GET with new token
+    A-->>R: 200 data
+```
+
+### Key points
+- **Access token**: short-lived (5 to 15 minutes), sent in the Authorization header; **refresh token** is long-lived (about 7 days) and only gets new access tokens.
+- **Storage**: access token in memory, refresh token in an HttpOnly cookie (Secure, SameSite=Strict); the note's demo uses localStorage for simplicity, which XSS can read.
+- **Request interceptor**: attaches the Bearer header automatically.
+- **Response interceptor**: on 401 refreshes once (`_retry` flag), then retries the original request.
+- **Race condition**: when five widgets get 401 together, `isRefreshing` plus `failedQueue` makes one refresh serve all.
+- **Backend**: login returns both tokens; refresh checks the stored hashed token and issues new ones (rotation), invalidating the old.
+- **Secure download**: `window.open` cannot send headers, so use a short-lived download token or a cookie.
+- **Revocation**: on password change delete the user's refresh tokens; the other device's refresh fails (400) and the interceptor logs out.
+- **Errors**: 401 refreshes silently, 403 shows Access Denied without refreshing, 400 on refresh forces re-login.
+- **Cross-tab logout**: listen to the window `storage` event and clear user state when `accessToken` becomes null.
+
+### Quick example
+```ts
+import axios from "axios";
+
+let accessToken = "";                       // kept in memory
+export const api = axios.create({ baseURL: "/api" });
+
+api.interceptors.request.use(cfg => {
+  if (accessToken) cfg.headers.Authorization = `Bearer ${accessToken}`;
+  return cfg;
+});
+// Output: every request carries "Authorization: Bearer <token>"
+```
+
+> [!TIP]
+> Mention that localStorage tokens are readable by any injected script, so prefer memory plus an HttpOnly refresh cookie.
+<!-- visual:end -->
+
 Here is a comprehensive guide on **JWT Token Handling in a React application communicating with a .NET backend**, covering architecture, implementation, maintenance, security, and real-time scenarios.
 
 ---

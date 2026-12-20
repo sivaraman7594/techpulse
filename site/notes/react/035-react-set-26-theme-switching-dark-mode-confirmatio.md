@@ -2,6 +2,48 @@
 # React set 26 - Theme Switching (Dark Mode), Confirmation Dialogs, Data Tables (Sorting & Filtering), Input…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five UI features: dark mode, confirmation dialogs, sortable/filterable tables, input masking and fullscreen. Theming is best done with CSS variables toggled by one piece of state.
+
+```mermaid
+flowchart LR
+    U["User toggles theme"] --> S["Theme state"]
+    S --> A["Set data-theme on html"]
+    S --> L["Save to localStorage"]
+    A --> V["CSS variables switch colors"]
+    B["App start"] --> R["Read saved or system preference"]
+    R --> S
+```
+
+### Key points
+- **Dark mode:** store the theme, apply it via an attribute or class, and persist it.
+- **System preference:** default from `prefers-color-scheme` when nothing is saved.
+- **Confirm dialogs:** use a reusable promise or context-based dialog instead of `window.confirm` for destructive actions.
+- **Tables:** keep sort key and direction in state and derive the rows with `useMemo`.
+- **Input masking:** format on change but keep the raw value for submission.
+- **Fullscreen:** the Fullscreen API (`requestFullscreen`) must be triggered by a user gesture.
+
+### Quick example
+```tsx
+function useTheme() {
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem("theme") ?? "light"
+  );
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("theme", theme);
+  }, [theme]);
+  return [theme, () => setTheme(t => (t === "light" ? "dark" : "light"))];
+}
+```
+
+> [!TIP]
+> Mention avoiding the flash of wrong theme by setting the attribute in an inline script before React hydrates.
+<!-- visual:end -->
+
 Here are five more topics comparing **Basic**, **Moderate**, and **Advanced** implementations, focusing on UI control patterns and complex data handling.
 
 ---

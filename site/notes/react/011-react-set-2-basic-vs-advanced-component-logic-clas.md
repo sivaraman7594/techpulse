@@ -2,6 +2,53 @@
 # React set 2 - Basic vs Advanced --- Component Logic: Class vs. Hooks,State Management: Singular vs. Complex…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five basic-versus-advanced comparisons: class versus hooks, complex state, prop drilling versus context, custom data-fetching hooks and optimization. The takeaway: advanced React reduces complexity instead of adding it.
+
+```mermaid
+flowchart LR
+    A["Basic"] --> B["Class components"]
+    A --> C["Prop drilling"]
+    A --> D["Fetch in every component"]
+    E["Advanced"] --> F["Function + hooks"]
+    E --> G["Context"]
+    E --> H["Custom hook"]
+    B -.-> F
+    C -.-> G
+    D -.-> H
+```
+
+### Key points
+- **Hooks vs classes** - logic grouped by purpose, no this binding.
+- **useEffect** - replaces componentDidMount and componentDidUpdate in one place.
+- **useReducer** - better than many useState calls for related, complex state.
+- **Context** - skips the intermediate components when passing data deep.
+- **Custom hook** - packages fetching, loading and error state for reuse.
+- **Memoization** - React.memo, useMemo and useCallback avoid wasted renders; measure first.
+
+### Quick example
+```tsx
+import { useState, useEffect } from "react";
+
+function useFetch<T>(url: string) {
+  const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    fetch(url).then(r => r.json()).then(d => { setData(d); setLoading(false); });
+  }, [url]);
+  return { data, loading };
+}
+// Usage: const { data, loading } = useFetch<User[]>("/api/users");
+// Output: loading is true first, then false with data filled in
+```
+
+> [!TIP]
+> Do not memoize everything; say you profile first, then optimize the proven hot spots.
+<!-- visual:end -->
+
 Here is a guide comparing **Basic Implementation** (how we start) vs. **Advanced Implementation** (how it simplifies and scales in the real world).
 
 The key takeaway is that **Advanced React is about reducing complexity, not adding it.**

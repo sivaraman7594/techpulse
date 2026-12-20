@@ -2,6 +2,53 @@
 # React set 11 - Real-Time Updates: Polling vs. WebSockets, Large File Uploads: Standard Multipart vs. Presig…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Four topics: polling versus WebSockets, presigned URLs for large uploads, feature flags instead of deleting code, and an analytics abstraction layer. Choose the transport that matches the update pattern.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as API
+    participant S as Object storage
+    B->>A: Request upload URL
+    A-->>B: Presigned URL
+    B->>S: PUT file directly
+    S-->>B: 200 OK
+    B->>A: Notify upload complete
+```
+
+### Key points
+- **Polling** - client asks repeatedly; simple but wasteful and delayed.
+- **WebSocket** - persistent two-way connection with instant push.
+- **Cleanup** - close sockets in the effect cleanup.
+- **Multipart upload** - sends the file through your server, which uses its bandwidth and memory.
+- **Presigned URL** - browser uploads straight to storage with a time-limited signed link.
+- **Feature flags** - ship code dark and toggle it without redeploying.
+- **Analytics layer** - one wrapper so the vendor can change in one place.
+
+### Quick example
+```tsx
+import { useEffect, useState } from "react";
+
+function useLiveFeed(url: string) {
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    const ws = new WebSocket(url);
+    ws.onmessage = e => setMsg(e.data);
+    return () => ws.close();           // cleanup
+  }, [url]);
+  return msg;
+}
+// Output: msg updates the instant the server pushes data
+```
+
+> [!TIP]
+> Mention fallbacks: WebSockets need reconnect logic, and Server-Sent Events suit one-way server pushes.
+<!-- visual:end -->
+
 Here are four more advanced comparisons focusing on **Real-Time Data, Media Handling, Feature Management, and Analytics**.
 
 ---

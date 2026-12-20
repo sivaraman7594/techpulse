@@ -2,6 +2,58 @@
 # React set 33 - 100 Scenario --- React Server Components (Next.js/App Router), Advanced Performance, Animati…
 > From your notes · React · updated 17 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> 100 scenarios led by React Server Components in the Next.js App Router, then performance, styling, accessibility, data visualization, offline/PWA, micro-frontends and i18n. Core rule: components are server by default; add `'use client'` only for interactivity.
+
+```mermaid
+flowchart TD
+    C["New component"] --> Q{"Needs state, effects or browser APIs?"}
+    Q -->|"No"| S["Server Component"]
+    Q -->|"Yes"| K["Add use client"]
+    S --> D["Can fetch data with async await"]
+    K --> I["Handles events and hooks"]
+    S --> P["Passes serializable props to client"]
+```
+
+```mermaid
+flowchart LR
+    Q2["Set 33"] --> A["RSC Q1-20"]
+    Q2 --> B["Performance Q21-35"]
+    Q2 --> C2["Styling Q36-50"]
+    Q2 --> D2["Accessibility Q51-65"]
+    Q2 --> E["Data viz Q66-75"]
+    Q2 --> F["Offline PWA Q76-85"]
+    Q2 --> G["Micro-frontends Q86-90"]
+    Q2 --> H["i18n and misc Q91-100"]
+```
+
+### Key points
+- **Server Components** run on the server, ship no JS for themselves and can be `async`.
+- **`'use client'`** marks a boundary; everything imported below it is client code.
+- **Serializable props:** only data that can cross the boundary (no plain functions); Server Actions are the exception.
+- **Streaming and Suspense** show page parts as they become ready.
+- **Performance:** virtualize large lists, lazy load heavy charts, optimize images.
+- **Accessibility:** semantic HTML, keyboard support, focus management, ARIA only when needed.
+- **Offline:** service workers and caching strategies for PWAs.
+- **Micro-frontends:** independent deploys, for example via Module Federation.
+
+### Quick example
+```tsx
+// app/profile/page.tsx  (Server Component)
+export default async function Profile({ params }) {
+  const user = await getUser(params.id); // runs on the server
+  return <LikeButton initial={user.likes} />; // client island
+}
+// LikeButton.tsx starts with 'use client' and uses useState
+```
+
+> [!TIP]
+> A frequent mistake is putting `'use client'` at the top of everything; push it to the smallest interactive leaf.
+<!-- visual:end -->
+
 Here is the third set of 100 scenario-based React questions and answers. This set focuses heavily on **React Server Components (Next.js/App Router)**, **Advanced Performance**, **Animation**, **Accessibility (a11y)**, **Micro-frontends**, and **Offline-First architectures**.
 
 ---

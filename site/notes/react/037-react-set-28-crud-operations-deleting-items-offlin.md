@@ -2,6 +2,55 @@
 # React set 28 - CRUD Operations (Deleting Items), Offline Support & Data Persistence, Undo/Redo Functionalit…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five topics: deleting items, offline support, undo/redo, geolocation and logging/monitoring. The main idea is the optimistic update with rollback, and keeping history as data.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant UI as UI state
+    participant S as Server
+    U->>UI: click delete
+    UI->>UI: remove item now
+    UI->>S: DELETE request
+    alt success
+        S-->>UI: 204 OK
+    else failure
+        S-->>UI: error
+        UI->>UI: restore item and show error
+    end
+```
+
+### Key points
+- **Delete:** pessimistic waits for the server; optimistic updates the UI first and rolls back on error.
+- **Offline:** cache data (localStorage, IndexedDB or a service worker) and queue writes until online.
+- **Online status:** listen to the `online` and `offline` window events.
+- **Undo/redo:** keep `past`, `present` and `future` arrays, usually inside a reducer.
+- **Geolocation:** `navigator.geolocation` needs permission and HTTPS; handle denial and timeout.
+- **Monitoring:** send errors to a service (for example Sentry) from an Error Boundary and global handlers.
+
+### Quick example
+```tsx
+function reducer(state, action) {
+  switch (action.type) {
+    case "set": return { past: [...state.past, state.present], present: action.value, future: [] };
+    case "undo": {
+      const prev = state.past.at(-1);
+      return { past: state.past.slice(0, -1), present: prev, future: [state.present, ...state.future] };
+    }
+    default: return state;
+  }
+}
+// set(1), set(2), undo -> present is 1, future is [2]
+```
+
+> [!TIP]
+> Always describe the rollback path when you propose an optimistic update.
+<!-- visual:end -->
+
 Here are five more topics comparing **Basic**, **Moderate**, and **Advanced** implementations, focusing on **CRUD Logic, Offline Support, State History, and Production Monitoring**.
 
 ---

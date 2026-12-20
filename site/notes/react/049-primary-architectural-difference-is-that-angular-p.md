@@ -2,6 +2,61 @@
 # primary architectural difference is that Angular provides **Infrastructure** (Interceptors), while React pr…
 > From your notes · React vs Angular · updated 5 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Angular ships infrastructure (HTTP interceptors) for cross-cutting concerns; React gives mechanisms (hooks, context) so you build wrappers yourself. The note covers interceptors vs wrappers, token handling and error/status code handling.
+
+```mermaid
+flowchart LR
+    subgraph AN["Angular"]
+        C1["Component"] --> I1["HttpClient"] --> IN["Interceptor chain"] --> S1["Server"]
+    end
+    subgraph RE["React"]
+        C2["Component"] --> W["Axios instance or fetch wrapper"] --> S2["Server"]
+    end
+```
+
+```mermaid
+sequenceDiagram
+    participant App as App
+    participant H as Interceptor or wrapper
+    participant API as Server
+    App->>H: request
+    H->>API: add Authorization header
+    API-->>H: 401
+    H->>API: refresh token
+    API-->>H: new token
+    H->>API: retry request
+    API-->>App: 200 data
+```
+
+### Key points
+- **Interceptors** in Angular are a built-in middleware pipeline for requests and responses.
+- **React equivalent** is an axios instance with interceptors, or a custom fetch wrapper or hook.
+- **Token attach:** add the Authorization header in one central place, not per call.
+- **401 handling:** refresh once and retry; on failure, log out and redirect.
+- **Status codes:** map 400/403/404/500 to consistent user messages centrally.
+- **Architecture lesson:** Angular gives consistency by default; React needs team conventions.
+- **Modern Angular** also offers functional interceptors (`HttpInterceptorFn`) in addition to class-based ones.
+
+### Quick example
+```typescript
+import axios from "axios";
+
+export const api = axios.create({ baseURL: "/api" });
+
+api.interceptors.request.use((cfg) => {
+  cfg.headers.Authorization = `Bearer ${getToken()}`; // every request gets the token
+  return cfg;
+});
+```
+
+> [!TIP]
+> Frame the answer as "same concern, different place": Angular provides the pipeline, React makes you design it.
+<!-- visual:end -->
+
 As a Senior Architect, handling cross-cutting concerns (concerns that affect the whole application) like Error Handling, Token Management, and HTTP Status Codes defines the stability of your system.
 
 The primary architectural difference is that Angular provides **Infrastructure** (Interceptors), while React provides **Mechanisms** (Hooks/Context), requiring you to build the infrastructure yourself.

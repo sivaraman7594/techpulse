@@ -2,6 +2,59 @@
 # React and Angular
 > From your notes · React vs Angular · updated 5 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> An architect's comparison of React (an unopinionated view library) and Angular (an opinionated full framework): philosophy, a feature table, Virtual DOM vs Ivy, one-way vs two-way binding, learning curve, side-by-side component code and a decision matrix. Choose by team size, skills and project lifespan, not by which is "better".
+
+```mermaid
+flowchart TD
+    Q["React vs Angular"] --> P["Philosophy"]
+    Q --> T["Feature table"]
+    Q --> D["Deep dive"]
+    Q --> C["Component code"]
+    Q --> M["Decision matrix"]
+    P --> P1["React: library, flexible"]
+    P --> P2["Angular: framework, structured"]
+    D --> D1["Virtual DOM vs Ivy"]
+    D --> D2["One-way vs two-way binding"]
+    D --> D3["Learning curve and teams"]
+    M --> M1["React: flexibility, React Native"]
+    M --> M2["Angular: enterprise, 20+ devs"]
+```
+
+### Key points
+- **Philosophy**: React is a library you assemble (engine only); Angular is a platform with router, HTTP, forms, DI and testing included.
+- **Language**: Angular mandates TypeScript; React works with JavaScript or TypeScript.
+- **Syntax**: React uses JSX (HTML in JavaScript, `map` and ternaries); Angular uses templates with `*ngIf` and `*ngFor`.
+- **Rendering**: React diffs a Virtual DOM and patches only changes; Angular's Ivy compiler emits optimized Incremental DOM instructions.
+- **Binding**: React is one-way (props down, callbacks up) and easy to debug; Angular offers two-way binding via `[(ngModel)]`.
+- **Dependency injection**: built into Angular (hierarchical); React relies on context or libraries.
+- **Learning curve**: React is productive in a day but causes decision fatigue (state, routing); Angular is steep (TypeScript, RxJS, decorators) but consistent.
+- **Choose React** for flexibility, highly dynamic UIs, React Native sharing and micro-frontends.
+- **Choose Angular** for enterprise scale, large teams, standardization and strict typing or OOP.
+
+### Quick example
+```tsx
+// React: fetch users, JavaScript logic inside JSX
+function UserList() {
+  const [users, setUsers] = useState<{ id: number; name: string }[]>([]);
+  useEffect(() => {
+    fetch("/api/users").then(r => r.json()).then(setUsers);
+  }, []);
+  return users.length === 0
+    ? <p>No users found</p>
+    : <ul>{users.map(u => <li key={u.id}>{u.name}</li>)}</ul>;
+}
+// Angular: same view as <p *ngIf="!users.length">No users found</p>
+// and <li *ngFor="let u of users">{{ u.name }}</li>, with HttpClient injected
+```
+
+> [!TIP]
+> Answer with a decision rule, not a winner: "Angular for large enterprise teams needing consistency, React when flexibility matters."
+<!-- visual:end -->
+
 As a Senior Architect, the decision between React and Angular is rarely about which is "better" globally, but which is the correct tool for your specific organizational context, team skillset, and project requirements.
 
 Here is a comprehensive breakdown of the differences between React and Angular, categorized by architectural concern.

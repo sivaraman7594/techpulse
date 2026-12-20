@@ -2,6 +2,53 @@
 # Scenario-Based and Practical React.js Interview Questions.
 > From your notes · React · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Scenario questions in seven categories (performance, state and hooks, data fetching, architecture, routing, errors, testing), each listing the concepts to name. Most answers come down to referential equality, effect cleanup and where state lives.
+
+```mermaid
+flowchart LR
+    S["Scenario questions"] --> P["1 Performance"]
+    S --> H["2 State and hooks"]
+    S --> D["3 Data fetching"]
+    S --> A["4 Architecture"]
+    S --> R["5 Routing"]
+    S --> E["6 Errors and debugging"]
+    S --> T["7 Testing"]
+    P --> P1["memo, useMemo, virtualization, lazy"]
+    H --> H1["stale closure, Context, key reset"]
+    D --> D1["race condition, optimistic update"]
+```
+
+### Key points
+- **Laggy input:** debounce, `useMemo`, or move heavy work off the main thread.
+- **Needless re-render:** new object or function props break `React.memo`; stabilize with `useMemo` and `useCallback`.
+- **Massive list:** virtualize (react-window) or paginate.
+- **Bundle size:** `React.lazy`, dynamic imports, tree shaking, bundle analysis.
+- **Stale closure:** use the functional update or a ref.
+- **Prop drilling:** Context or composition; split contexts to limit re-renders.
+- **State reset:** change the `key` prop to remount.
+- **Race condition:** ignore stale responses or abort with `AbortController`.
+- **Optimistic UI:** update first, roll back on failure.
+
+### Quick example
+```tsx
+// Reset a form when the user changes: a new key remounts the component
+<ProfileForm key={userId} userId={userId} />
+
+const [count, setCount] = useState(0);
+useEffect(() => {
+  const id = setInterval(() => setCount((c) => c + 1), 1000); // no stale count
+  return () => clearInterval(id);
+}, []);
+```
+
+> [!TIP]
+> Answer each scenario as: symptom, root cause, fix, trade-off. Naming the cause (for example referential equality) scores more than naming the tool.
+<!-- visual:end -->
+
 Here is an extensive list of **Scenario-Based and Practical React.js Interview Questions**. These are designed to test deep understanding, architectural decision-making, and problem-solving skills.
 
 ---

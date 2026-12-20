@@ -2,6 +2,46 @@
 # COMPLETE REACT REFERENCE GUIDE (blackbox)
 > From your notes · React · blackbox · updated 4 Apr 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A reference of React topics, each with a definition and code. The central idea: React renders UI from state and props, and reconciliation updates only what changed.
+
+```mermaid
+flowchart LR
+    A["JSX"] --> B["Virtual DOM tree"]
+    B --> C["Reconciliation (Fiber)"]
+    C --> D["Minimal DOM updates"]
+    E["State or props change"] --> B
+```
+
+### Key points
+- **JSX** - syntax sugar that compiles to element-creation calls.
+- **Virtual DOM** - a lightweight object tree describing the UI.
+- **Reconciliation** - diffing old and new trees to compute minimal changes.
+- **Fiber** - the engine that allows interruptible, prioritized rendering.
+- **Function components** - the modern default, using hooks.
+- **Class components** - legacy, with lifecycle methods; still seen in old code.
+- **Pure components** - skip re-renders when props and state are shallowly equal.
+- **Keys** - stable identity for list items so reconciliation matches them correctly.
+
+### Quick example
+```tsx
+import { useState } from "react";
+
+function Counter({ label }: { label: string }) {
+  const [n, setN] = useState(0);
+  return <button onClick={() => setN(n + 1)}>{label}: {n}</button>;
+}
+// Output: button reads "Clicks: 0", then "Clicks: 1" after one click
+// <Counter label="Clicks" />
+```
+
+> [!TIP]
+> Be ready to explain that the virtual DOM is not magic: it is a diffing strategy that batches DOM writes.
+<!-- visual:end -->
+
 ## 🚀 **COMPLETE REACT REFERENCE GUIDE** 
 ## **Every React Topic, Definition + Code Examples**
 

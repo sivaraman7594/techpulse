@@ -2,6 +2,50 @@
 # React set 8 - State Logic: Impossible States vs. Finite State Machines, Parent-Child Control: Prop Drilling…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Four topics: modeling state as a finite state machine, useImperativeHandle for parent-child control, dynamic styling with clsx or CVA, and dependency injection instead of hardcoded imports. Make impossible states unrepresentable.
+
+```mermaid
+stateDiagram-v2
+    [*] --> idle
+    idle --> loading: fetch
+    loading --> success: resolved
+    loading --> error: rejected
+    error --> loading: retry
+    success --> idle: reset
+```
+
+### Key points
+- **Impossible states** - separate booleans (isLoading and isError) can both be true.
+- **State machine** - a single status value allows only valid transitions.
+- **useImperativeHandle** - exposes a small imperative API (focus, reset) through a ref.
+- **CVA / clsx** - build class names from variants instead of string concatenation.
+- **Dependency injection** - pass services via props or context so they can be swapped in tests.
+- **Discriminated union** - TypeScript type that enforces the state shapes.
+
+### Quick example
+```ts
+type State =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "success"; data: string[] }
+  | { status: "error"; message: string };
+
+function reducer(s: State, a: { type: "fetch" | "ok" | "fail" }): State {
+  if (a.type === "fetch") return { status: "loading" };
+  if (a.type === "ok") return { status: "success", data: [] };
+  return { status: "error", message: "failed" };
+}
+// Output: state is always exactly one of four valid shapes
+```
+
+> [!TIP]
+> Replace multiple related booleans with one status field; interviewers like the phrase "make impossible states impossible".
+<!-- visual:end -->
+
 Here are four more advanced comparisons focusing on logic stability, component APIs, styling architecture, and robust state patterns.
 
 ---

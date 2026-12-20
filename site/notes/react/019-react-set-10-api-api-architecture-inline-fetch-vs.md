@@ -2,6 +2,52 @@
 # React set 10 - api --- API Architecture: Inline Fetch vs. Service Layer Pattern, Auth Injection: Manual Hea…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Four topics: a service layer for API calls, Axios interceptors for auth, infinite scroll with useInfiniteQuery, and Mock Service Worker for development. Keep HTTP details out of components.
+
+```mermaid
+flowchart LR
+    A["Component"] --> B["Custom hook / query"]
+    B --> C["Service layer"]
+    C --> D["Axios instance"]
+    D -->|"interceptor adds token"| E["API"]
+    F["MSW (dev and tests)"] -.-> D
+```
+
+### Key points
+- **Service layer** - one module per resource wraps endpoints; components call functions, not URLs.
+- **Interceptors** - attach the auth header and handle 401 centrally.
+- **useInfiniteQuery** - manages pages, cursors and merging for you.
+- **MSW** - intercepts requests at the network level with mock handlers.
+- **Reuse** - the same mocks work in the browser, unit tests and Storybook.
+- **Testability** - mocking the service layer is simpler than mocking fetch everywhere.
+
+### Quick example
+```ts
+import axios from "axios";
+
+const http = axios.create({ baseURL: "/api" });
+
+http.interceptors.request.use(cfg => {
+  const token = sessionStorage.getItem("token");
+  if (token) cfg.headers.Authorization = `Bearer ${token}`;
+  return cfg;
+});
+
+export const userService = {
+  list: () => http.get("/users").then(r => r.data),
+  get: (id: number) => http.get(`/users/${id}`).then(r => r.data),
+};
+// Output: userService.list() sends GET /api/users with the Bearer header
+```
+
+> [!TIP]
+> Explain why interceptors beat manual headers: one change point means no forgotten endpoint.
+<!-- visual:end -->
+
 Here are four advanced comparisons focusing specifically on **API Integration and Data Architecture** within React applications.
 
 ---

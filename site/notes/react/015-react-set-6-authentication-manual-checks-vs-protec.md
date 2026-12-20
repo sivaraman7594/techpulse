@@ -2,6 +2,55 @@
 # React Set 6 - Authentication: Manual Checks vs. Protected Routes, Search Inputs: Immediate Events vs. Debou…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Questions 17 to 20 of the React series, each a basic vs advanced pair: manual auth checks vs a ProtectedRoute wrapper, immediate search events vs debouncing, ref prop drilling vs forwardRef, and static ARIA attributes vs focus management in modals. The theme is centralizing logic and avoiding wasted work or inaccessible UI.
+
+```mermaid
+flowchart TD
+    A["React set 6"] --> Q17["17 Authentication"]
+    A --> Q18["18 Search input"]
+    A --> Q19["19 Component refs"]
+    A --> Q20["20 Accessibility"]
+    Q17 --> R17["ProtectedRoute wrapper, redirect to login"]
+    Q18 --> R18["Debounce, one call per pause"]
+    Q19 --> R19["forwardRef, parent focuses child input"]
+    Q20 --> R20["Focus into modal, restore on close"]
+```
+
+### Key points
+- **Manual checks**: an `if (!user) return <Navigate to="/login" />` in every page duplicates code, is easy to forget on new pages and can flicker.
+- **ProtectedRoute**: one wrapper component guards each route in the router, so adding a page is just wrapping it; use `replace` on the redirect.
+- **Immediate search events**: an effect on every keystroke fires one request per character (R, Re, Rea...), wasting server work and causing race conditions.
+- **Debouncing**: `useDebouncedValue(query, 500)` or a custom hook triggers the search only after typing pauses.
+- **Ref prop drilling**: passing `inputRef` is non-standard because `ref` is not a normal prop on function components in older React.
+- **forwardRef**: `React.forwardRef((props, ref) => <input ref={ref} />)` lets the parent call `myRef.current.focus()`.
+- **Static ARIA only**: `aria-label` and `role` do not decide where keyboard focus goes after a modal opens or closes.
+- **Focus management**: focus the dialog (`tabIndex={-1}`, `role="dialog"`, `aria-modal`) on open and return focus to the trigger on close; this is critical for screen reader users.
+
+### Quick example
+```tsx
+import { useContext } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
+
+function ProtectedRoute({ children }: { children: JSX.Element }) {
+  const user = useContext(AuthContext);
+  return user ? children : <Navigate to="/login" replace />;
+}
+
+<Routes>
+  <Route path="/login" element={<LoginPage />} />
+  <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+</Routes>
+// Output: an anonymous visit to /dashboard redirects to /login
+```
+
+> [!TIP]
+> Always state that front-end route guards are only UX, not security; the API must verify tokens and roles. For search, mention debouncing to cut requests and avoid race conditions.
+<!-- visual:end -->
+
 Here are four more advanced comparisons that bridge the gap between "making it work" and "engineering a robust product."
 
 ---

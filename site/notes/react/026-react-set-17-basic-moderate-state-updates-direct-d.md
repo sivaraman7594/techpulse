@@ -2,6 +2,47 @@
 # React set 17 - basic & moderate --- State Updates: Direct Dependency vs. Functional Updates, Conditional Re…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five beginner-to-intermediate upgrades: functional state updates, safe conditional rendering, curried event handlers, early returns, and spread props. Use the previous value when the next state depends on it.
+
+```mermaid
+flowchart LR
+    A["setCount(count + 1) twice"] --> B["Both read the same count"]
+    B --> C["Result: +1"]
+    D["setCount(prev => prev + 1) twice"] --> E["Each gets latest value"]
+    E --> F["Result: +2"]
+```
+
+### Key points
+- **Functional update** - setX(prev => ...) always sees the latest queued state.
+- **Stale closure** - handlers capture the value from the render they were created in.
+- **&& pitfall** - {count && <X/>} renders 0 when count is 0; use a ternary or a boolean.
+- **Curried handlers** - a function returning a handler avoids repeated inline arrows.
+- **Early returns** - handle loading and error first instead of nesting ternaries.
+- **Spread props** - {...props} forwards many props, but can pass unwanted attributes down.
+
+### Quick example
+```tsx
+import { useState } from "react";
+
+function Counter() {
+  const [count, setCount] = useState(0);
+  const addTwo = () => {
+    setCount(prev => prev + 1);
+    setCount(prev => prev + 1);
+  };
+  return <button onClick={addTwo}>Count: {count}</button>;
+}
+// Output: each click adds 2 (with setCount(count + 1) twice it would add only 1)
+```
+
+> [!TIP]
+> Know the 0 && pitfall: a numeric zero is rendered as text, so compare explicitly with count > 0.
+<!-- visual:end -->
+
 Here are five more comparisons focusing on the transition from **Basic (Beginner)** to **Moderate (Intermediate)** patterns. These are the "bread and butter" improvements that clean up code immediately.
 
 ---

@@ -2,6 +2,47 @@
 # React set 25 - Pagination Strategy, Printing Content, Accessibility (Screen Reader Announcements), Search E…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five topics: pagination, printing, accessibility announcements, search highlighting and timers/intervals. Choose the approach that fits data size and user needs, and always clean up side effects.
+
+```mermaid
+flowchart TD
+    Q["Large list to show"] --> D{"Data size and use"}
+    D -->|"Small or browse"| P["Page numbers"]
+    D -->|"Feed style"| I["Infinite scroll"]
+    D -->|"Huge, live data"| C["Cursor based paging"]
+    P --> O["Offset and limit query"]
+    I --> V["IntersectionObserver trigger"]
+    C --> K["Server returns next cursor"]
+```
+
+### Key points
+- **Pagination:** offset paging is simple; cursor paging stays stable when data changes.
+- **Infinite scroll** needs an IntersectionObserver and an accessible "load more" fallback.
+- **Printing:** use `@media print` CSS and hide navigation instead of printing the whole screen.
+- **Screen readers:** an `aria-live` region announces dynamic changes such as "5 results found".
+- **Highlighting:** split text on the match and wrap it in `<mark>`; escape regex input.
+- **Timers:** store the id and clear it in effect cleanup; use functional state updates inside intervals.
+
+### Quick example
+```tsx
+function Counter() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setN((x) => x + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <p aria-live="polite">Seconds: {n}</p>; // 1, 2, 3 ...
+}
+```
+
+> [!TIP]
+> A stale closure in `setInterval` is a favorite question; the fix is the functional update `setN(x => x + 1)`.
+<!-- visual:end -->
+
 Here are five more topics comparing **Basic**, **Moderate**, and **Advanced** implementations, focusing on navigation patterns, data display, and user accessibility.
 
 ---

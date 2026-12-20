@@ -2,6 +2,45 @@
 # React vs Angular
 > From your notes · Welcome! · updated 5 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Shows how the same API data (a product with `name` and `price`) is fetched and displayed in Angular and in React, and how each reads properties with dot notation.
+
+```mermaid
+flowchart LR
+    subgraph AN["Angular flow"]
+        A1["API"] --> A2["Service"] --> A3["Component"] --> A4["HTML template"] --> A5["Screen"]
+    end
+    subgraph RE["React flow"]
+        R1["API"] --> R2["useEffect"] --> R3["State"] --> R4["JSX"] --> R5["Screen"]
+    end
+```
+
+### Key points
+- **Angular** is a full framework; **React** is a UI library.
+- **Looping:** Angular uses `*ngFor` (or the newer `@for` block); React uses `map()`.
+- **API call:** Angular uses `HttpClient`; React uses `fetch` or axios.
+- **Dot notation:** `{{product.name}}` in Angular, `{product.name}` in React.
+- **Binding:** `[(ngModel)]` is two-way; React state flows one way and changes via setters.
+- **Keys:** React lists need a stable `key` on each item.
+
+### Quick example
+```tsx
+const product = { id: 1, name: "Laptop", price: 50000 };
+
+function Card() {
+  return <h3>{product.name} - {product.price}</h3>;
+}
+// renders: Laptop - 50000
+// Angular template: <h3>{{ product.name }} - {{ product.price }}</h3>
+```
+
+> [!TIP]
+> The follow-up question is Virtual DOM vs change detection; be ready to explain both in two sentences.
+<!-- visual:end -->
+
 Your question mixes a few concepts, so I’ll break it down clearly. You are asking about the difference between Angular and React and how data is displayed (replicated) on the screen using APIs and dot notation. I'll explain with concept + example + code.
 
 

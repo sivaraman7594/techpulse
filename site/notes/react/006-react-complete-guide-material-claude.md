@@ -1,6 +1,46 @@
 <!-- part: Complete guides -->
 # React complete guide material (Claude)
-> From your notes · Claude · Claude · updated 28 Jul 2026
+> From your notes · Claude · updated 28 Jul 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> An end-to-end React guide from setup and JSX through components, hooks, state, routing and performance. The key idea: components are functions that turn props and state into UI.
+
+```mermaid
+flowchart LR
+    A["Setup (Vite)"] --> B["JSX"]
+    B --> C["Components + props"]
+    C --> D["State + hooks"]
+    D --> E["Forms + events"]
+    D --> F["Routing"]
+    D --> G["Data fetching"]
+    C --> H["Performance"]
+```
+
+### Key points
+- **Vite** - the modern way to scaffold a React project; Create React App is legacy.
+- **Library** - React is UI only; Angular and Vue ship more built in.
+- **One-way binding** - data flows down through props, events flow up.
+- **JSX** - markup in JavaScript, compiled by the build tool.
+- **useState** - local state; setters trigger re-renders.
+- **useEffect** - side effects after render, with a dependency array.
+- **Context** - shares values without prop drilling.
+- **Entry point** - main.jsx renders App into the root element.
+
+### Quick example
+```bash
+npm create vite@latest my-app -- --template react
+cd my-app
+npm install
+npm run dev
+# Output: dev server at http://localhost:5173
+```
+
+> [!TIP]
+> Know the difference between Vite (build tool) and React (library); interviewers often mix them to test you.
+<!-- visual:end -->
 
 ## Complete React Guide — End to End, All Topics With Examples
 

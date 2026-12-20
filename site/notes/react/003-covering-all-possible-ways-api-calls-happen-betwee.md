@@ -2,6 +2,53 @@
 # covering all possible ways API calls happen between a React application and a .NET application
 > From your notes · React · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Every way a React front end talks to a .NET API: CRUD, uploads, real-time and caching. Centralize calls in one configured client instead of calling HTTP in each component.
+
+```mermaid
+flowchart LR
+    R["React component"] --> A["Central api client"]
+    A -->|"REST CRUD"| N[".NET Web API"]
+    A -->|"multipart upload"| N
+    R -->|"WebSocket / SignalR"| S["SignalR hub"]
+    R --> Q["Query cache"]
+    Q --> A
+    N --> DB["Database"]
+    S --> N
+```
+
+### Key points
+- **Axios instance** - one place for baseURL, headers and interceptors.
+- **GET** - fetch in useEffect (or a query library), track loading and error state.
+- **POST/PUT/DELETE** - send JSON bodies, then refresh or update local state.
+- **File upload** - use FormData with multipart/form-data.
+- **Real-time** - SignalR or WebSockets push server events to the client.
+- **Caching** - a query cache library dedupes requests and revalidates.
+- **Error handling** - handle failures with try/catch and show feedback.
+- **CORS** - the .NET API must allow the React origin.
+
+### Quick example
+```ts
+import axios from "axios";
+
+const api = axios.create({ baseURL: "https://localhost:5001/api" });
+
+export async function uploadAvatar(file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await api.post("/profile/avatar", form);
+  return res.data;
+}
+// Output: resolves with the JSON the .NET action returns, e.g. { "url": "/img/1.png" }
+```
+
+> [!TIP]
+> Never let the browser block on unhandled errors: always show loading and error states for every request.
+<!-- visual:end -->
+
 Here is a comprehensive guide covering **all possible ways** API calls happen between a React application and a .NET application, ranging from basic CRUD operations to advanced patterns like File Uploads, Real-time, and Caching.
 
 ---

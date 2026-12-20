@@ -2,6 +2,56 @@
 # React scenarios from (blackbox)
 > From your notes · React · blackbox · updated 4 Apr 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A code-first tour of 18 React scenarios: components, props, hooks (useState, useEffect, custom, useReducer, useMemo, useCallback, refs), Context, Error Boundaries, HOCs, Portals, compound components and a full app. Hooks and state are the heart of it.
+
+```mermaid
+flowchart LR
+    R["React scenarios"] --> C["Components and props"]
+    R --> H["Hooks"]
+    R --> S["State sharing"]
+    R --> P["Patterns"]
+    R --> X["Extras"]
+    H --> H1["useState and useEffect"]
+    H --> H2["useReducer"]
+    H --> H3["useMemo and useCallback"]
+    H --> H4["Refs and custom hooks"]
+    S --> S1["Context API"]
+    P --> P1["HOC"]
+    P --> P2["Compound components"]
+    X --> X1["Portals and Error Boundaries"]
+```
+
+### Key points
+- **Functional components** are the standard; class components remain for Error Boundaries.
+- **PropTypes** give runtime prop checks; in new TypeScript code, types replace them.
+- **useState** state updates replace values; for objects, spread and copy.
+- **useEffect** runs after render; the dependency array controls when, and cleanup prevents leaks.
+- **Custom hooks** extract reusable stateful logic.
+- **useReducer** suits state with many related transitions.
+- **Context** shares values without prop drilling but re-renders all consumers on change.
+- **useMemo / useCallback** keep references stable; use them for measured problems.
+- **Portals** render children elsewhere in the DOM, for modals and tooltips.
+
+### Quick example
+```tsx
+function Counter() {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    document.title = `Clicks: ${count}`;
+  }, [count]);
+  return <button onClick={() => setCount((c) => c + 1)}>{count}</button>;
+}
+// after 3 clicks the button shows 3 and the tab title is "Clicks: 3"
+```
+
+> [!TIP]
+> If asked about Error Boundaries, note that they catch render errors only, not errors in event handlers or async code.
+<!-- visual:end -->
+
 ## Comprehensive React Scenarios with Code Examples
 
 Here's a complete guide covering **all major React scenarios** from beginner to advanced levels:

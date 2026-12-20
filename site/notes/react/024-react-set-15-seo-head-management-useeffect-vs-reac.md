@@ -2,6 +2,57 @@
 # React set 15 - SEO & Head Management: useEffect vs. React Helmet, Third-Party Scripts: Script Tags vs. Scri…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Questions 53 to 56 of the React series, each a basic vs advanced pair: `document.title` in useEffect vs React Helmet or Next.js Head for SEO, blocking script tags vs the Next.js Script component, spinners vs skeleton screens, and nested data vs normalized state. The theme is crawlable pages, non-blocking scripts, stable loading UX and consistent data.
+
+```mermaid
+flowchart LR
+    A["React set 15"] --> Q53["53 SEO head"]
+    A --> Q54["54 Third-party scripts"]
+    A --> Q55["55 Loading UX"]
+    A --> Q56["56 Relational data"]
+    Q53 --> R53["useEffect title to Helmet"]
+    Q54 --> R54["Blocking tag to lazyOnload Script"]
+    Q55 --> R55["Spinner to skeleton"]
+    Q56 --> R56["Nested objects to normalized by id"]
+```
+
+### Key points
+- **useEffect for title**: imperative, client-only, can flash the old title and does not work for server-side rendering, so crawlers may miss it.
+- **Helmet or Next.js Head**: declarative `<title>`, description and Open Graph tags co-located with the UI and SSR friendly.
+- **Script tags in index.html**: a plain `<script>` blocks rendering and hurts Time to Interactive, and loads on every page.
+- **Script component**: `<Script strategy="lazyOnload">` (or Partytown) loads scripts when idle and only on the routes that need them.
+- **Spinners**: a generic spinner causes layout shift and feels slow.
+- **Skeleton screens**: gray placeholders mimicking the real layout keep it stable and make waiting feel shorter, reducing rage clicks.
+- **Nested data**: an author duplicated inside each post must be updated in every copy, risking desync.
+- **Normalization**: store posts and authors in separate id-keyed maps with posts holding `authorId`; this is the basis of Redux and React Query caching.
+
+### Quick example
+```tsx
+import { Helmet } from "react-helmet-async";
+
+function BlogPost({ title, description }: { title: string; description: string }) {
+  return (
+    <>
+      <Helmet>
+        <title>{title} | My Blog</title>
+        <meta name="description" content={description} />
+        <meta property="og:title" content={title} />
+      </Helmet>
+      <h1>{title}</h1>
+    </>
+  );
+}
+// Output: head contains <title>Intro | My Blog</title> for title "Intro", also in SSR HTML
+```
+
+> [!TIP]
+> For SEO questions, point out that client-only rendering is risky and that SSR or static generation gives crawlers real HTML; React 19 can also render title and meta tags natively.
+<!-- visual:end -->
+
 Here are four more advanced comparisons focusing on **SEO Management, Script Loading, Loading UX, and Data Architecture**.
 
 ---

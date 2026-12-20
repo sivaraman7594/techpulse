@@ -2,6 +2,58 @@
 # React set 5 - Code Reusability: Higher-Order Components (HOCs) vs. Custom Hooks, Testing: Implementation vs…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Questions 13 to 16 of the React series, each a basic vs advanced pair: HOCs vs custom hooks (code reuse), implementation vs behavior testing, loading states vs optimistic UI, and manual spread vs Immer for nested state. The theme is simplification: flat hooks, tests that survive refactors, instant-feeling UI and readable immutable updates.
+
+```mermaid
+flowchart LR
+    A["React set 5"] --> Q13["13 Reuse"]
+    A --> Q14["14 Testing"]
+    A --> Q15["15 Network UX"]
+    A --> Q16["16 State updates"]
+    Q13 --> B13["HOC wrapper hell"] --> A13["Custom hook, flat"]
+    Q14 --> B14["Test internal state"] --> A14["Test visible behavior"]
+    Q15 --> B15["Spinner then update"] --> A15["Optimistic with rollback"]
+    Q16 --> B16["Nested spread"] --> A16["Immer produce"]
+```
+
+### Key points
+- **HOC vs custom hook**: a HOC wraps a component (`withRouter(withAuth(C))`), causing deep nesting and prop collisions; a hook like `useWindowSize` keeps the tree flat and the data source explicit.
+- **Behavior testing**: React Testing Library queries what the user sees (`getByText`) and clicks like a user, so renaming state does not break the test.
+- **Implementation testing**: Enzyme-style `wrapper.state('count')` or `setState` is brittle and fails on refactors.
+- **Loading state (pessimistic)**: `setLoading(true)`, await the server, then update; safe but feels slow.
+- **Optimistic UI**: update immediately, send the request in the background, and revert in `catch`; it often removes the need for spinners.
+- **Spread syntax**: every nested level needs `...prev.user.details`, which is verbose and error-prone.
+- **Immer**: `produce(draft => { draft.user.details.address.street = x })` looks like mutation but yields immutable state; it is the standard in Redux Toolkit.
+
+### Quick example
+```tsx
+import { useState, useEffect } from "react";
+
+// Custom hook replaces the withWindowSize HOC
+function useWindowSize() {
+  const [width, setWidth] = useState(window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  return width;
+}
+
+function MyComponent() {
+  const width = useWindowSize();      // explicit, no wrapper
+  return <div>Width: {width}</div>;   // Width: 1280
+}
+```
+
+> [!TIP]
+> Say that good tests survive refactors: if renaming a state variable breaks a test, it is testing implementation. For reuse, prefer a custom hook over a HOC.
+<!-- visual:end -->
+
 Here are four more critical topics where advanced patterns significantly reduce complexity and improve the developer experience.
 
 ---

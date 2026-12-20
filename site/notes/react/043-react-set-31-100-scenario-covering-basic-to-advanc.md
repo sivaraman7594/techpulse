@@ -2,6 +2,62 @@
 # React Set 31 - 100 scenario --- covering basic to advanced implementations, security, scalability, and real…
 > From your notes · React · updated 17 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> 100 scenario questions in eight sections: auth and tokens, API handling, security, performance, state and hooks, routing, error handling and testing/architecture. Memorize the pattern: access token in memory, refresh token in an httpOnly cookie.
+
+```mermaid
+flowchart LR
+    Q["100 scenarios"] --> A["1 Auth and tokens Q1-15"]
+    Q --> B["2 API calls Q16-30"]
+    Q --> C["3 Security Q31-45"]
+    Q --> D["4 Performance Q46-60"]
+    Q --> E["5 State and hooks Q61-80"]
+    Q --> F["6 Routing Q81-85"]
+    Q --> G["7 Errors and UX Q86-95"]
+    Q --> H["8 Testing Q96-100"]
+```
+
+```mermaid
+sequenceDiagram
+    participant App as React app
+    participant API as Server
+    App->>API: GET /refresh-token (cookie)
+    API-->>App: new access token
+    App->>App: keep token in memory
+    App->>API: requests with Bearer token
+```
+
+### Key points
+- **Token storage:** refresh token in httpOnly Secure SameSite cookie; access token in memory.
+- **Persisting login:** on app load call the refresh endpoint to restore the session.
+- **API layer:** central axios or fetch wrapper with interceptors, retries and cancellation.
+- **Security:** avoid `dangerouslySetInnerHTML`, validate inputs, use a Content Security Policy.
+- **Performance:** memoization, code splitting, virtualization, debouncing.
+- **State:** local state first, Context for shared UI state, a store or query cache for server data.
+- **Routing:** protected routes, redirects, lazy routes.
+- **Errors:** Error Boundaries plus user-friendly fallbacks.
+- **Testing:** React Testing Library for behavior, mock the network.
+
+### Quick example
+```tsx
+const AuthProvider = ({ children }) => {
+  const [token, setToken] = useState(null);
+  useEffect(() => {
+    axios.post("/refresh-token")
+      .then((r) => setToken(r.data.accessToken))
+      .catch(() => setToken(null)); // not logged in
+  }, []);
+  return <AuthContext.Provider value={token}>{children}</AuthContext.Provider>;
+};
+```
+
+> [!TIP]
+> Do not just say "use localStorage for tokens"; give the XSS trade-off and the cookie alternative.
+<!-- visual:end -->
+
 Here is a comprehensive list of 100 scenario-based React interview questions and answers, categorized by topic, covering basic to advanced implementations, security, scalability, and real-time scenarios.
 
 ---

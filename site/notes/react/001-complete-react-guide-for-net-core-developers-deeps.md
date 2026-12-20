@@ -1,6 +1,58 @@
 <!-- part: Complete guides -->
 # Complete React Guide for .NET Core Developers (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A tour of React for developers coming from .NET Core: components, state, hooks, API calls, routing, forms, testing and deployment. The key idea is that the UI is a function of state, and data flows one way from parent to child.
+
+```mermaid
+flowchart LR
+    A["React app"] --> B["Components + props"]
+    A --> C["State + hooks"]
+    A --> D["Routing + forms"]
+    C --> E["HTTP client"]
+    E --> F[".NET Core Web API"]
+    F --> G["Database"]
+    A --> H["Test + build + deploy"]
+```
+
+### Key points
+- **Component** - a reusable UI piece; closest .NET analogy is a Razor or Blazor component.
+- **JSX** - HTML-like syntax inside JavaScript, compiled to function calls.
+- **Props** - read-only inputs passed from parent to child.
+- **State** - data owned by a component; changing it triggers a re-render.
+- **Hooks** - functions such as useState and useEffect that add state and side effects to function components.
+- **HTTP client** - call the .NET API with fetch or axios, usually from a central api module.
+- **Routing** - React Router maps URLs to components without full page loads.
+- **Controlled forms** - input values live in state, so React is the single source of truth.
+- **Performance** - memoization, code splitting and stable keys avoid needless re-renders.
+
+### Quick example
+```tsx
+import { useEffect, useState } from "react";
+
+type Product = { id: number; name: string };
+
+export function ProductList() {
+  const [items, setItems] = useState<Product[]>([]);
+
+  useEffect(() => {
+    fetch("/api/products")            // ASP.NET Core endpoint
+      .then(r => r.json())
+      .then(setItems);
+  }, []);                             // run once after first render
+
+  return <ul>{items.map(p => <li key={p.id}>{p.name}</li>)}</ul>;
+}
+// Output: a bulleted list of product names once the API responds
+```
+
+> [!TIP]
+> Interviewers like to hear that state is immutable: never change state directly, always call the setter with a new value.
+<!-- visual:end -->
 
 ## Complete React Guide for .NET Core Developers
 

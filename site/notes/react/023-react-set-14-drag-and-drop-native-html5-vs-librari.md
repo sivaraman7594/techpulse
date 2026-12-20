@@ -2,6 +2,62 @@
 # React set 14 - Drag and Drop: Native HTML5 vs. Libraries (dnd-kit), Notification System: Component State vs…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Questions 49 to 52 of the React series, each a basic vs advanced pair: native HTML5 drag and drop vs dnd-kit, toast notifications via prop drilling vs a global event bus, an inline clipboard call vs a useCopyToClipboard hook, and client-side fetching vs React Server Components and Server Actions. The theme is wrapping fragile browser APIs and plumbing in libraries or hooks.
+
+```mermaid
+flowchart LR
+    A["React set 14"] --> Q49["49 Drag and drop"]
+    A --> Q50["50 Notifications"]
+    A --> Q51["51 Clipboard"]
+    A --> Q52["52 Backend access"]
+    Q49 --> R49["Native events to dnd-kit"]
+    Q50 --> R50["Prop drilling to toast event bus"]
+    Q51 --> R51["Inline call to custom hook"]
+    Q52 --> R52["useEffect fetch to Server Components"]
+```
+
+### Key points
+- **Native HTML5 drag and drop**: manual `onDragStart`, `onDragOver` and `onDrop` with coordinate math; poor on touch screens, hard to animate and not accessible.
+- **dnd-kit**: declarative `DndContext` with collision detection, touch support and screen reader and keyboard accessibility; you just handle the intent in `onDragEnd`.
+- **Toast with local state**: the `showToast` setter must be drilled through many layers of props.
+- **Toast event bus**: a singleton `toast.show(msg)` with subscribe and unsubscribe, plus one `ToastContainer` at the root; callable from deep components or API interceptors.
+- **Inline clipboard call**: `navigator.clipboard.writeText` with no error handling or feedback risks unhandled rejections (needs HTTPS and permission).
+- **useCopyToClipboard**: a hook with try/catch, a `copied` or `error` status and an automatic reset timeout, so every copy button behaves the same.
+- **Client-side fetching**: JS loads, hydrates, then fetches, creating a waterfall and a spinner.
+- **Server Components and Server Actions**: the server queries data before sending HTML, keeps secrets off the client and removes hand-written API routes; they need a framework such as Next.js.
+
+### Quick example
+```tsx
+import { DndContext, useDraggable, useDroppable } from "@dnd-kit/core";
+
+function Item() {
+  const { setNodeRef, listeners, attributes } = useDraggable({ id: "item-1" });
+  return <div ref={setNodeRef} {...listeners} {...attributes}>Item 1</div>;
+}
+
+function Zone() {
+  const { setNodeRef, isOver } = useDroppable({ id: "list" });
+  return <div ref={setNodeRef}>{isOver ? "Release to drop" : "Drop here"}</div>;
+}
+
+export function Board() {
+  return (
+    <DndContext onDragEnd={e => console.log(e.active.id, "->", e.over?.id)}>
+      <Item /><Zone />
+    </DndContext>
+  );
+}
+// Output after dropping: item-1 -> list
+```
+
+> [!TIP]
+> Name the trade-off: libraries like dnd-kit buy touch and accessibility support, and server actions and RSC need a framework such as Next.js because plain Vite apps are client-only.
+<!-- visual:end -->
+
 Here are four more advanced comparisons focusing on **Complex UI interactions, Global State Architecture, Utility Abstractions, and Modern Backend Integration**.
 
 ---

@@ -2,6 +2,51 @@
 # React set 7 - UI Responsiveness: Blocking Updates vs. Concurrency (useTransition), Architecture: Monolith v…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Four topics: concurrency with useTransition, container versus presentational split, component maps instead of switch statements, and a custom hook for localStorage. Keep urgent updates (typing) separate from slow ones (filtering).
+
+```mermaid
+flowchart LR
+    A["Keystroke"] --> B["Urgent: update input"]
+    A --> C["startTransition"]
+    C --> D["Non-urgent: filter big list"]
+    D -.->|"interrupted by newer input"| C
+```
+
+### Key points
+- **useTransition** - marks an update as low priority so the UI stays responsive.
+- **isPending** - flag for showing a loading hint during the transition.
+- **Container/presentational** - separate data logic from pure display; today hooks often replace containers.
+- **Component map** - object lookup from type to component replaces long switch blocks.
+- **useLocalStorage** - custom hook syncing state with storage.
+- **SSR caution** - guard window access when rendering on a server.
+
+### Quick example
+```tsx
+import { useState, useTransition } from "react";
+
+function Search({ items }: { items: string[] }) {
+  const [query, setQuery] = useState("");
+  const [list, setList] = useState(items);
+  const [isPending, startTransition] = useTransition();
+
+  const onChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const text = e.target.value;
+    setQuery(text);                                   // urgent
+    startTransition(() => setList(items.filter(i => i.includes(text))));
+  };
+  return <input value={query} onChange={onChange} />;
+}
+// Output: input stays smooth while the large list filters in the background
+```
+
+> [!TIP]
+> useTransition does not make code faster; it only lets React prioritize and interrupt the slow update.
+<!-- visual:end -->
+
 Here are four more advanced comparisons focusing on modern React features, architectural separation, and rendering patterns.
 
 ---

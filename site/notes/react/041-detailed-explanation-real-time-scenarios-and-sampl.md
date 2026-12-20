@@ -2,6 +2,53 @@
 # detailed explanation, real-time scenarios, and sample code for the remaining specific topics that require d…
 > From your notes · React · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Detailed explanations with real-time scenarios and sample code across React fundamentals, hooks, forms, data fetching, state, performance, routing, security, testing and architecture. Start with how JSX becomes elements and how state drives re-renders.
+
+```mermaid
+flowchart LR
+    T["Topic map"] --> F["Fundamentals"]
+    T --> H["Hooks"]
+    T --> FV["Forms and validation"]
+    T --> API["API and data fetching"]
+    T --> ST["State management"]
+    T --> PF["Performance"]
+    T --> RT["Routing"]
+    T --> SC["Security"]
+    T --> TS["Testing"]
+    T --> AR["Architect level"]
+```
+
+```mermaid
+flowchart LR
+    J["JSX"] --> C["createElement call"] --> E["React element object"] --> V["Virtual DOM tree"] --> D["Real DOM update"]
+```
+
+### Key points
+- **JSX** is syntax sugar for element-creating calls; the compiler (Babel, SWC, esbuild) converts it.
+- **Fragments** group children without adding DOM nodes.
+- **Hooks** must be called at the top level, in the same order every render.
+- **Forms:** controlled inputs keep state in React; uncontrolled read from the DOM via refs.
+- **Data fetching:** handle loading, error and cancellation, or use a query library.
+- **Performance:** measure first; use memoization, code splitting and virtualization where it matters.
+- **Security:** React escapes text by default; `dangerouslySetInnerHTML` needs sanitization.
+- **Testing:** test behavior with React Testing Library, not implementation details.
+
+### Quick example
+```tsx
+const el = <h1 className="greeting">Hello</h1>;
+// compiles to the equivalent of:
+// createElement("h1", { className: "greeting" }, "Hello")
+// result: { type: "h1", props: { className: "greeting", children: "Hello" } }
+```
+
+> [!TIP]
+> Explain that a React element is just a plain object describing the UI; React then reconciles it with the previous tree.
+<!-- visual:end -->
+
 Here is the detailed explanation, real-time scenarios, and sample code for the remaining critical topics.
 
 ---

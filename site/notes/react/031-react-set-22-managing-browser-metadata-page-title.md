@@ -2,6 +2,51 @@
 # React set 22 - Managing Browser Metadata (Page Title), Clipboard Interaction (Copy to Clipboard), Dynamic F…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five browser-integration topics: page title, clipboard, dynamic field arrays, drag and drop, and third-party scripts. Each wraps an imperative browser API in a clean React pattern.
+
+```mermaid
+flowchart LR
+    S["Set 22"] --> T["16 Page title"]
+    S --> C["17 Clipboard"]
+    S --> F["18 Field arrays"]
+    S --> D["19 Drag and drop"]
+    S --> X["20 Third-party scripts"]
+    T --> T1["useEffect sets document.title"]
+    C --> C1["navigator.clipboard async API"]
+    F --> F1["Array state with stable ids"]
+    D --> D1["HTML5 events or a library"]
+    X --> X1["Load once, clean up"]
+```
+
+### Key points
+- **Page title:** set `document.title` in an effect, or use a head manager for per-route titles.
+- **Clipboard:** `navigator.clipboard.writeText` is async and needs a secure context (HTTPS) and a user gesture.
+- **Field arrays:** give each row a stable id as `key`, never the index.
+- **Drag and drop:** native HTML5 works for simple cases; libraries add accessibility and touch support.
+- **Third-party scripts:** inject once, guard against duplicates, and remove or ignore on unmount.
+- **Feedback:** show a short "Copied" state and reset it with a timer.
+
+### Quick example
+```tsx
+function CopyButton({ text }) {
+  const [ok, setOk] = useState(false);
+  const copy = async () => {
+    await navigator.clipboard.writeText(text);
+    setOk(true);
+    setTimeout(() => setOk(false), 1500);
+  };
+  return <button onClick={copy}>{ok ? "Copied" : "Copy"}</button>;
+}
+```
+
+> [!TIP]
+> Mention that the Clipboard API can reject (permissions or insecure context), so wrap it in try/catch.
+<!-- visual:end -->
+
 Here are five more topics comparing **Basic**, **Moderate**, and **Advanced** implementations, focusing on browser integration, dynamic data, and third-party libraries.
 
 ---

@@ -2,6 +2,49 @@
 # comprehensive list of React interview questions.
 > From your notes · React · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> React interview questions with answers and real-world analogies, from basics to advanced. The key idea to repeat: React re-renders from state changes and updates only the parts of the DOM that differ.
+
+```mermaid
+flowchart TD
+    A["State change"] --> B["New virtual DOM tree"]
+    B --> C["Diffing"]
+    C --> D["Reconciliation"]
+    D --> E["Real DOM patched"]
+```
+
+### Key points
+- **React** - a UI library for single-page apps built from components.
+- **Virtual DOM** - cheap JS copy of the DOM used to compute minimal updates.
+- **Functional vs class** - functions use hooks, classes use lifecycle methods.
+- **Props vs state** - props are read-only from the parent, state is owned and mutable via setters.
+- **JSX** - cannot run in the browser directly; it must be compiled.
+- **Single root** - return one element or a Fragment.
+- **Analogy** - think of the stadium seating chart: change one seat, not the whole chart.
+
+### Quick example
+```tsx
+function UserCard({ username }: { username: string }) {
+  const [following, setFollowing] = useState(false);
+  return (
+    <div>
+      <h3>{username}</h3>
+      <button onClick={() => setFollowing(!following)}>
+        {following ? "Following" : "Follow"}
+      </button>
+    </div>
+  );
+}
+// Output: button label toggles between Follow and Following
+```
+
+> [!TIP]
+> Use a concrete analogy plus a small code sample; it shows you understand the concept rather than memorized it.
+<!-- visual:end -->
+
 Here are detailed answers and real-time examples for the comprehensive list of React interview questions.
 
 ---

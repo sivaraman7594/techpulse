@@ -2,6 +2,56 @@
 # React Full set 1 - Components & JSX, Props, State, Conditional Rendering, Lists and Keys, Side Effects (use…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Fifteen React building blocks, from components, props and state to context, reducers, memoization, error boundaries and lazy loading. The key idea: data flows down as props, and state changes drive re-renders.
+
+```mermaid
+flowchart LR
+    A["Components + JSX"] --> B["Props (down)"]
+    A --> C["State (useState)"]
+    C --> D["Effects (useEffect)"]
+    C --> E["Context / useReducer"]
+    A --> F["Lists + keys"]
+    A --> G["Performance"]
+    G --> H["useMemo, useCallback, memo"]
+    A --> I["Error boundaries + lazy loading"]
+```
+
+### Key points
+- **Props** - read-only data passed from parent to child.
+- **useState** - local state; the setter schedules a re-render.
+- **Conditional rendering** - use ternary or && inside JSX.
+- **Keys** - unique stable ids for list items.
+- **useEffect** - side effects after render; the dependency array controls when it runs.
+- **useRef** - mutable value or DOM handle that does not cause re-render.
+- **Context** - avoids prop drilling for shared values.
+- **useReducer** - centralizes complex state transitions.
+- **memo / useMemo / useCallback** - skip needless work when inputs are unchanged.
+- **Error boundary** - catches render errors in its subtree and shows a fallback.
+- **lazy + Suspense** - load code only when needed.
+
+### Quick example
+```tsx
+import { useState, useEffect } from "react";
+
+function Timer() {
+  const [sec, setSec] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setSec(s => s + 1), 1000);
+    return () => clearInterval(id);   // cleanup on unmount
+  }, []);
+  return <p>Elapsed: {sec}s</p>;
+}
+// Output: "Elapsed: 0s", then 1s, 2s ... counting up each second
+```
+
+> [!TIP]
+> Always return a cleanup function from effects that start timers or subscriptions, or you leak resources.
+<!-- visual:end -->
+
 This is a comprehensive guide designed to take you from the foundational building blocks of React to advanced architectural patterns used in production applications. We will cover the "What", "Why", and "How" for each concept, accompanied by real-world scenarios and code examples.
 
 ---

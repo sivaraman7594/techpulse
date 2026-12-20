@@ -2,6 +2,45 @@
 # React set 29 - Unsaved Changes Guard (Router Blocking), Idle Session Timeout, Adaptive Network Loading, PWA…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five topics: unsaved-changes guard, idle session timeout, adaptive network loading, PWA install prompt and rich clipboard data. Each hooks into a browser or router event and must unsubscribe cleanly.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active
+    Active --> Active: user activity resets timer
+    Active --> Warning: idle threshold reached
+    Warning --> Active: user clicks stay
+    Warning --> LoggedOut: countdown ends
+    LoggedOut --> [*]
+```
+
+### Key points
+- **Unsaved guard:** use the router's blocker for in-app navigation plus `beforeunload` for tab close or refresh.
+- **Idle timeout:** reset a timer on mousemove, keydown and click; warn before logging out.
+- **Adaptive loading:** read `navigator.connection` where supported (not in every browser) to serve lighter assets.
+- **PWA install:** capture `beforeinstallprompt`, store the event, and call `prompt()` from a button (Chromium browsers).
+- **Rich clipboard:** read and write multiple MIME types with `ClipboardItem`.
+- **Server still decides:** a client timeout is UX; session expiry must be enforced on the server.
+
+### Quick example
+```tsx
+useEffect(() => {
+  if (!dirty) return;
+  const h = (e) => { e.preventDefault(); e.returnValue = ""; };
+  window.addEventListener("beforeunload", h);
+  return () => window.removeEventListener("beforeunload", h);
+}, [dirty]);
+// with dirty = true, closing the tab shows the browser confirmation
+```
+
+> [!TIP]
+> Browsers ignore custom text in `beforeunload`; do not promise a custom message.
+<!-- visual:end -->
+
 Here are five more topics comparing **Basic**, **Moderate**, and **Advanced** implementations, focusing on **Router Guards, Security, Performance Optimization, and PWA features**.
 
 ---

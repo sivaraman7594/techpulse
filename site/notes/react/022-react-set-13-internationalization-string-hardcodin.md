@@ -2,6 +2,46 @@
 # React set 13 - Internationalization: String Hardcoding vs. i18n Frameworks, Date Logic: Native Date vs. Abs…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Four topics: i18n frameworks instead of hardcoded strings, date libraries instead of raw Date, Web Workers for heavy computation, and a validated config singleton. Keep text, time and settings out of component logic.
+
+```mermaid
+flowchart LR
+    A["Component calls t(key)"] --> B["i18n library"]
+    C["Language JSON files"] --> B
+    D["User locale"] --> B
+    B --> E["Translated text"]
+    F["Heavy task"] --> G["Web Worker"]
+    G --> H["Result via postMessage"]
+```
+
+### Key points
+- **i18n keys** - components reference keys; each language is a JSON file.
+- **Adding a language** - add a file, not a new codebase.
+- **Intl / date libraries** - correct locale formatting and time zones; Intl is built in, date-fns and Day.js help with arithmetic.
+- **Web Worker** - runs heavy work off the main thread so the UI stays responsive.
+- **Config singleton** - read and validate env vars once at startup, fail fast if missing.
+- **Vite env vars** - client variables need the VITE_ prefix and are public.
+
+### Quick example
+```tsx
+import { useTranslation } from "react-i18next";
+
+function Welcome({ userName }: { userName: string }) {
+  const { t } = useTranslation();
+  return <h1>{t("welcome", { name: userName })}</h1>;
+}
+// en.json: { "welcome": "Welcome back, {{name}}!" }
+// Output: "Welcome back, Asha!" (or the translated text for the active language)
+```
+
+> [!TIP]
+> Never put secrets in front-end env vars; anything bundled into client code is visible to users.
+<!-- visual:end -->
+
 Here are four more advanced comparisons focusing on **Internationalization, Date Handling, Performance Offloading, and Configuration Management**.
 
 ---

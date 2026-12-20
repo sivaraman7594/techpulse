@@ -1,6 +1,51 @@
 <!-- part: Complete guides -->
 # React — Complete Guide With Full Explanations (Not Just Syntax) (Claude)
-> From your notes · Claude · Claude · updated 2 Aug 2026
+> From your notes · Claude · updated 2 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A why-first guide to React: for each topic it explains what it is, the problem it solves and the pitfall. The core idea is that the UI is a function of state, so you describe the UI and React works out the DOM changes.
+
+```mermaid
+flowchart LR
+    S["State / props"] --> R["Render function (JSX)"]
+    R --> V["New element tree"]
+    V --> D["Diff vs previous tree"]
+    D --> U["Minimal DOM updates"]
+    U --> E["User event"]
+    E --> S
+```
+
+### Key points
+- **Library, not framework** - React handles UI only; routing, global state and data fetching are separate choices.
+- **UI = f(state)** - describe what the UI should look like, not how to mutate the DOM.
+- **JSX** - HTML-like syntax that compiles to createElement calls.
+- **className** - used instead of class because class is a JavaScript keyword.
+- **Single root / Fragment** - a component returns one value; a fragment avoids an extra DOM div.
+- **Hooks replaced classes** - they share stateful logic without HOCs, render props or this binding.
+- **Separate effects** - one useEffect per concern instead of one mixed lifecycle method.
+
+### Quick example
+```tsx
+import { useState } from "react";
+
+function Greeting() {
+  const [name, setName] = useState("Raj");
+  return (
+    <>
+      <h1>Hello, {name}!</h1>
+      <input value={name} onChange={e => setName(e.target.value)} />
+    </>
+  );
+}
+// Output: typing in the input updates the heading instantly
+```
+
+> [!TIP]
+> When asked why hooks exist, answer with logic reuse and grouping related code, not just "classes are old".
+<!-- visual:end -->
 
 ## React — Complete Guide With Full Explanations (Not Just Syntax)
 

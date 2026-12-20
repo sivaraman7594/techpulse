@@ -2,6 +2,49 @@
 # React set 18 - Deep Object Access: "Pyramid of AND" vs. Optional Chaining, Default Values: OR Operator vs.…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five basic-vs-moderate comparisons that replace verbose or fragile code with a safer language or React feature. The big one: use `?.` and `??` instead of `&&` chains and `||` defaults.
+
+```mermaid
+flowchart LR
+    A["Set 18 topics"] --> B["66 Deep access"]
+    A --> C["67 Default values"]
+    A --> D["68 CSS scoping"]
+    A --> E["69 State shape"]
+    A --> F["70 Component config"]
+    B --> B1["&& pyramid to ?."]
+    C --> C1["|| to ??"]
+    D --> D1["Inline to CSS Modules"]
+    E --> E1["Many states to one object"]
+    F --> F1["Hardcoding to config object"]
+```
+
+### Key points
+- **Optional chaining `?.`** stops at null or undefined and returns undefined instead of throwing.
+- **Nullish coalescing `??`** falls back only for null or undefined, so `0` and `""` survive.
+- **`||` default** replaces every falsy value, which silently turns a count of 0 into the default.
+- **CSS Modules** scope class names per file, avoiding global collisions that plain CSS causes.
+- **Inline styles** cannot express hover, media queries or pseudo-classes.
+- **Grouped object state** keeps related fields together; update immutably with spread.
+- **Configuration objects** drive repeated UI (menus, tabs, fields) from data instead of copy-pasted JSX.
+- **Pattern** across the set: move complexity out of JSX and into data or language features.
+
+### Quick example
+```tsx
+const user = { address: null, cart: { count: 0 } };
+
+const city = user?.address?.city ?? "Unknown"; // "Unknown" (no crash)
+const a = user.cart.count || 10;               // 10  (bug: 0 is falsy)
+const b = user.cart.count ?? 10;               // 0   (correct)
+```
+
+> [!TIP]
+> Interviewers love the `||` vs `??` trap: say that `??` is right whenever 0, false or an empty string are valid values.
+<!-- visual:end -->
+
 Here are five more comparisons focusing on **Syntax Sugar, Logic Safety, State Organization, Styling Scoping, and Component Patterns**.
 
 ---

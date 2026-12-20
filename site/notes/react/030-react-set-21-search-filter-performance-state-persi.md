@@ -2,6 +2,52 @@
 # React set 21 - Search & Filter Performance, State Persistence, Input Validation, Responsive Layouts, Asset…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five topics: search/filter performance, state persistence, input validation, responsive layouts and asset/image handling. Each moves from a naive version to a debounced, persisted, schema-driven or optimized one.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant I as Input
+    participant D as Debounce
+    participant A as API
+    U->>I: types "rea"
+    I->>D: value changes
+    U->>I: types "react"
+    D-->>D: timer reset
+    D->>A: one request after pause
+    A-->>I: results
+```
+
+### Key points
+- **Debouncing** waits for a typing pause before searching, cutting requests.
+- **useMemo** caches filtered results so unrelated renders do not refilter big lists.
+- **useDeferredValue / transitions** keep typing responsive while heavy filtering catches up.
+- **State persistence** uses localStorage or the URL so state survives refresh; read it lazily in `useState`.
+- **Validation** progresses from manual checks to schema validation (for example Zod).
+- **Responsive layouts** prefer CSS media queries; use a hook only when JS behavior must change.
+- **Images** need explicit width/height, lazy loading and modern formats to avoid layout shift.
+
+### Quick example
+```tsx
+function useDebounce(value, ms = 300) {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
+}
+// typing "react" quickly -> debounced value updates once, 300ms after the last key
+```
+
+> [!TIP]
+> Mention cleanup of the timer: without it, stale timers fire and cause race conditions.
+<!-- visual:end -->
+
 Here are five more topics comparing **Basic**, **Moderate**, and **Advanced** implementations, focusing on user experience, data persistence, and architectural patterns.
 
 ---

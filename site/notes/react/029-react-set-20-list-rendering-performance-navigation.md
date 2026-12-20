@@ -2,6 +2,44 @@
 # React set 20 - List Rendering & Performance, Navigation & Routing, Network Layer Architecture, Error Handli…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five basic/moderate/advanced topics: list rendering, routing, network layer, error handling and lifecycle subscriptions. The recurring idea is isolating work so one change does not cause everything to redo.
+
+```mermaid
+flowchart TD
+    P["Parent re-renders"] --> L["List component"]
+    L --> M{"Item wrapped in React.memo?"}
+    M -->|"No"| R["Every item re-renders"]
+    M -->|"Yes, props same"| S["Item skipped"]
+    M -->|"Yes, props changed"| U["Only that item renders"]
+```
+
+### Key points
+- **List rendering:** map in render, then extract an item component, then `React.memo` to skip unchanged items.
+- **Navigation:** plain anchors reload the page; a router gives client-side navigation, and route-level code splitting is the advanced step.
+- **Network layer:** scattered `fetch` calls, then an API module, then a shared client with interceptors or a query library.
+- **Error handling:** try/catch per call, then error state in UI, then Error Boundaries plus global handling.
+- **Subscriptions:** always return a cleanup function from `useEffect` to avoid leaks.
+- **Stable keys:** use ids, not array indexes, so memoization and reordering work.
+
+### Quick example
+```tsx
+const Item = React.memo(({ user, selected }) => <li>{user.name}</li>);
+// Parent re-renders because selectedId changed:
+// only the two items whose `selected` prop changed re-render.
+useEffect(() => {
+  const id = setInterval(tick, 1000);
+  return () => clearInterval(id); // cleanup on unmount
+}, []);
+```
+
+> [!TIP]
+> `React.memo` only helps if props are referentially stable; pair it with `useCallback` or `useMemo` for function and object props.
+<!-- visual:end -->
+
 Here are five more topics comparing **Basic**, **Moderate**, and **Advanced** implementations, focusing on performance, architecture, and reliability.
 
 ---

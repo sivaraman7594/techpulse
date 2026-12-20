@@ -2,6 +2,44 @@
 # most critical and frequently asked questions
 > From your notes · React · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> The most critical React interview questions, each with an explanation, a real-time scenario and sample code. Start with the virtual DOM, props versus state and keys.
+
+```mermaid
+flowchart LR
+    A["Critical questions"] --> B["Fundamentals"]
+    B --> C["Virtual DOM + reconciliation"]
+    B --> D["Props vs state"]
+    B --> E["Keys in lists"]
+    A --> F["Hooks"]
+    A --> G["Performance + state management"]
+```
+
+### Key points
+- **Virtual DOM** - a new tree is built on state change, diffed, then the real DOM is patched.
+- **Props** - immutable inputs from the parent.
+- **State** - mutable internal data that triggers re-render.
+- **Keys** - stable unique ids; avoid array index when items can move or be deleted.
+- **Index keys bug** - deleting a middle item can leave stale input text on the wrong row.
+- **Scenario answers** - interviewers want a real-world case, not only a definition.
+
+### Quick example
+```tsx
+// Bad: index as key breaks identity when the list changes
+items.map((item, index) => <li key={index}>{item.name}</li>);
+
+// Good: stable unique id
+items.map(item => <li key={item.id}>{item.name}</li>);
+// Output: with id keys, deleting one row removes only that row's DOM node
+```
+
+> [!TIP]
+> Mention that index keys are fine only for static lists that never reorder or change.
+<!-- visual:end -->
+
 Due to the extensive list of questions (over 100+), providing a detailed explanation, real-time scenario, and code sample for every single one in a single response would be too long. I have curated the **most critical and frequently asked questions** from each section, providing the deep dive you requested.
 
 ---

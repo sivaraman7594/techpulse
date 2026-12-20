@@ -2,6 +2,48 @@
 # React set 23 - Modal & Overlay Management, Real-Time Data Connections, Animation & Transitions, Code Splitt…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five topics: modals and overlays, real-time connections, animation, code splitting and file uploads. The shared theme is managing resources with a lifecycle (open/close, connect/disconnect, load/unload).
+
+```mermaid
+stateDiagram-v2
+    [*] --> Connecting
+    Connecting --> Open: socket opened
+    Open --> Open: message received
+    Open --> Reconnecting: connection lost
+    Reconnecting --> Open: retry succeeded
+    Open --> Closed: component unmounts
+    Closed --> [*]
+```
+
+### Key points
+- **Modals** should use a portal, trap focus, close on Escape and lock background scroll.
+- **Real-time:** open the WebSocket or SSE connection in an effect and close it in cleanup.
+- **Reconnect** with backoff so a flaky network does not flood the server.
+- **Animation:** prefer CSS transitions and transform/opacity; use an animation library for mount/unmount.
+- **Code splitting:** `React.lazy` plus `Suspense` loads a component only when needed.
+- **File uploads:** validate type and size, show progress, and consider presigned URLs for large files.
+
+### Quick example
+```tsx
+const Chart = React.lazy(() => import("./Chart"));
+
+function Page() {
+  return (
+    <Suspense fallback={<p>Loading...</p>}>
+      <Chart />   {/* chunk downloads on first render */}
+    </Suspense>
+  );
+}
+```
+
+> [!TIP]
+> Always show cleanup: a missing socket close in the effect return is the classic leak.
+<!-- visual:end -->
+
 Here are five more topics comparing **Basic**, **Moderate**, and **Advanced** implementations, focusing on UI infrastructure, real-time data, and user experience.
 
 ---

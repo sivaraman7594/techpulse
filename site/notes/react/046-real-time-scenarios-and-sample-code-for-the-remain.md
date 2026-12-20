@@ -2,6 +2,63 @@
 # real-time scenarios, and sample code for the remaining critical topics.
 > From your notes · React · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Explanations, real-time scenarios and sample code for the remaining critical React topics, from fundamentals and hooks through performance, security, testing and architect-level questions. Understand re-rendering and effect timing first.
+
+```mermaid
+flowchart LR
+    T["Topic map"] --> F["Fundamentals"]
+    T --> H["Hooks"]
+    T --> FV["Forms"]
+    T --> API["Data fetching"]
+    T --> ST["State"]
+    T --> PF["Performance"]
+    T --> RT["Routing"]
+    T --> SC["Security"]
+    T --> TS["Testing"]
+    T --> AR["Architect level"]
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Mount
+    Mount --> Render: first render
+    Render --> Effect: after paint
+    Effect --> Render: state or props change
+    Effect --> Cleanup: deps change or unmount
+    Cleanup --> Effect: deps changed
+    Cleanup --> [*]: unmount
+```
+
+### Key points
+- **JSX** compiles to element-creating calls producing plain objects.
+- **Fragments** avoid extra wrapper nodes (important for valid HTML such as `dl`).
+- **Hooks rules:** call at top level, only in components or custom hooks.
+- **Effects** run after render; always return cleanup for subscriptions and timers.
+- **Controlled forms** keep value in state; validate on submit and blur.
+- **State:** lift state up, then Context, then a dedicated store when needed.
+- **Performance:** profile, then memoize or split code.
+- **Security:** avoid unsanitized HTML, keep tokens out of JS-readable storage.
+
+### Quick example
+```tsx
+function Timer() {
+  const [s, setS] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setS((x) => x + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <p>{s}s</p>; // 0s, 1s, 2s ...
+}
+```
+
+> [!TIP]
+> This note repeats the topics of note 041; study them together and focus on the cleanup and dependency array questions.
+<!-- visual:end -->
+
 Here is the detailed explanation, real-time scenarios, and sample code for the remaining critical topics.
 
 ---

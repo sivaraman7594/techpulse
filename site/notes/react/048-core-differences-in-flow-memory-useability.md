@@ -2,6 +2,56 @@
 # core differences in flow, memory, useability
 > From your notes · React vs Angular · updated 5 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Compares how a user action reaches the screen in React (state change, re-render, diff) and Angular (change detection over a component tree), and how each calls APIs (promises and fetch vs RxJS and HttpClient).
+
+```mermaid
+flowchart TD
+    subgraph RF["React flow"]
+        R1["User click"] --> R2["setState"] --> R3["Re-render component"] --> R4["Diff virtual DOM"] --> R5["Commit to real DOM"]
+    end
+    subgraph AF["Angular flow"]
+        A1["User click"] --> A2["Zone.js or signal notifies"] --> A3["Change detection tick"] --> A4["Check bindings"] --> A5["Update DOM nodes"]
+    end
+```
+
+```mermaid
+flowchart LR
+    RA["React: component"] --> RB["useEffect"] --> RC["fetch or axios"] --> RD["setState"]
+    AA["Angular: component"] --> AB["Service"] --> AC["HttpClient Observable"] --> AD["subscribe or async pipe"]
+```
+
+### Key points
+- **React updates** by re-running component functions and diffing the result.
+- **Angular updates** by running change detection over bindings; Zone.js triggers it (newer versions also support signals and zoneless apps).
+- **React API calls** use promises, usually inside `useEffect`.
+- **Angular API calls** use `HttpClient` returning Observables from injectable services.
+- **Cancellation:** React needs `AbortController`; Angular cancels on unsubscribe.
+- **Transformation:** React uses `.then`; Angular uses RxJS operators like `map` and `retry`.
+- **Trade-off:** Angular is heavier but more structured; React is lighter but you assemble the pieces.
+
+### Quick example
+```tsx
+// React side of the "Product List" feature
+function Products() {
+  const [items, setItems] = useState([]);
+  useEffect(() => {
+    const c = new AbortController();
+    fetch("/api/products", { signal: c.signal })
+      .then((r) => r.json()).then(setItems);
+    return () => c.abort();
+  }, []);
+  return <ul>{items.map((p) => <li key={p.id}>{p.name}</li>)}</ul>;
+}
+```
+
+> [!TIP]
+> Do not say Angular "has no virtual DOM so it is slower"; both are fast, they differ in how they find what changed.
+<!-- visual:end -->
+
 As a Senior Architect, understanding the "flow" of data and execution is critical for debugging and performance tuning. While both frameworks ultimately produce a DOM, the path they take to get there—and how they handle external data (APIs)—is fundamentally different.
 
 Here is the detailed breakdown of Application Flow and API integration.

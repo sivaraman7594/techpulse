@@ -2,6 +2,54 @@
 # React Set 32 - 100 scenario --- advanced hooks, architecture patterns, performance optimization, React Rout…
 > From your notes · React · updated 17 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> 100 scenarios on React 18+ hooks, architecture patterns, React Router v6+, forms, TypeScript, testing, real-time integrations and performance. Key idea: concurrent features (`useDeferredValue`, `useTransition`) keep the UI responsive by marking work as low priority.
+
+```mermaid
+flowchart LR
+    Q["Set 32"] --> A["1 React 18 hooks Q1-20"]
+    Q --> B["2 Architecture Q21-35"]
+    Q --> C["3 Router v6 Q36-45"]
+    Q --> D["4 Forms Q46-60"]
+    Q --> E["5 TypeScript Q61-75"]
+    Q --> F["6 Testing Q76-85"]
+    Q --> G["7 Real-time Q86-95"]
+    Q --> H["8 Performance Q96-100"]
+```
+
+```mermaid
+flowchart TD
+    K["Keystroke"] --> U["Urgent: input value updates"]
+    K --> L["Low priority: deferred list filter"]
+    U --> P1["Paint input immediately"]
+    L --> P2["Render list when idle"]
+```
+
+### Key points
+- **useDeferredValue** defers a value so expensive derived UI lags behind input.
+- **useTransition** marks a state update as non-urgent and exposes `isPending`.
+- **useId** creates ids that match between server and client rendering.
+- **Patterns:** custom hooks, compound components, render props, container/presentational split.
+- **Router v6+:** nested routes, `Outlet`, loaders and actions in data routers.
+- **Forms:** React Hook Form with schema validation.
+- **TypeScript:** type props, generics for reusable components, typed hooks.
+- **Testing:** query by role, simulate users with `user-event`, mock the network.
+
+### Quick example
+```tsx
+const [query, setQuery] = useState("");
+const deferred = useDeferredValue(query);
+const rows = useMemo(() => filterHeavy(items, deferred), [items, deferred]);
+// typing stays instant; rows update after the browser has spare time
+```
+
+> [!TIP]
+> Distinguish debounce (delays the work) from `useDeferredValue` (does the work but at lower priority).
+<!-- visual:end -->
+
 Here is the second set of 100 scenario-based React questions and answers, focusing on advanced hooks, architecture patterns, performance optimization, React Router v6+, Forms, TypeScript integration, and modern testing strategies.
 
 ---

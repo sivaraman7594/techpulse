@@ -2,6 +2,55 @@
 # React set 16 - Large Data Lists: Static Rendering vs. Virtualization, Dynamic Theming: Inline Styles vs. CS…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Four topics: virtualizing large lists, theming with CSS variables, memoized computed data, and optimized image components. Render and compute only what is needed right now.
+
+```mermaid
+flowchart TD
+    A["5000 items in memory"] --> B["Virtualizer"]
+    B --> C["Visible window (about 10 rows)"]
+    C --> D["DOM nodes"]
+    E["User scrolls"] --> B
+```
+
+### Key points
+- **Virtualization** - only visible rows exist in the DOM (react-window, TanStack Virtual).
+- **Benefit** - far fewer nodes, less memory and smoother scrolling.
+- **CSS variables** - switch themes by changing variables, avoiding re-renders from inline styles.
+- **useMemo / selectors** - cache expensive derived data until inputs change.
+- **Image components** - lazy loading, responsive sizes and modern formats.
+- **Layout shift** - set width and height so images do not jump the page.
+
+### Quick example
+```tsx
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useRef } from "react";
+
+function BigList({ items }: { items: string[] }) {
+  const parent = useRef<HTMLDivElement>(null);
+  const v = useVirtualizer({ count: items.length, getScrollElement: () => parent.current, estimateSize: () => 32 });
+  return (
+    <div ref={parent} style={{ height: 400, overflow: "auto" }}>
+      <div style={{ height: v.getTotalSize(), position: "relative" }}>
+        {v.getVirtualItems().map(r => (
+          <div key={r.key} style={{ position: "absolute", top: 0, transform: `translateY(${r.start}px)` }}>
+            {items[r.index]}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+// Output: only about a dozen rows exist in the DOM even for 5000 items
+```
+
+> [!TIP]
+> Mention pagination and server-side filtering as alternatives; virtualization fixes rendering, not data transfer.
+<!-- visual:end -->
+
 Here are four more advanced comparisons focusing on **List Performance, Dynamic Styling, Computed Data, and Modern Image Handling**.
 
 ---

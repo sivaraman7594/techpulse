@@ -2,6 +2,46 @@
 # comprehensive list of React interview questions, categorized by section.
 > From your notes · React · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A categorized set of React interview questions starting with fundamentals. The most important ideas: the virtual DOM with reconciliation, props versus state, and one-way data flow.
+
+```mermaid
+flowchart LR
+    A["React interview"] --> B["Fundamentals"]
+    A --> C["Hooks"]
+    A --> D["State management"]
+    A --> E["Performance"]
+    A --> F["Routing + forms"]
+    B --> G["VDOM, JSX, props, state, keys"]
+```
+
+### Key points
+- **React** - a JavaScript library for building component-based UIs.
+- **Virtual DOM** - in-memory tree; React diffs it and patches the real DOM.
+- **Reconciliation** - the diffing process, using keys to match list items.
+- **JSX** - compiled by Babel or similar into createElement calls.
+- **Props** - read-only inputs from parent to child.
+- **State** - component-owned data; changing it triggers re-render.
+- **Keys** - stable identity for list items.
+- **Functional vs class** - functions with hooks are the modern default.
+
+### Quick example
+```tsx
+function Child({ name }: { name: string }) {   // name is a prop
+  const [age, setAge] = useState(25);          // age is state
+  return <button onClick={() => setAge(age + 1)}>{name} is {age}</button>;
+}
+// Output: "John is 25", then "John is 26" after a click
+// <Child name="John" />
+```
+
+> [!TIP]
+> Answer props versus state with ownership: props are owned by the parent, state by the component itself.
+<!-- visual:end -->
+
 Here is the detailed explanation for the comprehensive list of React interview questions, categorized by section.
 
 ---

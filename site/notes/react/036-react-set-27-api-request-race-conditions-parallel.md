@@ -2,6 +2,48 @@
 # React set 27 - API Request Race Conditions, Parallel Data Fetching, Secure File Downloads, Focus Management…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five API-side topics: request race conditions, parallel fetching, secure downloads, focus management and token refresh. The most important idea is to cancel or ignore stale requests and to serialize token refresh.
+
+```mermaid
+sequenceDiagram
+    participant UI as Component
+    participant API as Server
+    UI->>API: request for item A
+    UI->>API: request for item B
+    Note over UI: effect cleanup aborts A
+    API-->>UI: response B
+    UI->>UI: render B
+    API--xUI: response A ignored
+```
+
+### Key points
+- **Race condition:** a slow earlier response can overwrite a newer one; abort with `AbortController` or an `ignore` flag in cleanup.
+- **Parallel fetching:** use `Promise.all` for independent calls to avoid waterfalls; `Promise.allSettled` if partial results are fine.
+- **Secure downloads:** fetch a blob with the auth header, then use an object URL; revoke it afterwards.
+- **Focus management:** move focus into a dialog on open and restore it on close.
+- **Token refresh:** on 401 refresh once, queue other failing requests, then retry them.
+- **Libraries** such as TanStack Query handle cancellation and dedupe for you.
+
+### Quick example
+```tsx
+useEffect(() => {
+  const ctrl = new AbortController();
+  fetch(`/api/users/${id}`, { signal: ctrl.signal })
+    .then((r) => r.json())
+    .then(setUser)
+    .catch((e) => { if (e.name !== "AbortError") throw e; });
+  return () => ctrl.abort(); // switching id cancels the old request
+}, [id]);
+```
+
+> [!TIP]
+> Say "AbortError is expected, not a failure" so the interviewer knows you handle cancellation correctly.
+<!-- visual:end -->
+
 Here are five more topics comparing **Basic**, **Moderate**, and **Advanced** implementations, specifically focusing on **API Side Logic** and **Architectural Scenarios**.
 
 ---

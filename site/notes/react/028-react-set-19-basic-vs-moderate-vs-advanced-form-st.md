@@ -2,6 +2,53 @@
 # React set 19 - basic vs moderate vs advanced --- Form State Management, Global State Architecture, Componen…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Five topics (forms, global state, layouts, data fetching, styling) each shown at three levels: basic, moderate, advanced. Each step trades simplicity for scalability.
+
+```mermaid
+flowchart LR
+    B["Basic"] --> M["Moderate"] --> A["Advanced"]
+    B --> B1["useState per field"]
+    M --> M1["One object state"]
+    A --> A1["React Hook Form"]
+    B --> B2["Prop drilling"]
+    M --> M2["Context API"]
+    A --> A2["Store library"]
+    B --> B3["useEffect fetch"]
+    M --> M3["Custom hook"]
+    A --> A3["TanStack Query"]
+```
+
+### Key points
+- **Form state:** individual `useState`, then one object, then React Hook Form (uncontrolled inputs, fewer re-renders).
+- **Global state:** prop drilling, then Context, then a store such as Redux Toolkit or Zustand.
+- **Layouts:** hardcoded wrappers, then `children`, then slots or compound components.
+- **Data fetching:** manual `useEffect`, then a reusable hook, then a cache library like TanStack Query.
+- **Dynamic styling:** inline styles, then class toggling, then CSS Modules or utility/CSS-in-JS tooling.
+- **Rule of thumb:** start at the simplest level that works and move up only when pain appears.
+
+### Quick example
+```tsx
+import { useForm } from "react-hook-form";
+
+function Signup() {
+  const { register, handleSubmit } = useForm();
+  return (
+    <form onSubmit={handleSubmit((data) => console.log(data))}>
+      <input {...register("email")} />
+      <button>Send</button>
+    </form>
+  ); // submit logs: { email: "a@b.com" }
+}
+```
+
+> [!TIP]
+> Do not jump to the advanced option by reflex; explain what problem at the lower level justifies the upgrade.
+<!-- visual:end -->
+
 Here are five comprehensive topics comparing **Basic**, **Moderate**, and **Advanced** implementations. This progression highlights how solutions evolve from simple implementations to professional architectural patterns.
 
 ---

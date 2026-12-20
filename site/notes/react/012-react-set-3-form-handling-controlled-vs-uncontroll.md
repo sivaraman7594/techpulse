@@ -2,6 +2,53 @@
 # React set 3 - Form Handling: Controlled vs. Uncontrolled,Prop Drilling vs. Compound Components,Server State…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Four patterns: controlled versus uncontrolled forms, compound components, server state with a query library, and derived state. The key idea is to compute values instead of syncing them, and to let libraries own forms and server data.
+
+```mermaid
+flowchart LR
+    A["Form input"] --> B{"Approach"}
+    B -->|"Controlled"| C["useState per field"]
+    B -->|"Uncontrolled"| D["React Hook Form"]
+    E["Server data"] --> F["Manual fetch + state"]
+    E --> G["React Query cache"]
+    H["Derived value"] --> I["Compute during render"]
+```
+
+### Key points
+- **Controlled input** - value in state; re-renders on every keystroke.
+- **React Hook Form** - registers inputs and reads values on submit, so fewer re-renders.
+- **Schema validation** - Zod or Yup instead of manual checks.
+- **Compound components** - parent shares implicit state with children, avoiding prop drilling.
+- **React Query** - caching, retries, background refetch and dedupe for server state.
+- **Derived state** - compute from existing state during render; do not copy it into more state.
+
+### Quick example
+```tsx
+import { useForm } from "react-hook-form";
+
+type Login = { email: string; password: string };
+
+export function LoginForm() {
+  const { register, handleSubmit } = useForm<Login>();
+  return (
+    <form onSubmit={handleSubmit(v => console.log(v))}>
+      <input {...register("email")} />
+      <input type="password" {...register("password")} />
+      <button>Submit</button>
+    </form>
+  );
+}
+// Output: logs { email: "...", password: "..." } on submit, no re-render per keystroke
+```
+
+> [!TIP]
+> If a value can be calculated from props or state, never store it in a separate useState plus useEffect sync.
+<!-- visual:end -->
+
 Here are four more critical comparisons where Advanced React patterns drastically simplify code that becomes unwieldy at the basic level.
 
 ---

@@ -2,6 +2,49 @@
 # React set 12 - Filter State: Component State vs. URL Search Params, Responsive Logic: CSS Hiding vs. useMed…
 > From your notes · React · updated 15 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Four topics: URL search params as filter state, useMediaQuery versus CSS hiding, schema validation with Zod, and sanitizing HTML with DOMPurify. Let the URL hold shareable state and never trust raw HTML.
+
+```mermaid
+flowchart LR
+    A["User picks filter"] --> B["Update URL ?sort=price"]
+    B --> C["useSearchParams reads URL"]
+    C --> D["Render filtered list"]
+    E["Refresh or share link"] --> C
+```
+
+### Key points
+- **URL as state** - filters survive refresh, can be shared and work with back and forward.
+- **useMediaQuery** - avoids rendering heavy components that CSS merely hides.
+- **Zod** - one schema gives validation and TypeScript types.
+- **dangerouslySetInnerHTML** - an XSS risk with untrusted content.
+- **DOMPurify** - sanitizes HTML before rendering.
+- **Server validation** - client validation is for UX; the server must validate again.
+
+### Quick example
+```tsx
+import { useSearchParams } from "react-router-dom";
+
+function Filters() {
+  const [params, setParams] = useSearchParams();
+  const category = params.get("category") ?? "all";
+  return (
+    <select value={category} onChange={e => setParams({ category: e.target.value })}>
+      <option value="all">All</option>
+      <option value="shoes">Shoes</option>
+    </select>
+  );
+}
+// Output: choosing Shoes changes the URL to ?category=shoes and survives refresh
+```
+
+> [!TIP]
+> Say that URL state is ideal for anything a user might want to bookmark or share, such as filters, sort and page.
+<!-- visual:end -->
+
 Here are four more advanced comparisons focusing on **State Persistence, Responsive Logic, Validation Architecture, and Security**.
 
 ---
