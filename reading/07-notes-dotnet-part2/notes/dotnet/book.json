@@ -1,0 +1,222 @@
+{
+  "id": "dotnet",
+  "title": ".NET & Web API",
+  "subtitle": "C#, ASP.NET Core Web API, tokens & auth, EF/ADO, OOP, differences and scenarios",
+  "parts": [
+    {
+      "title": "Complete guides",
+      "chapters": [
+        {
+          "file": "001-net-dotnet-general-details-claude.md",
+          "title": ".net - Dotnet general details (Claude)",
+          "mins": 15
+        },
+        {
+          "file": "002-net-core-angular-react.md",
+          "title": ".Net Core, angular, React",
+          "mins": 4
+        },
+        {
+          "file": "003-ado-net-ef-core.md",
+          "title": "ADO.net & EF Core",
+          "mins": 6
+        },
+        {
+          "file": "004-ajax.md",
+          "title": "ajax",
+          "mins": 4
+        },
+        {
+          "file": "005-all-methods-of-token-in-net.md",
+          "title": "All Methods of token in .Net",
+          "mins": 5
+        },
+        {
+          "file": "006-azure-ad-gad.md",
+          "title": "Azure AD + GAD",
+          "mins": 7
+        },
+        {
+          "file": "007-complete-guide-api-calling-methods-token-based-aut.md",
+          "title": "Complete Guide — API Calling Methods & Token-Based Auth (.NET Core, Angular, Rea (Claude)",
+          "mins": 15
+        },
+        {
+          "file": "008-filters-in-asp-net-core.md",
+          "title": "Filters in ASP.NET Core",
+          "mins": 7
+        },
+        {
+          "file": "009-full-details.md",
+          "title": "Full details",
+          "mins": 4
+        },
+        {
+          "file": "010-jwt-vs-cookies-in-depth.md",
+          "title": "JWT vs Cookies in-depth",
+          "mins": 7
+        },
+        {
+          "file": "011-oauth2-in-depth.md",
+          "title": "OAuth2 in-depth",
+          "mins": 6
+        },
+        {
+          "file": "012-oops-concepts.md",
+          "title": "OOPS Concepts",
+          "mins": 6
+        },
+        {
+          "file": "013-solid-in-depth-detail.md",
+          "title": "SOLID In-depth detail",
+          "mins": 8
+        },
+        {
+          "file": "014-token-in-net.md",
+          "title": "Token in .Net",
+          "mins": 7
+        },
+        {
+          "file": "015-webapi-details-first.md",
+          "title": "Webapi details first",
+          "mins": 7
+        }
+      ]
+    },
+    {
+      "title": "Interview Q&A",
+      "chapters": [
+        {
+          "file": "016-net-dotnet-differences-claude.md",
+          "title": ".net - Dotnet differences (Claude)",
+          "mins": 10
+        },
+        {
+          "file": "017-net-all-other-differences-in-dotnet-claude.md",
+          "title": ".net- All other differences in dotnet (Claude)",
+          "mins": 19
+        },
+        {
+          "file": "018-asp-net-vs-core-vs-mvc-di-and-sql-answers-2026.md",
+          "title": "ASP.NET vs Core vs MVC, DI and SQL answers (2026)",
+          "mins": 11
+        },
+        {
+          "file": "019-complete-net-core-interview-guide-300-questions-wi.md",
+          "title": "Complete .NET Core Interview Guide: 300+ Questions with Detailed Explanations (Deepseek)",
+          "mins": 15
+        },
+        {
+          "file": "020-difference-between-c-interview-questions-with-answ.md",
+          "title": "difference between” C# interview questions with answer (Qwen)",
+          "mins": 14
+        },
+        {
+          "file": "021-dotnet-differences.md",
+          "title": "DOTNET differences",
+          "mins": 10
+        },
+        {
+          "file": "022-dotnet-set-2.md",
+          "title": "DOTNET SEt 2",
+          "mins": 9
+        },
+        {
+          "file": "023-dotnet-set-3.md",
+          "title": "DOTNET set 3",
+          "mins": 8
+        },
+        {
+          "file": "024-dotnet-set-4.md",
+          "title": "dotnet set 4",
+          "mins": 8
+        },
+        {
+          "file": "025-dotnet-set-5.md",
+          "title": "dotnet set 5",
+          "mins": 7
+        },
+        {
+          "file": "026-interview-mix-second-set.md",
+          "title": "Interview mix: second set",
+          "mins": 5
+        },
+        {
+          "file": "027-interview-mix-third-set.md",
+          "title": "Interview mix: third set",
+          "mins": 6
+        },
+        {
+          "file": "028-interview-q-a-webapi.md",
+          "title": "Interview Q&A webapi",
+          "mins": 18
+        },
+        {
+          "file": "029-quick-interview-question-list.md",
+          "title": "Quick interview question list",
+          "mins": 2
+        },
+        {
+          "file": "030-set-1-authentication-jwt-token-management-web-api.md",
+          "title": "Set 1 - Authentication, JWT & Token Management, Web API Core & Architecture, Azure Functions (Serverless),…",
+          "mins": 12
+        },
+        {
+          "file": "031-set-2-advanced-ef-core-performance-architecture-pa.md",
+          "title": "set 2 - Advanced EF Core, Performance, Architecture Patterns, and Azure Integrations.",
+          "mins": 8
+        },
+        {
+          "file": "032-set-3-testing-security-devops-advanced-architectur.md",
+          "title": "Set 3 - Testing, Security, DevOps, Advanced Architecture, and Observability.",
+          "mins": 9
+        },
+        {
+          "file": "033-web-api-third-set.md",
+          "title": "Web api third set",
+          "mins": 6
+        },
+        {
+          "file": "034-webapi-fifth-set.md",
+          "title": "Webapi fifth set",
+          "mins": 5
+        },
+        {
+          "file": "035-webapi-fourth-set.md",
+          "title": "Webapi fourth set",
+          "mins": 8
+        },
+        {
+          "file": "036-webapi-second-set.md",
+          "title": "Webapi second set",
+          "mins": 5
+        }
+      ]
+    },
+    {
+      "title": "Scenarios & challenges",
+      "chapters": [
+        {
+          "file": "037-net-core-token-scenario-100.md",
+          "title": ".Net core Token scenario - 100",
+          "mins": 14
+        },
+        {
+          "file": "038-100-scenario-net-webapi.md",
+          "title": "100 scenario .net webapi",
+          "mins": 15
+        },
+        {
+          "file": "039-multiple-inheritance-abstract-classes-challenges.md",
+          "title": "Multiple Inheritance, Abstract Classes, Challenges",
+          "mins": 6
+        },
+        {
+          "file": "040-oops-scenario-based-approach.md",
+          "title": "OOPS scenario-based approach",
+          "mins": 7
+        }
+      ]
+    }
+  ]
+}
