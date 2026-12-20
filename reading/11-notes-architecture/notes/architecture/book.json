@@ -1,0 +1,87 @@
+{
+  "id": "architecture",
+  "title": "Architecture & System Design",
+  "subtitle": "System design interviews, microservices, event-driven and clean architecture",
+  "parts": [
+    {
+      "title": "Complete guides",
+      "chapters": [
+        {
+          "file": "001-angular-net-integration.md",
+          "title": "Angular+ .Net integration",
+          "mins": 9
+        },
+        {
+          "file": "002-clean-architecture-microservices-event-driven-arch.md",
+          "title": "Clean Architecture, Microservices & Event-Driven Architecture — Complete Deep-Di (Claude)",
+          "mins": 26
+        },
+        {
+          "file": "003-complete-architecture-document-qwen.md",
+          "title": "Complete Architecture Document (Qwen)",
+          "mins": 56
+        },
+        {
+          "file": "004-design-architecture-pattern-claude.md",
+          "title": "Design& architecture pattern (Claude)",
+          "mins": 23
+        },
+        {
+          "file": "005-frontend-integration-react-angular-with-clean-arch.md",
+          "title": "Frontend Integration (React & Angular) With Clean Architecture, Microservices & (Claude)",
+          "mins": 13
+        },
+        {
+          "file": "006-microservice-or-soa-full-detailed-info.md",
+          "title": "Microservice or SOA full detailed info",
+          "mins": 7
+        },
+        {
+          "file": "007-one-complete-system-end-to-end-microservices-event.md",
+          "title": "ONE Complete System, End-to-End: Microservices + Event-Driven Architecture on Az (Claude)",
+          "mins": 14
+        },
+        {
+          "file": "008-react-net-core-angular-net-core-complete-integrati.md",
+          "title": "React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)",
+          "mins": 22
+        },
+        {
+          "file": "009-scalable-microservices-system.md",
+          "title": "scalable microservices system",
+          "mins": 6
+        }
+      ]
+    },
+    {
+      "title": "Interview Q&A",
+      "chapters": [
+        {
+          "file": "010-system-design-interview.md",
+          "title": "System Design Interview",
+          "mins": 6
+        },
+        {
+          "file": "011-system-design-interview-set-2.md",
+          "title": "System Design Interview set 2",
+          "mins": 6
+        },
+        {
+          "file": "012-system-design-interview-set-3.md",
+          "title": "System Design Interview Set 3",
+          "mins": 7
+        }
+      ]
+    },
+    {
+      "title": "Scenarios & challenges",
+      "chapters": [
+        {
+          "file": "013-microservice-realtime-flow.md",
+          "title": "Microservice Realtime flow",
+          "mins": 6
+        }
+      ]
+    }
+  ]
+}

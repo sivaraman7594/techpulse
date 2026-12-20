@@ -1,0 +1,57 @@
+{
+  "id": "coding",
+  "title": "C# & LINQ Coding",
+  "subtitle": "Number & string problems, LINQ query banks and coding interview practice",
+  "parts": [
+    {
+      "title": "Query & coding banks",
+      "chapters": [
+        {
+          "file": "001-net-coding-interview-practice-string-problems-beyo.md",
+          "title": ".NET Coding Interview Practice — String Problems & Beyond (100+ More Problems) (Claude)",
+          "mins": 31
+        },
+        {
+          "file": "002-complete-c-number-string-operations-without-linq-3.md",
+          "title": "Complete C# Number & String Operations Without LINQ (300+ Examples) (Deepseek)",
+          "mins": 50
+        },
+        {
+          "file": "003-complete-coding-interview-preparation-net-angular.md",
+          "title": "Complete Coding Interview Preparation — .NET, Angular & React (Low to High Level (Claude)",
+          "mins": 19
+        },
+        {
+          "file": "004-complete-guide-to-number-string-operations-with-li.md",
+          "title": "Complete Guide to Number & String Operations with LINQ (300+ Examples) (Deepseek)",
+          "mins": 24
+        },
+        {
+          "file": "005-complete-number-string-programming-guide-300-probl.md",
+          "title": "Complete Number & String Programming Guide — 300+ Problems With Output (C# + LIN (Claude)",
+          "mins": 42
+        },
+        {
+          "file": "006-linq-linq-all-details-claude.md",
+          "title": "Linq - Linq all details (Claude)",
+          "mins": 13
+        },
+        {
+          "file": "007-linq-string-operations-general-programming-bank-20.md",
+          "title": "LINQ String Operations & General Programming Bank — 200+ Scenarios (Claude)",
+          "mins": 32
+        },
+        {
+          "file": "008-massive-net-core-coding-interview-bank-simple-to-a.md",
+          "title": "MASSIVE .NET Core Coding Interview Bank — Simple to Advanced (200+ Items) (Claude)",
+          "mins": 35
+        },
+        {
+          "file": "009-massive-linq-query-bank-200-scenarios-matches-your.md",
+          "title": "MASSIVE LINQ Query Bank — 200+ Scenarios (Matches Your SQL Server Query Bank) (Claude)",
+          "mins": 31
+        }
+      ]
+    }
+  ]
+}
