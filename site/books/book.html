@@ -173,6 +173,9 @@ mark { background:var(--hl); color:inherit; border-radius:3px; }
 .nav { display:flex; gap:10px; margin-top:40px; flex-wrap:wrap; }
 .nav .btn { flex:1; min-width:200px; }
 .left { font:13px/1.4 system-ui,sans-serif; color:var(--mut); margin:-.6em 0 1.2em; }
+mark.hit{background:var(--hl);color:inherit;border-radius:3px;padding:0 1px}
+.flash{animation:flash 2.4s ease-out 1;border-radius:6px}
+@keyframes flash{0%,35%{box-shadow:0 0 0 4px var(--acc-soft);background:var(--acc-soft)}100%{box-shadow:0 0 0 4px transparent}}
 </style>
 </head>
 <body>
@@ -283,9 +286,10 @@ async function start() {
   route();
 }
 function route() {
-  const file = decodeURIComponent(location.hash.slice(1));
-  const c = flat.find(x => x.file === file);
-  c ? chapter(c) : home();
+  // #file  or  #file~section heading~text anchor~words  (from the voice finder)
+  const parts = location.hash.slice(1).split('~').map(x => { try { return decodeURIComponent(x); } catch { return x; } });
+  const c = flat.find(x => x.file === parts[0]);
+  c ? chapter(c, parts.length > 1 ? parts.slice(1) : null) : home();
   sideList();
 }
 function go(file) { location.hash = file ? enc(file) : ''; }
@@ -442,7 +446,7 @@ function enhance(root) {
 }
 
 /* ---------- Chapter ---------- */
-async function chapter(c) {
+async function chapter(c, target) {
   cur = c; setHead(c.title);
   prog.last = c.file; save();
   main.innerHTML = '<p class="muted">Loading…</p>';
@@ -490,7 +494,46 @@ async function chapter(c) {
   if ($('#nx')) $('#nx').onclick = () => { if (!isDone()) { prog.done.push(c.file); save(); } go(flat[i + 1].file); };
   main.onclick = null;
   window.scrollTo(0, 0); progress();
+  const jump = target ? jumpTo(art, hs, target) : null;
   await drawDiagrams();
+  if (jump && cur === c) jump();
+}
+/* Voice finder deep link: find the section + paragraph, highlight the spoken words, scroll there. */
+function jumpTo(art, hs, [head, anchor, terms]) {
+  const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const nh = norm(head);
+  const start = nh ? (hs.find(h => norm(h.textContent) === nh) || hs.find(h => norm(h.textContent).startsWith(nh.slice(0, 24)))) : null;
+  const blocks = [...art.querySelectorAll('h2, h3, p, li, td, th, pre, blockquote, .diagram')];
+  const from = start ? blocks.indexOf(start) : 0;
+  let to = blocks.findIndex((b, i) => i > from && /^H[23]$/.test(b.tagName)); if (to < 0) to = blocks.length;
+  const range = blocks.slice(Math.max(0, from), to);
+  let target = start;
+  const a = norm(anchor).slice(0, 40);
+  if (a.length >= 8) {
+    const pick = list => list.filter(b => !/^H/.test(b.tagName) && norm(b.textContent).includes(a)).sort((x, y) => x.textContent.length - y.textContent.length)[0];
+    target = pick(range) || pick(blocks) || target;
+  }
+  const words = (terms || '').split(/[,\s]+/).filter(w => w.length >= 3).map(w => w.replace(/[^\w#+.]/g, '')).filter(Boolean);
+  if (words.length) {
+    const re = new RegExp('\\b(' + words.map(w => w.slice(0, Math.max(4, w.length - 2)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')[\\w]*', 'gi');
+    const seen = new Set(); let marks = 0;
+    for (const b of range) {
+      const tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      const nodes = []; while (tw.nextNode()) if (!seen.has(tw.currentNode)) { seen.add(tw.currentNode); nodes.push(tw.currentNode); }
+      for (const n of nodes) {
+        if (marks > 80 || n.parentElement.closest('mark, .diagram, button')) continue;
+        const t = n.nodeValue; re.lastIndex = 0; if (!re.test(t)) continue; re.lastIndex = 0;
+        const f = document.createDocumentFragment(); let i = 0, m;
+        while ((m = re.exec(t))) { f.append(t.slice(i, m.index)); const mk = document.createElement('mark'); mk.className = 'hit'; mk.textContent = m[0]; f.append(mk); i = m.index + m[0].length; marks++; }
+        f.append(t.slice(i)); n.replaceWith(f);
+      }
+    }
+  }
+  if (!target) return null;
+  target.classList.add('flash');
+  const go = () => target.scrollIntoView({ block: target.tagName.startsWith('H') ? 'start' : 'center' });
+  go();
+  return go;
 }
 document.addEventListener('click', e => {
   const a = e.target.closest('a[data-to]'); if (!a) return;
