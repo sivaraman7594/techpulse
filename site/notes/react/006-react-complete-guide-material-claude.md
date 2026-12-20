@@ -1,0 +1,1034 @@
+<!-- part: Complete guides -->
+# React complete guide material (Claude)
+> From your notes · Claude · Claude · updated 28 Jul 2026
+
+## Complete React Guide — End to End, All Topics With Examples
+
+---
+
+# 1. React Fundamentals
+
+## 1.1 What is React?
+A JavaScript library (not a full framework) by Meta for building user interfaces using a component-based, declarative approach with a Virtual DOM for efficient updates.
+
+## 1.2 React vs Angular vs Vue
+
+| Aspect | React | Angular | Vue |
+|---|---|---|---|
+| Type | Library (UI only) | Full framework | Progressive framework |
+| Language | JS/JSX (TypeScript optional) | TypeScript | JS/TS |
+| Data binding | One-way | Two-way + one-way | Two-way + one-way |
+| Learning curve | Moderate | Steeper | Gentle |
+| State management | External (Redux, Zustand) or built-in hooks | Built-in services + NgRx | Built-in (Pinia/Vuex) |
+
+## 1.3 Project Setup
+
+```bash
+# Vite (modern, recommended, faster than CRA)
+npm create vite@latest my-app -- --template react
+cd my-app
+npm install
+npm run dev
+
+# Create React App (legacy, no longer actively recommended by React team)
+npx create-react-app my-app
+```
+
+```
+src/
+  main.jsx          # entry point, renders <App /> into #root
+  App.jsx
+  components/
+  index.css
+index.html
+package.json
+vite.config.js
+```
+
+---
+
+# 2. JSX (JavaScript XML)
+
+```jsx
+function Greeting() {
+  const name = "Raj";
+  return (
+    <div className="greeting">
+      <h1>Hello, {name}!</h1>       {/* embed JS expressions with { } */}
+      {name === "Raj" && <p>Welcome back!</p>}   {/* conditional rendering inline */}
+    </div>
+  );
+}
+```
+
+### JSX Rules
+
+| Rule | Example |
+|---|---|
+| Must return a single root element | Wrap multiple elements in `<>...</>` (Fragment) or a `<div>` |
+| Use `className` instead of `class` | `<div className="box">` |
+| Use `htmlFor` instead of `for` | `<label htmlFor="name">` |
+| Self-close empty tags | `<img />`, `<br />` |
+| Embed JS with curly braces | `{variable}`, `{expression}` |
+
+```jsx
+// Fragment - avoids unnecessary wrapper divs
+function List() {
+  return (
+    <>
+      <li>Item 1</li>
+      <li>Item 2</li>
+    </>
+  );
+}
+```
+
+---
+
+# 3. Components — Functional vs Class
+
+## 3.1 Functional Components (modern standard, used almost everywhere today)
+
+```jsx
+function Employee({ name, age }) {
+  return <p>{name} is {age} years old</p>;
+}
+export default Employee;
+```
+
+## 3.2 Class Components (legacy, still seen in older codebases)
+
+```jsx
+class Employee extends React.Component {
+  render() {
+    return <p>{this.props.name} is {this.props.age} years old</p>;
+  }
+}
+```
+
+### Functional vs Class Components
+
+| Aspect | Functional | Class |
+|---|---|---|
+| Syntax | Plain function, returns JSX | ES6 class extending React.Component |
+| State | `useState` hook | `this.state` + `this.setState()` |
+| Lifecycle | `useEffect` hook | `componentDidMount`, `componentDidUpdate`, etc. |
+| Current recommendation | **Preferred** — simpler, hooks give full power | Legacy, avoid for new code |
+
+---
+
+# 4. Props (Parent → Child data flow)
+
+```jsx
+function Parent() {
+  return <Employee name="Raj" age={28} />;
+}
+
+function Employee({ name, age }) {   // destructured directly from props
+  return <p>{name} - {age}</p>;
+}
+```
+
+## 4.1 Props with Children
+
+```jsx
+function Card({ children }) {
+  return <div className="card">{children}</div>;
+}
+
+// Usage
+<Card>
+  <h2>Title</h2>
+  <p>Some content</p>
+</Card>
+```
+
+## 4.2 PropTypes (runtime type checking, optional if not using TypeScript)
+
+```jsx
+import PropTypes from 'prop-types';
+
+Employee.propTypes = {
+  name: PropTypes.string.isRequired,
+  age: PropTypes.number
+};
+```
+> In TypeScript projects, prefer typed props interfaces instead of PropTypes:
+```tsx
+interface EmployeeProps { name: string; age: number; }
+function Employee({ name, age }: EmployeeProps) { return <p>{name} - {age}</p>; }
+```
+
+**Props are read-only** — a child component must NEVER mutate the props it receives directly.
+
+---
+
+# 5. State — useState Hook
+
+```jsx
+import { useState } from 'react';
+
+function Counter() {
+  const [count, setCount] = useState(0);
+
+  return (
+    <div>
+      <p>Count: {count}</p>
+      <button onClick={() => setCount(count + 1)}>Increment</button>
+      <button onClick={() => setCount(prev => prev + 1)}>Increment (functional)</button>
+    </div>
+  );
+}
+```
+
+### Direct value vs Functional updater
+
+```jsx
+setCount(count + 1);           // uses the value from THIS render's closure - can be stale in rapid updates
+setCount(prev => prev + 1);    // always uses the LATEST state - safer for multiple rapid updates
+```
+
+### State with Objects/Arrays (must create new reference, never mutate directly)
+
+```jsx
+const [employee, setEmployee] = useState({ name: 'Raj', age: 28 });
+
+// WRONG - mutates state directly, React won't detect the change
+employee.age = 29;
+
+// RIGHT - spread to create a new object
+setEmployee(prev => ({ ...prev, age: 29 }));
+
+const [items, setItems] = useState([1, 2, 3]);
+setItems(prev => [...prev, 4]);              // add
+setItems(prev => prev.filter(i => i !== 2)); // remove
+```
+
+---
+
+# 6. Event Handling
+
+```jsx
+function Form() {
+  const handleClick = (e) => {
+    e.preventDefault();
+    console.log('Clicked!');
+  };
+
+  const handleChange = (e) => {
+    console.log(e.target.value);
+  };
+
+  return (
+    <form onSubmit={handleClick}>
+      <input onChange={handleChange} />
+      <button type="submit">Submit</button>
+    </form>
+  );
+}
+```
+React uses **SyntheticEvent** — a cross-browser wrapper around native DOM events, normalizing behavior across browsers.
+
+---
+
+# 7. Conditional Rendering & Lists
+
+```jsx
+// Conditional rendering
+function Status({ isLoggedIn }) {
+  if (isLoggedIn) return <p>Welcome back!</p>;
+  return <p>Please log in</p>;
+}
+
+// Inline with ternary
+<p>{isLoggedIn ? 'Welcome!' : 'Please log in'}</p>
+
+// Inline with && (renders nothing if false)
+{isLoggedIn && <p>Welcome!</p>}
+```
+
+```jsx
+// Lists - ALWAYS use a stable, unique 'key'
+function EmployeeList({ employees }) {
+  return (
+    <ul>
+      {employees.map(emp => (
+        <li key={emp.id}>{emp.name}</li>   // key helps React efficiently diff the list
+      ))}
+    </ul>
+  );
+}
+```
+
+**Why `key` matters:** Without a stable key (or using array index as key when list order changes), React can misidentify which DOM element corresponds to which data item, causing subtle bugs (wrong item highlighted, form input values jumping between rows, etc.).
+
+---
+
+# 8. Hooks — Complete Coverage
+
+## 8.1 useEffect (side effects: API calls, subscriptions, timers, DOM manipulation)
+
+```jsx
+import { useEffect, useState } from 'react';
+
+function EmployeeList() {
+  const [employees, setEmployees] = useState([]);
+
+  useEffect(() => {
+    fetch('/api/employees')
+      .then(res => res.json())
+      .then(data => setEmployees(data));
+  }, []);   // empty dependency array = runs ONCE after initial render (like componentDidMount)
+
+  return <ul>{employees.map(e => <li key={e.id}>{e.name}</li>)}</ul>;
+}
+```
+
+### Dependency Array Behavior
+
+| Dependency Array | Runs |
+|---|---|
+| No array at all | After EVERY render (rarely what you want) |
+| `[]` (empty) | Only once, after initial mount |
+| `[value]` | After mount AND whenever `value` changes |
+
+### Cleanup Function (like componentWillUnmount)
+
+```jsx
+useEffect(() => {
+  const timer = setInterval(() => console.log('tick'), 1000);
+  return () => clearInterval(timer);   // cleanup - runs before next effect OR on unmount
+}, []);
+```
+
+## 8.2 useContext (avoid prop drilling)
+
+```jsx
+const ThemeContext = createContext('light');
+
+function App() {
+  return (
+    <ThemeContext.Provider value="dark">
+      <Toolbar />
+    </ThemeContext.Provider>
+  );
+}
+
+function Toolbar() {
+  return <ThemedButton />;   // no need to pass theme prop through Toolbar
+}
+
+function ThemedButton() {
+  const theme = useContext(ThemeContext);   // read directly, skipping intermediate components
+  return <button className={theme}>Click</button>;
+}
+```
+
+## 8.3 useReducer (complex state logic, alternative to useState)
+
+```jsx
+function reducer(state, action) {
+  switch (action.type) {
+    case 'increment': return { count: state.count + 1 };
+    case 'decrement': return { count: state.count - 1 };
+    case 'reset': return { count: 0 };
+    default: throw new Error('Unknown action');
+  }
+}
+
+function Counter() {
+  const [state, dispatch] = useReducer(reducer, { count: 0 });
+  return (
+    <div>
+      <p>{state.count}</p>
+      <button onClick={() => dispatch({ type: 'increment' })}>+</button>
+      <button onClick={() => dispatch({ type: 'decrement' })}>-</button>
+    </div>
+  );
+}
+```
+
+### useState vs useReducer
+
+| Aspect | useState | useReducer |
+|---|---|---|
+| Best for | Simple, independent state values | Complex state with multiple sub-values or interdependent transitions |
+| Update logic | Inline at call site | Centralized in a reducer function |
+| Similar to | Local component variables | Redux-style state management |
+
+## 8.4 useMemo (memoize expensive computed values)
+
+```jsx
+function ProductList({ products, filter }) {
+  const filteredProducts = useMemo(() => {
+    console.log('Filtering...'); // only logs when products or filter actually change
+    return products.filter(p => p.category === filter);
+  }, [products, filter]);
+
+  return <ul>{filteredProducts.map(p => <li key={p.id}>{p.name}</li>)}</ul>;
+}
+```
+
+## 8.5 useCallback (memoize function references)
+
+```jsx
+function Parent() {
+  const [count, setCount] = useState(0);
+
+  // Without useCallback, a NEW function is created every render,
+  // causing Child (if wrapped in React.memo) to re-render unnecessarily
+  const handleClick = useCallback(() => {
+    console.log('Clicked');
+  }, []);   // stable reference across renders
+
+  return <Child onClick={handleClick} />;
+}
+```
+
+### useMemo vs useCallback
+
+| Aspect | useMemo | useCallback |
+|---|---|---|
+| Memoizes | A computed VALUE | A FUNCTION reference |
+| Equivalent to | `useCallback(fn, deps)` = `useMemo(() => fn, deps)` | — |
+
+## 8.6 useRef (persist a mutable value without causing re-render, or access DOM nodes)
+
+```jsx
+function TextInput() {
+  const inputRef = useRef(null);
+
+  const focusInput = () => inputRef.current.focus();   // direct DOM access
+
+  return (
+    <>
+      <input ref={inputRef} />
+      <button onClick={focusInput}>Focus</button>
+    </>
+  );
+}
+
+// useRef for mutable value that doesn't trigger re-render (e.g., storing previous value, timers)
+function Timer() {
+  const countRef = useRef(0);
+  const increment = () => { countRef.current += 1; console.log(countRef.current); }; // no re-render happens
+}
+```
+
+### useRef vs useState
+
+| Aspect | useRef | useState |
+|---|---|---|
+| Triggers re-render on change | No | Yes |
+| Use case | DOM refs, storing values across renders without re-rendering (timers, previous values) | Data that affects what's rendered on screen |
+
+## 8.7 Custom Hooks (reusable stateful logic)
+
+```jsx
+function useFetch(url) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    setLoading(true);
+    fetch(url)
+      .then(res => res.json())
+      .then(data => setData(data))
+      .catch(err => setError(err))
+      .finally(() => setLoading(false));
+  }, [url]);
+
+  return { data, loading, error };
+}
+
+// Usage - reused across ANY component that needs to fetch data
+function EmployeeList() {
+  const { data: employees, loading, error } = useFetch('/api/employees');
+
+  if (loading) return <p>Loading...</p>;
+  if (error) return <p>Error: {error.message}</p>;
+  return <ul>{employees.map(e => <li key={e.id}>{e.name}</li>)}</ul>;
+}
+```
+**Rule:** Custom hook names must start with `use` — this lets React's linter enforce the Rules of Hooks on them too.
+
+## 8.8 Rules of Hooks
+
+1. Only call hooks at the TOP LEVEL of a component/custom hook — never inside loops, conditions, or nested functions.
+2. Only call hooks from React function components or other custom hooks — never from regular JS functions.
+
+```jsx
+// WRONG
+if (someCondition) {
+  const [value, setValue] = useState(0);   // breaks hook call order between renders
+}
+
+// RIGHT
+const [value, setValue] = useState(0);
+if (someCondition) { /* use value here */ }
+```
+
+---
+
+# 9. Forms — Controlled vs Uncontrolled Components
+
+## 9.1 Controlled Components (React state is the single source of truth — recommended)
+
+```jsx
+function LoginForm() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    console.log({ email, password });
+  };
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <input value={email} onChange={e => setEmail(e.target.value)} />
+      <input type="password" value={password} onChange={e => setPassword(e.target.value)} />
+      <button type="submit">Login</button>
+    </form>
+  );
+}
+```
+
+## 9.2 Uncontrolled Components (DOM holds the value, accessed via ref)
+
+```jsx
+function LoginForm() {
+  const emailRef = useRef();
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    console.log(emailRef.current.value);
+  };
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <input ref={emailRef} defaultValue="" />
+      <button type="submit">Login</button>
+    </form>
+  );
+}
+```
+
+### Controlled vs Uncontrolled
+
+| Aspect | Controlled | Uncontrolled |
+|---|---|---|
+| Source of truth | React state | The DOM itself |
+| Validation on every keystroke | Easy | Harder |
+| Performance (very large forms) | Slightly more re-renders | Fewer re-renders |
+| Recommended for | Most cases (validation, dynamic UI) | Simple forms, file inputs, integrating with non-React code |
+
+## 9.3 Form Libraries (React Hook Form — very common in real projects)
+
+```jsx
+import { useForm } from 'react-hook-form';
+
+function EmployeeForm() {
+  const { register, handleSubmit, formState: { errors } } = useForm();
+
+  const onSubmit = (data) => console.log(data);
+
+  return (
+    <form onSubmit={handleSubmit(onSubmit)}>
+      <input {...register('name', { required: 'Name is required' })} />
+      {errors.name && <span>{errors.name.message}</span>}
+      <button type="submit">Submit</button>
+    </form>
+  );
+}
+```
+
+---
+
+# 10. Routing (React Router)
+
+```bash
+npm install react-router-dom
+```
+
+```jsx
+import { BrowserRouter, Routes, Route, Link, useParams, useNavigate } from 'react-router-dom';
+
+function App() {
+  return (
+    <BrowserRouter>
+      <nav>
+        <Link to="/">Home</Link>
+        <Link to="/employees">Employees</Link>
+      </nav>
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/employees" element={<EmployeeList />} />
+        <Route path="/employees/:id" element={<EmployeeDetail />} />
+        <Route path="*" element={<NotFound />} />   {/* 404 */}
+      </Routes>
+    </BrowserRouter>
+  );
+}
+
+function EmployeeDetail() {
+  const { id } = useParams();          // read route param
+  const navigate = useNavigate();      // programmatic navigation
+  return (
+    <div>
+      <p>Employee ID: {id}</p>
+      <button onClick={() => navigate('/employees')}>Back</button>
+    </div>
+  );
+}
+```
+
+## 10.1 Protected Routes
+
+```jsx
+function ProtectedRoute({ children }) {
+  const isAuthenticated = useAuth();
+  return isAuthenticated ? children : <Navigate to="/login" />;
+}
+
+<Route path="/admin" element={<ProtectedRoute><AdminPanel /></ProtectedRoute>} />
+```
+
+## 10.2 Lazy Loading Routes (code splitting)
+
+```jsx
+import { lazy, Suspense } from 'react';
+
+const AdminPanel = lazy(() => import('./AdminPanel'));
+
+<Suspense fallback={<p>Loading...</p>}>
+  <Route path="/admin" element={<AdminPanel />} />
+</Suspense>
+```
+
+---
+
+# 11. Context API vs State Management Libraries
+
+## 11.1 Context API (built-in, good for simple/medium global state)
+
+```jsx
+const AuthContext = createContext();
+
+function AuthProvider({ children }) {
+  const [user, setUser] = useState(null);
+  const login = (userData) => setUser(userData);
+  const logout = () => setUser(null);
+
+  return (
+    <AuthContext.Provider value={{ user, login, logout }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+function useAuth() { return useContext(AuthContext); }
+```
+**Limitation:** Every consumer re-renders when ANY value in the context changes — not ideal for frequently-changing, large global state.
+
+## 11.2 Redux Toolkit (predictable state container for large apps)
+
+```jsx
+// employeeSlice.js
+import { createSlice } from '@reduxjs/toolkit';
+
+const employeeSlice = createSlice({
+  name: 'employees',
+  initialState: [],
+  reducers: {
+    addEmployee: (state, action) => { state.push(action.payload); },  // Redux Toolkit allows "mutating" via Immer internally
+    removeEmployee: (state, action) => state.filter(e => e.id !== action.payload)
+  }
+});
+
+export const { addEmployee, removeEmployee } = employeeSlice.actions;
+export default employeeSlice.reducer;
+```
+
+```jsx
+// Component usage
+import { useSelector, useDispatch } from 'react-redux';
+import { addEmployee } from './employeeSlice';
+
+function EmployeeList() {
+  const employees = useSelector(state => state.employees);
+  const dispatch = useDispatch();
+
+  return (
+    <div>
+      <button onClick={() => dispatch(addEmployee({ id: 1, name: 'Raj' }))}>Add</button>
+      {employees.map(e => <p key={e.id}>{e.name}</p>)}
+    </div>
+  );
+}
+```
+
+## 11.3 Zustand (lightweight alternative, less boilerplate)
+
+```jsx
+import { create } from 'zustand';
+
+const useEmployeeStore = create((set) => ({
+  employees: [],
+  addEmployee: (emp) => set(state => ({ employees: [...state.employees, emp] }))
+}));
+
+// Usage - no Provider needed!
+function EmployeeList() {
+  const { employees, addEmployee } = useEmployeeStore();
+  return <button onClick={() => addEmployee({ id: 1, name: 'Raj' })}>Add</button>;
+}
+```
+
+### Context API vs Redux vs Zustand
+
+| Aspect | Context API | Redux Toolkit | Zustand |
+|---|---|---|---|
+| Boilerplate | Low | Higher (slices, store setup) | Very low |
+| DevTools/time-travel debugging | No | Yes (excellent) | Limited |
+| Best for | Simple global state (theme, auth) | Large, complex apps with many interdependent state slices | Small-medium apps wanting simplicity without Redux ceremony |
+| Re-render granularity | Coarse (all consumers re-render) | Fine (via useSelector) | Fine (selector-based) |
+
+---
+
+# 12. HTTP Calls & Data Fetching
+
+## 12.1 Fetch API / Axios
+
+```jsx
+useEffect(() => {
+  async function loadEmployees() {
+    try {
+      const res = await fetch('/api/employees');
+      if (!res.ok) throw new Error('Failed to fetch');
+      const data = await res.json();
+      setEmployees(data);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+  loadEmployees();
+}, []);
+```
+
+## 12.2 React Query / TanStack Query (recommended for real apps — handles caching, refetching, loading states)
+
+```jsx
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+
+function EmployeeList() {
+  const { data: employees, isLoading, error } = useQuery({
+    queryKey: ['employees'],
+    queryFn: () => fetch('/api/employees').then(res => res.json())
+  });
+
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: (newEmp) => fetch('/api/employees', { method: 'POST', body: JSON.stringify(newEmp) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['employees'] })   // auto-refetch after mutation
+  });
+
+  if (isLoading) return <p>Loading...</p>;
+  if (error) return <p>Error!</p>;
+  return <ul>{employees.map(e => <li key={e.id}>{e.name}</li>)}</ul>;
+}
+```
+**Why React Query over plain useEffect+fetch:** Built-in caching, background refetching, deduplication of identical requests, and automatic loading/error state management — eliminates a LOT of boilerplate.
+
+---
+
+# 13. Performance Optimization
+
+## 13.1 React.memo (skip re-render if props haven't changed)
+
+```jsx
+const EmployeeCard = React.memo(function EmployeeCard({ name }) {
+  console.log('Rendering', name);
+  return <p>{name}</p>;
+});
+```
+Only re-renders when `name` prop actually changes (shallow comparison) — must be paired with `useCallback`/`useMemo` on the parent to avoid passing new object/function references every render.
+
+## 13.2 Code Splitting with lazy + Suspense
+
+```jsx
+const HeavyChart = lazy(() => import('./HeavyChart'));
+
+<Suspense fallback={<Spinner />}>
+  <HeavyChart />
+</Suspense>
+```
+
+## 13.3 Virtualization (for huge lists)
+
+```jsx
+import { FixedSizeList } from 'react-window';
+
+<FixedSizeList height={400} itemCount={10000} itemSize={35} width={300}>
+  {({ index, style }) => <div style={style}>Row {index}</div>}
+</FixedSizeList>
+```
+Only renders the visible rows in the DOM, drastically improving performance for huge lists.
+
+## 13.4 Avoiding Unnecessary Re-renders — Common Mistakes
+
+```jsx
+// BAD - creates a new object every render, breaks React.memo on Child
+<Child style={{ color: 'red' }} />
+
+// GOOD - stable reference
+const style = useMemo(() => ({ color: 'red' }), []);
+<Child style={style} />
+```
+
+---
+
+# 14. Error Boundaries
+
+```jsx
+class ErrorBoundary extends React.Component {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() { return { hasError: true }; }
+
+  componentDidCatch(error, info) {
+    console.error('Caught error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) return <h2>Something went wrong.</h2>;
+    return this.props.children;
+  }
+}
+
+// Usage
+<ErrorBoundary>
+  <EmployeeList />
+</ErrorBoundary>
+```
+**Note:** Error Boundaries must currently be class components (no hook-based equivalent exists natively yet) — catches rendering errors in the component tree below them, but NOT errors in event handlers or async code (those need regular try/catch).
+
+---
+
+# 15. Refs & the DOM
+
+```jsx
+// forwardRef - pass a ref through to a child's DOM node
+const CustomInput = React.forwardRef((props, ref) => <input ref={ref} {...props} />);
+
+function Parent() {
+  const inputRef = useRef();
+  useEffect(() => inputRef.current.focus(), []);
+  return <CustomInput ref={inputRef} />;
+}
+```
+
+---
+
+# 16. Portals
+
+```jsx
+import { createPortal } from 'react-dom';
+
+function Modal({ children }) {
+  return createPortal(
+    <div className="modal">{children}</div>,
+    document.getElementById('modal-root')   // renders OUTSIDE the normal component DOM hierarchy
+  );
+}
+```
+**Use case:** Modals, tooltips, dropdowns — anything that needs to visually "break out" of a parent's CSS `overflow: hidden` or `z-index` stacking context, while still behaving as a normal React child for events/context.
+
+---
+
+# 17. Higher-Order Components (HOC) & Render Props (older patterns, mostly replaced by hooks now)
+
+## 17.1 HOC
+
+```jsx
+function withLoading(Component) {
+  return function WrappedComponent({ isLoading, ...props }) {
+    if (isLoading) return <p>Loading...</p>;
+    return <Component {...props} />;
+  };
+}
+
+const EmployeeListWithLoading = withLoading(EmployeeList);
+```
+
+## 17.2 Render Props
+
+```jsx
+function DataFetcher({ url, render }) {
+  const [data, setData] = useState(null);
+  useEffect(() => { fetch(url).then(res => res.json()).then(setData); }, [url]);
+  return render(data);
+}
+
+// Usage
+<DataFetcher url="/api/employees" render={data => <EmployeeList employees={data} />} />
+```
+
+**Note:** Both patterns are largely superseded by **custom hooks** in modern React — hooks solve the same reusability problem with far less nesting/boilerplate.
+
+---
+
+# 18. Styling Approaches
+
+```jsx
+// 1. Plain CSS / CSS Modules
+import styles from './Employee.module.css';
+<div className={styles.card}>...</div>
+
+// 2. Inline styles
+<div style={{ color: 'red', fontSize: 16 }}>...</div>
+
+// 3. Styled Components (CSS-in-JS)
+const Card = styled.div`
+  padding: 16px;
+  border-radius: 8px;
+`;
+
+// 4. Tailwind CSS (utility-first)
+<div className="p-4 rounded-lg bg-white shadow">...</div>
+```
+
+| Approach | Pros | Cons |
+|---|---|---|
+| CSS Modules | Scoped by default, familiar CSS | Extra build config |
+| Inline styles | Simple, dynamic | No pseudo-classes/media queries, no caching |
+| Styled Components | Scoped, dynamic props-based styling | Runtime overhead, extra bundle size |
+| Tailwind | Fast development, consistent design system | Verbose className strings, learning curve |
+
+---
+
+# 19. Testing (Jest + React Testing Library)
+
+```jsx
+import { render, screen, fireEvent } from '@testing-library/react';
+import Counter from './Counter';
+
+test('increments count when button is clicked', () => {
+  render(<Counter />);
+  const button = screen.getByRole('button', { name: /increment/i });
+  fireEvent.click(button);
+  expect(screen.getByText('Count: 1')).toBeInTheDocument();
+});
+
+test('renders employee name', () => {
+  render(<Employee name="Raj" age={28} />);
+  expect(screen.getByText(/Raj/i)).toBeInTheDocument();
+});
+```
+
+**React Testing Library philosophy:** Test components the way a USER interacts with them (by visible text, roles, labels) rather than testing internal implementation details (like component state directly) — makes tests more resilient to refactoring.
+
+---
+
+# 20. React Fiber & Virtual DOM (How React Actually Works Internally)
+
+## 20.1 Virtual DOM
+React keeps a lightweight JS representation of the UI in memory. When state changes, React:
+1. Builds a new Virtual DOM tree.
+2. **Diffs** it against the previous Virtual DOM tree (reconciliation).
+3. Calculates the minimal set of real DOM changes needed.
+4. Applies only those changes to the actual DOM — much faster than re-rendering everything.
+
+## 20.2 React Fiber
+The reconciliation engine (since React 16) that makes rendering **interruptible** — React can pause, prioritize urgent updates (like typing), and resume less urgent work, instead of blocking the main thread with one long synchronous render pass.
+
+## 20.3 Reconciliation & Keys (recap with more depth)
+When comparing lists, React uses the `key` prop to match old and new elements. Without stable keys (or using array index when items are reordered/inserted), React may unnecessarily re-create or misattribute DOM elements/state.
+
+---
+
+# 21. React 18/19 Notable Features
+
+| Feature | Description |
+|---|---|
+| Automatic Batching | Multiple state updates within an event handler (even across async boundaries) are batched into a single re-render |
+| Concurrent Rendering | React can prepare multiple versions of the UI at once, prioritizing urgent updates |
+| Suspense for Data Fetching | Declaratively show fallback UI while data loads, integrates with frameworks like Next.js/Relay |
+| `useTransition` | Marks state updates as non-urgent, keeping the UI responsive during heavy re-renders |
+| `useDeferredValue` | Defers re-rendering a value until more urgent updates finish (e.g., search-as-you-type) |
+| Server Components (React 19 / Next.js) | Components that render on the server only, sending zero JS to the client for that part of the tree |
+
+```jsx
+// useTransition example
+const [isPending, startTransition] = useTransition();
+
+function handleChange(e) {
+  const value = e.target.value;
+  setInput(value);                       // urgent - update input immediately
+  startTransition(() => {
+    setFilteredResults(filterList(value)); // non-urgent - can be deferred if UI is busy
+  });
+}
+```
+
+---
+
+# 22. Next.js (Brief Overview — common follow-up topic)
+
+React alone only handles the UI layer; Next.js is a full framework built on React adding:
+
+| Feature | Benefit |
+|---|---|
+| File-based routing | No need for React Router — folder structure defines routes |
+| Server-Side Rendering (SSR) | Pages rendered on the server per-request, better SEO/initial load |
+| Static Site Generation (SSG) | Pages pre-rendered at build time, extremely fast |
+| API Routes | Build backend endpoints within the same project |
+| Server Components | Fetch data directly in components without client-side JS overhead |
+
+```jsx
+// app/employees/page.jsx (Next.js App Router)
+async function EmployeesPage() {
+  const res = await fetch('https://api.example.com/employees');  // runs on the SERVER
+  const employees = await res.json();
+  return <ul>{employees.map(e => <li key={e.id}>{e.name}</li>)}</ul>;
+}
+export default EmployeesPage;
+```
+
+### React (CSR) vs Next.js (SSR/SSG)
+
+| Aspect | Plain React (Vite/CRA) | Next.js |
+|---|---|---|
+| Rendering | Client-side only (CSR) by default | SSR, SSG, ISR, and CSR all supported |
+| SEO | Weaker (content loads via JS) | Strong (HTML pre-rendered) |
+| Best for | SPAs, dashboards, internal tools | Public-facing sites needing SEO/fast first paint |
+
+---
+
+# 23. Quick-Fire React Differences Table
+
+| Term A | Term B | Key Difference |
+|---|---|---|
+| Functional Component | Class Component | See Section 3 |
+| Controlled | Uncontrolled | See Section 9 |
+| useMemo | useCallback | See Section 8.5 |
+| useState | useReducer | See Section 8.3 |
+| useRef | useState | See Section 8.6 |
+| Props | State | Props = passed IN from parent, read-only; State = owned & managed within the component |
+| Virtual DOM | Real DOM | See Section 20 |
+| React.memo | useMemo | React.memo wraps a COMPONENT to skip re-render; useMemo memoizes a VALUE inside a component |
+| Context API | Redux | See Section 11 |
+| CSR | SSR | Client renders in browser via JS vs Server renders HTML upfront |
+| Fragment (`<>`) | div wrapper | Fragment doesn't add an extra DOM node; div does |
+
+---
+
+## Final Interview Tips for React
+
+1. Be ready to explain **why keys matter in lists** with a concrete bug example (e.g., input values swapping between rows).
+2. Know **useMemo vs useCallback** cold — a very frequently asked hook question.
+3. Practice explaining the **Virtual DOM diffing/reconciliation process** in plain language — a classic "how does React work" interview question.
+4. Understand **when Context API becomes a performance problem** and why Redux/Zustand solve it (selector-based re-renders).
+5. Be able to build a **custom hook live** (e.g., `useFetch` or `useDebounce`) — a common practical coding round task.
+6. Know the **Rules of Hooks** and be able to spot a violation in a code snippet — commonly tested.
