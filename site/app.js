@@ -557,6 +557,19 @@ const NOTES = [
 const library = () => (state.view === 'notes' ? NOTES : BOOKS);
 const openBook = () => library().find(b => b.id === state[state.view === 'notes' ? 'notes' : 'book']);
 
+// Voice finder (voice.js) opens a result: switch to Book/Notes, open that reader at file~section.
+let pendingHash = '';
+window.tpOpenTopic = (view, id, hash = '') => {
+  const key = view === 'notes' ? 'notes' : 'book';
+  const fr = $('#list iframe.book-frame');
+  const same = state.view === view && fr && fr.dataset.book === id;
+  state[key] = id;
+  store.set(key, id);
+  if (same) { fr.src = fr.src.split('#')[0] + hash; return; }
+  pendingHash = hash;
+  setView(view);
+};
+
 function setBook(id) {
   const key = state.view === 'notes' ? 'notes' : 'book';
   state[key] = id;
@@ -583,7 +596,8 @@ function bookView() {
       state.view === 'notes' ? '' : h('div', { class: 'card bookcard-soon' }, h('strong', null, 'More books coming'), h('p', { class: 'sum' }, 'The same moving, hands-on format for more topics.')),
     ];
   }
-  const frame = h('iframe', { class: 'guide book-frame', 'data-book': b.id, src: b.src, title: `${b.title} book`, loading: 'eager' });
+  const frame = h('iframe', { class: 'guide book-frame', 'data-book': b.id, src: b.src + pendingHash, title: `${b.title} book`, loading: 'eager' });
+  pendingHash = '';
   const fit = () => {
     const tabs = $('.tabs').getBoundingClientRect().height;
     frame.style.height = `${Math.max(320, window.innerHeight - frame.getBoundingClientRect().top - tabs - 8)}px`;
