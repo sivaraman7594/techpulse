@@ -213,7 +213,7 @@ body[data-view="book"] .search, body[data-view="notes"] .search { display: none;
 .bookcard-soon { opacity: .7; border-style: dashed; }
 .bookbar { display: flex; align-items: center; gap: 8px; padding: 0 2px; }
 .bookbar .link { padding: 4px 0; text-decoration: none; }
-body[data-reading] .list { max-width: 900px; }
+body[data-reading] .list { max-width: 1600px; padding: 0 12px; }
 .book-frame { border-radius: 12px; }
 @media (prefers-reduced-motion: reduce) { .bc-art::after { animation: none; } }
 .bc-art.bc-react { background: radial-gradient(120% 90% at 100% 0%, #9be7f7 0%, #087ea4 50%, #0b2533 100%); box-shadow: inset 6px 0 0 rgba(0,0,0,.18), 0 6px 14px rgba(8,126,164,.25); }
