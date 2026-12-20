@@ -1,0 +1,536 @@
+<!-- part: Complete guides -->
+# ONE Complete System, End-to-End: Microservices + Event-Driven Architecture on Az (Claude)
+> From your notes · Claude · Claude · updated 9 Aug 2026
+
+## ONE Complete System, End-to-End: Microservices + Event-Driven Architecture on Azure with .NET Core
+
+This is not a reference — this is ONE real system, built completely, so you can see exactly how every piece connects. We build an e-commerce order platform with 4 microservices, wire up every required Azure service, show the COMPLETE `.NET` configuration for each service, and then trace one user action through the entire system, step by step, touching every service.
+
+---
+
+# THE SYSTEM WE'RE BUILDING
+
+```
+Order Service        — accepts orders, publishes "OrderPlaced" events
+Inventory Service     — reacts to orders, reserves stock, publishes "StockReserved"/"StockUnavailable"
+Billing Service        — reacts to stock reservation, charges payment
+Notification Service   — subscribes to all events, pushes real-time updates to the browser via SignalR
+Angular/React Frontend  — the UI, talking to everything through one gateway
+```
+
+Every service owns its own database. They never call each other's databases directly. They communicate ASYNCHRONOUSLY via Azure Service Bus (the event-driven backbone), except for the ONE synchronous check (real-time stock availability at checkout) that genuinely needs an immediate answer.
+
+---
+
+# PART 1: PROVISION EVERY AZURE RESOURCE THIS SYSTEM NEEDS
+
+Run these in order. This is the COMPLETE resource list for the entire system — nothing added later, nothing missing.
+
+```bash
+# 1. Foundation
+az group create --name rg-ecommerce-prod --location centralindia
+az keyvault create --name kv-ecommerce-prod --resource-group rg-ecommerce-prod
+
+# 2. Container Registry - all 4 services' Docker images live here
+az acr create --name acrecommerce --resource-group rg-ecommerce-prod --sku Standard
+
+# 3. Container Apps Environment - shared hosting environment for all 4 services
+az containerapp env create --name cae-ecommerce-prod --resource-group rg-ecommerce-prod --location centralindia
+
+# 4. Databases - ONE per service, never shared
+az sql server create --name sql-ecommerce-prod --resource-group rg-ecommerce-prod --admin-user sqladmin --admin-password "<StrongPassword>"
+az sql db create --resource-group rg-ecommerce-prod --server sql-ecommerce-prod --name OrdersDb --service-objective S1
+az sql db create --resource-group rg-ecommerce-prod --server sql-ecommerce-prod --name InventoryDb --service-objective S1
+az sql db create --resource-group rg-ecommerce-prod --server sql-ecommerce-prod --name BillingDb --service-objective S1
+
+# 5. Service Bus - the event backbone connecting all services
+az servicebus namespace create --name sb-ecommerce-prod --resource-group rg-ecommerce-prod --sku Standard
+az servicebus topic create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --name order-placed
+az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --topic-name order-placed --name inventory-sub
+az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --topic-name order-placed --name notification-sub
+
+az servicebus topic create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --name stock-reserved
+az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --topic-name stock-reserved --name billing-sub
+az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --topic-name stock-reserved --name notification-sub
+
+az servicebus topic create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --name payment-processed
+az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --topic-name payment-processed --name order-sub
+az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --topic-name payment-processed --name notification-sub
+
+# 6. SignalR Service - real-time push to the browser
+az signalr create --name signalr-ecommerce-prod --resource-group rg-ecommerce-prod --sku Standard_S1 --unit-count 1
+
+# 7. API Management - the single entry point for the frontend
+az apim create --name apim-ecommerce-prod --resource-group rg-ecommerce-prod --publisher-email admin@ecommerce.com --publisher-name "Ecommerce" --sku-name Developer
+
+# 8. Application Insights - one per service for isolated telemetry, or shared - here shared for simplicity
+az monitor app-insights component create --app appi-ecommerce-prod --location centralindia --resource-group rg-ecommerce-prod
+
+# 9. Static Web App - the Angular/React frontend
+az staticwebapp create --name swa-ecommerce-frontend --resource-group rg-ecommerce-prod --location centralus
+```
+
+**Why this exact resource list and no more:** Every resource here maps to a SPECIFIC need identified in the architecture — 3 databases (data isolation per service), Service Bus topics matching EXACTLY the 3 events that flow between services, SignalR for the ONE real-time requirement, APIM as the ONE frontend-facing entry point. Nothing is provisioned speculatively "in case we need it."
+
+---
+
+# PART 2: CREATE THE 4 CONTAINER APPS WITH PER-SERVICE MANAGED IDENTITY
+
+```bash
+for service in order-service inventory-service billing-service notification-service; do
+  az containerapp create --name $service --resource-group rg-ecommerce-prod --environment cae-ecommerce-prod \
+    --image acrecommerce.azurecr.io/$service:1.0.0 --target-port 80 --ingress external \
+    --min-replicas 1 --max-replicas 5
+  az containerapp identity assign --name $service --resource-group rg-ecommerce-prod --system-assigned
+done
+```
+
+**Grant each service's identity access to EXACTLY what it needs, nothing more:**
+```bash
+# Order Service: its OWN database secret + Service Bus send rights on order-placed
+ORDER_PRINCIPAL=$(az containerapp identity show --name order-service --resource-group rg-ecommerce-prod --query principalId -o tsv)
+az keyvault set-policy --name kv-ecommerce-prod --object-id $ORDER_PRINCIPAL --secret-permissions get list
+
+# Repeat identically for inventory-service, billing-service, notification-service,
+# each getting Key Vault access for ONLY its own database connection string secret
+```
+
+---
+
+# PART 3: STORE EVERY SECRET (Never Once in App Settings Directly)
+
+```bash
+az keyvault secret set --vault-name kv-ecommerce-prod --name "OrdersDbConnection" --value "Server=tcp:sql-ecommerce-prod.database.windows.net;Database=OrdersDb;..."
+az keyvault secret set --vault-name kv-ecommerce-prod --name "InventoryDbConnection" --value "Server=tcp:sql-ecommerce-prod.database.windows.net;Database=InventoryDb;..."
+az keyvault secret set --vault-name kv-ecommerce-prod --name "BillingDbConnection" --value "Server=tcp:sql-ecommerce-prod.database.windows.net;Database=BillingDb;..."
+az keyvault secret set --vault-name kv-ecommerce-prod --name "ServiceBusConnection" \
+  --value "$(az servicebus namespace authorization-rule keys list --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --name RootManageSharedAccessKey --query primaryConnectionString -o tsv)"
+az keyvault secret set --vault-name kv-ecommerce-prod --name "SignalRConnection" \
+  --value "$(az signalr key list --name signalr-ecommerce-prod --resource-group rg-ecommerce-prod --query primaryConnectionString -o tsv)"
+```
+
+---
+
+# PART 4: COMPLETE .NET CONFIGURATION — ORDER SERVICE
+
+This is the FULL `Program.cs` — every piece wired up, nothing omitted.
+
+```csharp
+// OrderService/Program.cs
+var builder = WebApplication.CreateBuilder(args);
+
+// 1. Key Vault - ALL secrets loaded here, before anything else that needs them
+builder.Configuration.AddAzureKeyVault(
+    new Uri("https://kv-ecommerce-prod.vault.azure.net/"),
+    new DefaultAzureCredential());   // works via Managed Identity in Azure, falls back to az login locally
+
+// 2. Database
+builder.Services.AddDbContext<OrdersDbContext>(options =>
+    options.UseSqlServer(builder.Configuration["OrdersDbConnection"],
+        sql => sql.EnableRetryOnFailure(maxRetryCount: 5)));   // transient fault handling, per your resilience guide
+
+// 3. Service Bus client - for PUBLISHING events
+builder.Services.AddSingleton(new ServiceBusClient(builder.Configuration["ServiceBusConnection"]));
+
+// 4. Application layer (Clean Architecture, per your architecture guide)
+builder.Services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(typeof(CreateOrderCommand).Assembly));
+builder.Services.AddScoped<IOrderRepository, OrderRepository>();
+
+// 5. Outbound resilient HTTP client - for the ONE synchronous call this service makes (checking stock availability)
+builder.Services.AddHttpClient<IInventoryQueryClient, InventoryQueryClient>(client =>
+    client.BaseAddress = new Uri(builder.Configuration["Services:Inventory:BaseUrl"]))
+    .AddResilienceHandler("inventory-query", resilience =>
+    {
+        resilience.AddRetry(new RetryStrategyOptions { MaxRetryAttempts = 3, UseJitter = true });
+        resilience.AddCircuitBreaker(new CircuitBreakerStrategyOptions { FailureRatio = 0.5, BreakDuration = TimeSpan.FromSeconds(30) });
+        resilience.AddTimeout(TimeSpan.FromSeconds(3));
+    });
+
+// 6. The Outbox background publisher - ensures events are NEVER lost (per your architecture guide's dual-write fix)
+builder.Services.AddHostedService<OutboxPublisherService>();
+
+// 7. Consuming events THIS service cares about (payment-processed -> update order status)
+builder.Services.AddHostedService<PaymentProcessedConsumer>();
+
+// 8. Observability
+builder.Services.AddApplicationInsightsTelemetry(builder.Configuration["ApplicationInsights:ConnectionString"]);
+
+// 9. Health checks - for deployment-slot swap validation, per your resilience guide
+builder.Services.AddHealthChecks().AddSqlServer(builder.Configuration["OrdersDbConnection"]);
+
+var app = builder.Build();
+app.MapHealthChecks("/health");
+app.MapControllers();
+app.Run();
+```
+
+**Order Service's actual business endpoint:**
+```csharp
+[ApiController]
+[Route("api/orders")]
+public class OrdersController : ControllerBase
+{
+    private readonly IMediator _mediator;
+    public OrdersController(IMediator mediator) => _mediator = mediator;
+
+    [HttpPost]
+    public async Task<IActionResult> Create(CreateOrderDto dto)
+    {
+        var result = await _mediator.Send(new CreateOrderCommand(dto));
+        return result.IsSuccess ? CreatedAtAction(nameof(Create), result.Value) : BadRequest(result.Error);
+    }
+}
+```
+
+**The command handler — this is where the Outbox Pattern actually gets used (from your architecture guide):**
+```csharp
+public class CreateOrderHandler : IRequestHandler<CreateOrderCommand, Result<Order>>
+{
+    private readonly OrdersDbContext _context;
+    private readonly IInventoryQueryClient _inventoryClient;
+
+    public async Task<Result<Order>> Handle(CreateOrderCommand request, CancellationToken ct)
+    {
+        // The ONE synchronous call in this whole system - checkout needs an IMMEDIATE stock answer
+        var available = await _inventoryClient.CheckStockAsync(request.Dto.ProductId, request.Dto.Quantity);
+        if (!available) return Result<Order>.Failure("Out of stock");
+
+        var order = new Order(request.Dto.CustomerId, request.Dto.ProductId, request.Dto.Quantity);
+        _context.Orders.Add(order);
+
+        // Outbox: the event is saved in the SAME transaction as the order - atomic, no dual-write gap
+        _context.OutboxMessages.Add(new OutboxMessage
+        {
+            EventType = "OrderPlaced",
+            Payload = JsonSerializer.Serialize(new OrderPlacedEvent { OrderId = order.Id, ProductId = order.ProductId, Quantity = order.Quantity }),
+            CreatedAt = DateTime.UtcNow
+        });
+
+        await _context.SaveChangesAsync(ct);   // ONE atomic commit
+        return Result<Order>.Success(order);
+    }
+}
+```
+
+**The Outbox publisher — the background service that ACTUALLY sends to Service Bus:**
+```csharp
+public class OutboxPublisherService : BackgroundService
+{
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ServiceBusClient _serviceBusClient;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var sender = _serviceBusClient.CreateSender("order-placed");
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
+
+            var unpublished = await context.OutboxMessages.Where(m => !m.Published).Take(50).ToListAsync(stoppingToken);
+            foreach (var msg in unpublished)
+            {
+                await sender.SendMessageAsync(new ServiceBusMessage(msg.Payload) { MessageId = msg.Id.ToString() }, stoppingToken);
+                msg.Published = true;
+            }
+            if (unpublished.Any()) await context.SaveChangesAsync(stoppingToken);
+            await Task.Delay(TimeSpan.FromSeconds(3), stoppingToken);
+        }
+    }
+}
+```
+
+**appsettings.json for Order Service (non-secret config only — secrets come from Key Vault):**
+```json
+{
+  "Services": { "Inventory": { "BaseUrl": "https://inventory-service.internal.centralindia.azurecontainerapps.io/" } },
+  "Logging": { "LogLevel": { "Default": "Information" } }
+}
+```
+
+---
+
+# PART 5: COMPLETE .NET CONFIGURATION — INVENTORY SERVICE
+
+```csharp
+// InventoryService/Program.cs
+var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddAzureKeyVault(new Uri("https://kv-ecommerce-prod.vault.azure.net/"), new DefaultAzureCredential());
+
+builder.Services.AddDbContext<InventoryDbContext>(options =>
+    options.UseSqlServer(builder.Configuration["InventoryDbConnection"], sql => sql.EnableRetryOnFailure()));
+
+builder.Services.AddSingleton(new ServiceBusClient(builder.Configuration["ServiceBusConnection"]));
+
+// Consuming "OrderPlaced" - this service's REACTION to the event Order Service publishes
+builder.Services.AddHostedService<OrderPlacedConsumer>();
+
+builder.Services.AddApplicationInsightsTelemetry(builder.Configuration["ApplicationInsights:ConnectionString"]);
+var app = builder.Build();
+app.MapControllers();   // exposes the SYNCHRONOUS stock-check endpoint Order Service calls directly
+app.Run();
+```
+
+**The synchronous endpoint (the ONE thing this service exposes for direct calls):**
+```csharp
+[HttpGet("api/stock/{productId}/available")]
+public async Task<IActionResult> CheckAvailability(int productId, [FromQuery] int quantity)
+{
+    var stock = await _context.Stock.FirstOrDefaultAsync(s => s.ProductId == productId);
+    return Ok(stock != null && stock.Quantity >= quantity);
+}
+```
+
+**The event consumer — IDEMPOTENT, per your resilience guide's at-least-once delivery guidance:**
+```csharp
+public class OrderPlacedConsumer : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var processor = _client.CreateProcessor("order-placed", "inventory-sub");
+        processor.ProcessMessageAsync += async args =>
+        {
+            var evt = JsonSerializer.Deserialize<OrderPlacedEvent>(args.Message.Body);
+            using var scope = _scopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
+
+            if (await context.ProcessedEvents.AnyAsync(e => e.EventId == args.Message.MessageId))
+            {
+                await args.CompleteMessageAsync(args.Message);   // already handled, idempotent skip
+                return;
+            }
+
+            var stock = await context.Stock.FirstAsync(s => s.ProductId == evt.ProductId);
+            stock.Quantity -= evt.Quantity;
+            context.ProcessedEvents.Add(new ProcessedEvent { EventId = args.Message.MessageId });
+
+            // Publish the NEXT event in the chain - "StockReserved" - which Billing Service will react to
+            context.OutboxMessages.Add(new OutboxMessage
+            {
+                EventType = "StockReserved",
+                Payload = JsonSerializer.Serialize(new StockReservedEvent { OrderId = evt.OrderId })
+            });
+
+            await context.SaveChangesAsync();
+            await args.CompleteMessageAsync(args.Message);
+        };
+        processor.ProcessErrorAsync += args => { _logger.LogError(args.Exception, "Error processing message"); return Task.CompletedTask; };
+        await processor.StartProcessingAsync(stoppingToken);
+    }
+}
+```
+*(This service ALSO has its own `OutboxPublisherService` identical in structure to Order Service's, publishing "StockReserved" to Service Bus — omitted here for brevity, same pattern as Part 4.)*
+
+---
+
+# PART 6: BILLING SERVICE — CONSUMES "StockReserved", PUBLISHES "PaymentProcessed"
+
+```csharp
+public class StockReservedConsumer : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var processor = _client.CreateProcessor("stock-reserved", "billing-sub");
+        processor.ProcessMessageAsync += async args =>
+        {
+            var evt = JsonSerializer.Deserialize<StockReservedEvent>(args.Message.Body);
+            var chargeResult = await _paymentGateway.ChargeAsync(evt.OrderId);   // third-party dependency - Polly-wrapped, per your challenges guide
+
+            using var scope = _scopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<BillingDbContext>();
+            context.OutboxMessages.Add(new OutboxMessage
+            {
+                EventType = "PaymentProcessed",
+                Payload = JsonSerializer.Serialize(new PaymentProcessedEvent { OrderId = evt.OrderId, Success = chargeResult.Success })
+            });
+            await context.SaveChangesAsync();
+            await args.CompleteMessageAsync(args.Message);
+        };
+        await processor.StartProcessingAsync(stoppingToken);
+    }
+}
+```
+
+**Order Service's OTHER consumer — closing the loop by reacting to "PaymentProcessed":**
+```csharp
+public class PaymentProcessedConsumer : BackgroundService   // lives back in Order Service (Part 4)
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var processor = _client.CreateProcessor("payment-processed", "order-sub");
+        processor.ProcessMessageAsync += async args =>
+        {
+            var evt = JsonSerializer.Deserialize<PaymentProcessedEvent>(args.Message.Body);
+            using var scope = _scopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
+            var order = await context.Orders.FindAsync(evt.OrderId);
+            order.Status = evt.Success ? OrderStatus.Confirmed : OrderStatus.Failed;   // business rule enforced INSIDE the entity, per Clean Architecture
+            await context.SaveChangesAsync();
+            await args.CompleteMessageAsync(args.Message);
+        };
+        await processor.StartProcessingAsync(stoppingToken);
+    }
+}
+```
+
+---
+
+# PART 7: NOTIFICATION SERVICE — THE REAL-TIME BRIDGE
+
+```csharp
+// NotificationService/Program.cs
+var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddAzureKeyVault(new Uri("https://kv-ecommerce-prod.vault.azure.net/"), new DefaultAzureCredential());
+
+builder.Services.AddSignalR().AddAzureSignalR(builder.Configuration["SignalRConnection"]);
+builder.Services.AddSingleton(new ServiceBusClient(builder.Configuration["ServiceBusConnection"]));
+builder.Services.AddHostedService<AllEventsConsumer>();   // subscribes to notification-sub on ALL THREE topics
+
+var app = builder.Build();
+app.MapHub<OrderHub>("/orderHub");
+app.Run();
+```
+
+```csharp
+public class OrderHub : Hub
+{
+    public async Task JoinOrderGroup(int orderId) => await Groups.AddToGroupAsync(Context.ConnectionId, $"order-{orderId}");
+}
+
+public class AllEventsConsumer : BackgroundService
+{
+    private readonly IHubContext<OrderHub> _hub;
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // subscribes to ALL three "notification-sub" subscriptions created in Part 1
+        await StartProcessor("order-placed", "notification-sub", async body =>
+        {
+            var evt = JsonSerializer.Deserialize<OrderPlacedEvent>(body);
+            await _hub.Clients.Group($"order-{evt.OrderId}").SendAsync("StatusChanged", "Order Placed");
+        }, stoppingToken);
+
+        await StartProcessor("stock-reserved", "notification-sub", async body =>
+        {
+            var evt = JsonSerializer.Deserialize<StockReservedEvent>(body);
+            await _hub.Clients.Group($"order-{evt.OrderId}").SendAsync("StatusChanged", "Stock Reserved");
+        }, stoppingToken);
+
+        await StartProcessor("payment-processed", "notification-sub", async body =>
+        {
+            var evt = JsonSerializer.Deserialize<PaymentProcessedEvent>(body);
+            await _hub.Clients.Group($"order-{evt.OrderId}").SendAsync("StatusChanged", evt.Success ? "Confirmed" : "Payment Failed");
+        }, stoppingToken);
+    }
+}
+```
+
+---
+
+# PART 8: API MANAGEMENT — WIRING THE FRONTEND TO EVERYTHING
+
+```bash
+az apim api create --resource-group rg-ecommerce-prod --service-name apim-ecommerce-prod \
+  --api-id orders-api --path orders --display-name "Orders" --service-url "https://order-service.internal"
+
+# JWT validation policy applied globally, per your challenges guide
+az apim api policy create --resource-group rg-ecommerce-prod --service-name apim-ecommerce-prod \
+  --api-id orders-api --policy-format xml --value @jwt-validation-policy.xml
+```
+
+**Frontend configuration (Angular):**
+```typescript
+export const environment = {
+  apiUrl: 'https://apim-ecommerce-prod.azure-api.net',          // ONE gateway URL for orders, everything
+  realtimeHubUrl: 'https://notification-service.internal/orderHub'
+};
+```
+
+---
+
+# PART 9: THE COMPLETE END-TO-END FLOW — TRACING ONE USER ACTION
+
+**A user clicks "Place Order" in the Angular app. Here is EVERY system this touches, in order:**
+
+```
+1.  Angular sends POST https://apim-ecommerce-prod.azure-api.net/orders/api/orders
+    with Authorization: Bearer <JWT>
+
+2.  API Management validates the JWT (validate-jwt policy), routes to Order Service
+
+3.  Order Service's OrdersController receives the request, dispatches CreateOrderCommand via MediatR
+
+4.  CreateOrderHandler calls Inventory Service SYNCHRONOUSLY (the one direct call in this system)
+    → GET https://inventory-service.internal/api/stock/5/available?quantity=2
+    → wrapped in Polly retry + circuit breaker + timeout (Part 4, Section 5)
+
+5.  Inventory Service confirms stock is available (queries its OWN InventoryDb)
+
+6.  Order Service saves the Order AND an Outbox "OrderPlaced" message in ONE
+    atomic transaction to OrdersDb (Part 4's Outbox Pattern)
+
+7.  Order Service returns 201 Created to the browser IMMEDIATELY - the user sees
+    "Order placed!" without waiting for anything downstream
+
+8.  [Async, seconds later] OutboxPublisherService (BackgroundService) reads the
+    unpublished Outbox row and sends it to the "order-placed" Service Bus topic
+
+9.  TWO subscribers receive a COPY of that message independently:
+    a) Inventory Service's inventory-sub → OrderPlacedConsumer reacts:
+       - checks idempotency (ProcessedEvents table)
+       - deducts stock in InventoryDb
+       - writes its OWN Outbox "StockReserved" message
+       - its OWN OutboxPublisherService sends it to "stock-reserved" topic
+    b) Notification Service's notification-sub → pushes "Order Placed" via
+       SignalR to any browser subscribed to group "order-{orderId}"
+
+10. Billing Service's billing-sub receives "StockReserved":
+    - calls the external payment gateway (Polly-wrapped third-party call)
+    - writes its OWN Outbox "PaymentProcessed" message
+    - publishes to "payment-processed" topic
+
+11. TWO subscribers receive "PaymentProcessed":
+    a) Order Service's order-sub → PaymentProcessedConsumer updates the
+       Order's status to Confirmed/Failed in OrdersDb (business rule
+       enforced INSIDE the Order entity itself, per Clean Architecture)
+    b) Notification Service's notification-sub → pushes the FINAL status
+       via SignalR
+
+12. The browser, subscribed via SignalR the whole time, receives THREE
+    live status updates in sequence: "Order Placed" → "Stock Reserved" →
+    "Confirmed" - with ZERO polling, and the user watching their order's
+    status update in real time without ever refreshing the page
+```
+
+**Why step 7 (returning immediately, before steps 8-12 even start) is the entire point of this architecture:** The user gets a FAST response (Order Service only waited on ONE synchronous call — the stock check). Everything else happens asynchronously in the background, decoupled in time — if Billing Service were slow or briefly down, the user's initial checkout experience is completely unaffected; they'd just see the SignalR status updates arrive a bit later than usual, rather than their entire checkout hanging or failing.
+
+---
+
+# PART 10: LOCAL DEVELOPMENT FOR THIS ENTIRE SYSTEM
+
+```json
+// Order Service - local.settings.json / appsettings.Development.json
+{
+  "OrdersDbConnection": "Server=(localdb)\\mssqllocaldb;Database=OrdersDb_Dev;",
+  "ServiceBusConnection": "<a real, low-cost Dev-tier Service Bus namespace shared by the team>",
+  "Services": { "Inventory": { "BaseUrl": "https://localhost:5002/" } }
+}
+```
+`DefaultAzureCredential` (used in every `Program.cs` above) automatically falls back to your `az login` session locally, so the SAME Key Vault-loading code works unchanged in both environments — no `#if DEBUG` branching needed anywhere in this system's code.
+
+---
+
+## Master Summary — Every Azure Service in This System and Its Exact Job
+
+| Azure Service | Exact Role in This System |
+|---|---|
+| Container Apps (x4) | Hosts each of the 4 microservices |
+| Container Registry | Stores all 4 services' Docker images |
+| Azure SQL (3 databases) | One isolated database per service |
+| Service Bus (3 topics, 6 subscriptions) | Carries all 3 inter-service events to their consumers |
+| SignalR Service | Bridges Service Bus events to the live browser connection |
+| API Management | Single entry point, JWT validation, routes to Order Service |
+| Key Vault | Every secret, for every service, accessed via each service's own Managed Identity |
+| Application Insights | Distributed tracing across all 4 services for one request |
+| Static Web Apps | Hosts the Angular/React frontend |
+
+This is the complete, working system — every Azure resource justified by a specific need, every `.NET` file shown in full, and the full request lifecycle traced end to end.

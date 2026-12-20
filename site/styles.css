@@ -112,7 +112,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .section-note { font-size: 12px; color: var(--muted); padding: 0 2px; }
 
 .tabs {
-  position: fixed; bottom: 0; left: 0; right: 0; z-index: 5; display: grid; grid-template-columns: repeat(7, 1fr);
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 5; display: grid; grid-template-columns: repeat(8, 1fr);
   background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom);
 }
 .tabs button {
@@ -190,7 +190,7 @@ body[data-guide] .search { display: none; }
 @media (prefers-reduced-motion: reduce) { .skeleton, .icon-btn.spin svg { animation: none; } }
 
 /* Book tab */
-body[data-view="book"] .search { display: none; }
+body[data-view="book"] .search, body[data-view="notes"] .search { display: none; }
 .bookcard {
   display: grid; grid-template-columns: 96px 1fr; gap: 14px; width: 100%; text-align: left; padding: 14px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 18px; box-shadow: var(--shadow);

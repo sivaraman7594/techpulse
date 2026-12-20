@@ -1,0 +1,292 @@
+{
+  "id": "angular",
+  "title": "Angular",
+  "subtitle": "Angular guides, interview sets and real-time scenarios",
+  "parts": [
+    {
+      "title": "Complete guides",
+      "chapters": [
+        {
+          "file": "001-angular-complete-guide-with-full-explanations-not.md",
+          "title": "Angular — Complete Guide With Full Explanations (Not Just Syntax) (Claude)",
+          "mins": 27
+        },
+        {
+          "file": "002-angular-complete-guide-material-claude.md",
+          "title": "Angular complete guide material (Claude)",
+          "mins": 18
+        },
+        {
+          "file": "003-angular-event-binding-and-component-communication.md",
+          "title": "Angular Event Binding and Component Communication",
+          "mins": 4
+        },
+        {
+          "file": "004-angular-forms.md",
+          "title": "Angular Forms",
+          "mins": 6
+        },
+        {
+          "file": "005-angular-lazy-loading.md",
+          "title": "Angular Lazy Loading",
+          "mins": 4
+        },
+        {
+          "file": "006-angular-memory-leaks.md",
+          "title": "Angular Memory Leaks",
+          "mins": 4
+        },
+        {
+          "file": "007-angular-observables-and-rxjs.md",
+          "title": "Angular Observables and RxJS",
+          "mins": 5
+        },
+        {
+          "file": "008-angular-overview-blackbox.md",
+          "title": "Angular Overview (blackbox)",
+          "mins": 14
+        },
+        {
+          "file": "009-angular-route-guards.md",
+          "title": "Angular Route Guards",
+          "mins": 6
+        },
+        {
+          "file": "010-angular-routing.md",
+          "title": "Angular Routing",
+          "mins": 4
+        },
+        {
+          "file": "011-complete-angular-guide-for-net-core-developers-dee.md",
+          "title": "Complete Angular Guide for .NET Core Developers (Deepseek)",
+          "mins": 26
+        }
+      ]
+    },
+    {
+      "title": "Interview Q&A",
+      "chapters": [
+        {
+          "file": "012-7-questions-regarding-angular-routing.md",
+          "title": "7 questions regarding Angular Routing.",
+          "mins": 4
+        },
+        {
+          "file": "013-angular-all-topic-interview-q-a.md",
+          "title": "Angular all topic interview q&a",
+          "mins": 39
+        },
+        {
+          "file": "014-angular-collection-1.md",
+          "title": "Angular collection 1",
+          "mins": 4
+        },
+        {
+          "file": "015-angular-deeper-set-blackbox.md",
+          "title": "Angular deeper set (blackbox)",
+          "mins": 18
+        },
+        {
+          "file": "016-angular-full-set-1.md",
+          "title": "Angular Full Set 1",
+          "mins": 6
+        },
+        {
+          "file": "017-angular-full-set-2.md",
+          "title": "Angular Full Set 2",
+          "mins": 7
+        },
+        {
+          "file": "018-angular-interview-set-1.md",
+          "title": "Angular interview set 1",
+          "mins": 8
+        },
+        {
+          "file": "019-angular-keywords-purpose.md",
+          "title": "Angular Keywords & Purpose",
+          "mins": 18
+        },
+        {
+          "file": "020-angular-set-3.md",
+          "title": "Angular Set 3",
+          "mins": 7
+        },
+        {
+          "file": "021-angular-set-4.md",
+          "title": "Angular set 4",
+          "mins": 5
+        },
+        {
+          "file": "022-angular-set-5.md",
+          "title": "Angular set 5",
+          "mins": 5
+        },
+        {
+          "file": "023-angular-set-6.md",
+          "title": "Angular Set 6",
+          "mins": 5
+        },
+        {
+          "file": "024-angular-set-7.md",
+          "title": "Angular set 7",
+          "mins": 6
+        },
+        {
+          "file": "025-angular-set-8.md",
+          "title": "Angular Set 8",
+          "mins": 6
+        },
+        {
+          "file": "026-angular-set-9-basics.md",
+          "title": "Angular Set 9 - basics",
+          "mins": 5
+        },
+        {
+          "file": "027-angular-set-10.md",
+          "title": "Angular set 10",
+          "mins": 6
+        },
+        {
+          "file": "028-angular-set-11.md",
+          "title": "Angular set 11",
+          "mins": 4
+        },
+        {
+          "file": "029-angular-set-12-basic-to-moderate.md",
+          "title": "Angular Set 12 - Basic to moderate",
+          "mins": 6
+        },
+        {
+          "file": "030-angular-set-13.md",
+          "title": "Angular Set 13",
+          "mins": 5
+        },
+        {
+          "file": "031-angular-set-14.md",
+          "title": "Angular Set 14",
+          "mins": 5
+        },
+        {
+          "file": "032-angular-set-15-basic-vs-advance.md",
+          "title": "Angular Set 15 - Basic vs advance",
+          "mins": 6
+        },
+        {
+          "file": "033-angular-set-16.md",
+          "title": "Angular Set 16",
+          "mins": 5
+        },
+        {
+          "file": "034-angular-set-17.md",
+          "title": "Angular set 17",
+          "mins": 5
+        },
+        {
+          "file": "035-angular-set-18.md",
+          "title": "Angular Set 18",
+          "mins": 5
+        },
+        {
+          "file": "036-angular-set-19-api-related.md",
+          "title": "Angular set 19 - api related",
+          "mins": 5
+        },
+        {
+          "file": "037-angular-set-20.md",
+          "title": "Angular Set 20",
+          "mins": 6
+        },
+        {
+          "file": "038-angular-set-21.md",
+          "title": "Angular Set 21",
+          "mins": 5
+        },
+        {
+          "file": "039-angular-set-22.md",
+          "title": "Angular Set 22",
+          "mins": 5
+        },
+        {
+          "file": "040-angular-set-23.md",
+          "title": "Angular Set 23",
+          "mins": 6
+        },
+        {
+          "file": "041-angular-set-24.md",
+          "title": "Angular set 24",
+          "mins": 4
+        },
+        {
+          "file": "042-angular-set-25.md",
+          "title": "Angular set 25",
+          "mins": 4
+        },
+        {
+          "file": "043-complete-angular-net-core-interview-guide-deepseek.md",
+          "title": "Complete Angular + .NET Core Interview Guide (Deepseek)",
+          "mins": 15
+        },
+        {
+          "file": "044-performance-optimization-and-architecture-best-pra.md",
+          "title": "Performance & Optimization and Architecture & Best Practices questions.",
+          "mins": 8
+        }
+      ]
+    },
+    {
+      "title": "Scenarios & challenges",
+      "chapters": [
+        {
+          "file": "045-300-angular-interview-questions-challenges-a-compr.md",
+          "title": "300+ Angular Interview Questions & Challenges: A Comprehensive Guide (Deepseek)",
+          "mins": 16
+        },
+        {
+          "file": "046-real-scenario-mix-net-angular-cloud.md",
+          "title": "Real scenario mix - .net, angular, cloud",
+          "mins": 14
+        },
+        {
+          "file": "047-real-time-scenario-examples-for-these-jwt-authenti.md",
+          "title": "real-time scenario examples for these JWT Authentication",
+          "mins": 5
+        },
+        {
+          "file": "048-real-time-scenarios-and-code-samples-for-these-adv.md",
+          "title": "real-time scenarios and code samples for these advanced Angular Reactive Forms questions.",
+          "mins": 5
+        },
+        {
+          "file": "049-real-time-scenarios-and-code-samples-for-these-adv.md",
+          "title": "real-time scenarios and code samples for these advanced Angular Routing Guard questions",
+          "mins": 4
+        },
+        {
+          "file": "050-real-time-scenarios-and-code-samples-for-these-adv.md",
+          "title": "real-time scenarios and code samples for these advanced Angular Routing questions.",
+          "mins": 4
+        },
+        {
+          "file": "051-real-time-scenarios-and-code-samples-for-these-adv.md",
+          "title": "real-time scenarios and code samples for these advanced HTTP Interceptor questions",
+          "mins": 5
+        },
+        {
+          "file": "052-real-time-scenarios-and-code-samples-for-these-ang.md",
+          "title": "real-time scenarios and code samples for these Angular Lazy Loading and Optimization questions.",
+          "mins": 5
+        },
+        {
+          "file": "053-real-time-scenarios-and-code-samples-for-these-ang.md",
+          "title": "real-time scenarios and code samples for these Angular Memory Leak and Unsubscription questions",
+          "mins": 4
+        },
+        {
+          "file": "054-real-time-scenarios-and-code-samples-for-these-rxj.md",
+          "title": "real-time scenarios and code samples for these RxJS and State Management questions",
+          "mins": 4
+        }
+      ]
+    }
+  ]
+}

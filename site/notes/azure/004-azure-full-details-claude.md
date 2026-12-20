@@ -1,0 +1,707 @@
+<!-- part: Complete guides -->
+# Azure full details (Claude)
+> From your notes · Claude · Claude · updated 27 Jul 2026
+
+## Complete Azure Guide — All Topics, Configuration & .NET Integration
+
+---
+
+# 1. Azure Fundamentals
+
+## 1.1 What is Azure?
+Microsoft's cloud platform offering Compute, Storage, Networking, Databases, AI, DevOps, and Security services on a pay-as-you-go model.
+
+## 1.2 Core Concepts
+
+| Concept | Meaning |
+|---|---|
+| Region | A physical location where Azure data centers exist (e.g., Central India, East US) |
+| Resource | A single manageable item (VM, database, storage account) |
+| Resource Group | A logical container that holds related resources, managed/deleted together |
+| Subscription | Billing boundary, contains resource groups |
+| Azure Tenant / Entra ID (Azure AD) | Identity boundary — controls user/app authentication |
+| ARM (Azure Resource Manager) | The management layer for creating/updating/deleting all Azure resources |
+
+```bash
+# Azure CLI - create a resource group
+az group create --name MyResourceGroup --location centralindia
+```
+
+## 1.3 IaaS vs PaaS vs SaaS
+
+| Aspect | IaaS | PaaS | SaaS |
+|---|---|---|---|
+| You manage | OS, runtime, app | Just the app/code | Nothing (use directly) |
+| Azure manages | Hardware, virtualization | OS, runtime, scaling | Everything |
+| Example | Virtual Machines | App Service, Azure Functions | Microsoft 365, Dynamics 365 |
+| Control | Highest | Medium | Lowest |
+
+---
+
+# 2. Compute Services
+
+## 2.1 Azure App Service (most common for .NET web apps/APIs)
+
+Fully managed PaaS for hosting web apps, APIs, and mobile backends — no server management needed.
+
+```bash
+# Create App Service Plan and Web App
+az appservice plan create --name MyPlan --resource-group MyResourceGroup --sku B1 --is-linux
+az webapp create --name MyDotNetApp --resource-group MyResourceGroup --plan MyPlan --runtime "DOTNETCORE:8.0"
+
+# Deploy from local build
+az webapp deploy --resource-group MyResourceGroup --name MyDotNetApp --src-path ./publish.zip --type zip
+```
+
+**Deploying from Visual Studio / CLI (dotnet publish + zip deploy):**
+```bash
+dotnet publish -c Release -o ./publish
+cd publish
+zip -r ../publish.zip .
+az webapp deploy --resource-group MyResourceGroup --name MyDotNetApp --src-path ../publish.zip --type zip
+```
+
+### App Service Plan Tiers
+
+| Tier | Use Case |
+|---|---|
+| Free/Shared | Testing only, no custom domain/SSL |
+| Basic (B1-B3) | Dev/test, manual scaling |
+| Standard (S1-S3) | Production, auto-scaling, staging slots |
+| Premium (P1V2/V3) | High performance, more scaling, VNet integration |
+| Isolated | Dedicated environment (App Service Environment), max security |
+
+## 2.2 Azure Functions (Serverless / Event-driven)
+
+```csharp
+// HTTP Trigger Function (.NET Isolated worker model)
+public class OrderFunction
+{
+    [Function("CreateOrder")]
+    public HttpResponseData Run(
+        [HttpTrigger(AuthorizationLevel.Function, "post", Route = "orders")] HttpRequestData req)
+    {
+        var response = req.CreateResponse(HttpStatusCode.OK);
+        response.WriteString("Order created");
+        return response;
+    }
+}
+```
+
+```bash
+az functionapp create --name MyFunctionApp --resource-group MyResourceGroup \
+  --consumption-plan-location centralindia --runtime dotnet-isolated --storage-account mystorageacct
+```
+
+### Hosting Plans for Functions
+
+| Plan | Scaling | Cost model |
+|---|---|---|
+| Consumption | Auto, scales to zero | Pay per execution |
+| Premium | Auto, pre-warmed instances (no cold start) | Pay for allocated + extra |
+| Dedicated (App Service Plan) | Manual/auto | Pay for fixed VM |
+
+## 2.3 Azure Virtual Machines (IaaS)
+
+```bash
+az vm create --resource-group MyResourceGroup --name MyVM \
+  --image Ubuntu2204 --size Standard_B2s --admin-username azureuser --generate-ssh-keys
+```
+
+## 2.4 Azure Kubernetes Service (AKS)
+
+Managed Kubernetes for containerized .NET microservices.
+
+```bash
+az aks create --resource-group MyResourceGroup --name MyAKSCluster --node-count 2 --generate-ssh-keys
+az aks get-credentials --resource-group MyResourceGroup --name MyAKSCluster
+kubectl apply -f deployment.yaml
+```
+
+## 2.5 Azure Container Apps
+
+Serverless containers — simpler than AKS, good middle ground for microservices without full Kubernetes complexity.
+
+```bash
+az containerapp create --name my-container-app --resource-group MyResourceGroup \
+  --image myregistry.azurecr.io/myapp:latest --target-port 80 --ingress external
+```
+
+### Compute Options Comparison
+
+| Service | Management overhead | Best for |
+|---|---|---|
+| App Service | Very low | Standard web apps/APIs |
+| Azure Functions | Very low | Event-driven, short-lived tasks |
+| Container Apps | Low | Microservices, containers, without full K8s complexity |
+| AKS | High | Complex microservices needing full Kubernetes control |
+| Virtual Machines | Highest | Legacy apps, full OS control needed |
+
+---
+
+# 3. Storage Services
+
+## 3.1 Azure Blob Storage (unstructured data — files, images, backups)
+
+```csharp
+// Using Azure.Storage.Blobs NuGet package
+using Azure.Storage.Blobs;
+
+var connectionString = builder.Configuration["AzureStorage:ConnectionString"];
+var blobServiceClient = new BlobServiceClient(connectionString);
+var containerClient = blobServiceClient.GetBlobContainerClient("uploads");
+await containerClient.CreateIfNotExistsAsync();
+
+var blobClient = containerClient.GetBlobClient("myfile.pdf");
+await blobClient.UploadAsync(fileStream, overwrite: true);
+
+string url = blobClient.Uri.ToString();
+```
+
+```json
+// appsettings.json
+{
+  "AzureStorage": {
+    "ConnectionString": "DefaultEndpointsProtocol=https;AccountName=mystorage;AccountKey=xxxx;EndpointSuffix=core.windows.net"
+  }
+}
+```
+
+### Blob Storage Access Tiers
+
+| Tier | Use Case | Cost |
+|---|---|---|
+| Hot | Frequently accessed data | Higher storage cost, lower access cost |
+| Cool | Infrequently accessed (30+ days) | Lower storage cost, higher access cost |
+| Archive | Rarely accessed, long retention | Lowest storage cost, retrieval takes hours |
+
+## 3.2 Azure Table Storage vs Queue Storage vs File Storage
+
+| Service | Purpose |
+|---|---|
+| Blob Storage | Unstructured files (images, videos, documents) |
+| Table Storage | NoSQL key-value store for structured, non-relational data |
+| Queue Storage | Simple messaging queue for async communication between components |
+| File Storage | Fully managed file shares accessible via SMB protocol |
+
+```csharp
+// Queue Storage example
+using Azure.Storage.Queues;
+
+var queueClient = new QueueClient(connectionString, "order-queue");
+await queueClient.CreateIfNotExistsAsync();
+await queueClient.SendMessageAsync("New order created: #1234");
+```
+
+---
+
+# 4. Database Services
+
+## 4.1 Azure SQL Database
+
+```bash
+az sql server create --name myserverxyz --resource-group MyResourceGroup \
+  --location centralindia --admin-user sqladmin --admin-password "P@ssword123!"
+
+az sql db create --resource-group MyResourceGroup --server myserverxyz \
+  --name MyAppDb --service-objective S0
+```
+
+**.NET Connection (EF Core):**
+```csharp
+// Program.cs
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlServer(builder.Configuration.GetConnectionString("AzureSqlConnection")));
+```
+
+```json
+// appsettings.json
+{
+  "ConnectionStrings": {
+    "AzureSqlConnection": "Server=tcp:myserverxyz.database.windows.net,1433;Database=MyAppDb;User ID=sqladmin;Password=P@ssword123!;Encrypt=True;TrustServerCertificate=False;"
+  }
+}
+```
+
+### DTU vs vCore Purchasing Model
+
+| Model | Description |
+|---|---|
+| DTU-based | Bundled measure of compute+storage+IO, simpler tiers (Basic/Standard/Premium) |
+| vCore-based | Independently choose compute and storage, better for predictable workloads, supports Reserved Capacity discounts |
+
+## 4.2 Azure Cosmos DB (NoSQL, globally distributed)
+
+```csharp
+using Microsoft.Azure.Cosmos;
+
+var cosmosClient = new CosmosClient(builder.Configuration["CosmosDb:ConnectionString"]);
+var container = cosmosClient.GetContainer("MyDatabase", "Orders");
+
+var order = new Order { Id = "1", CustomerName = "Raj", Total = 500 };
+await container.CreateItemAsync(order, new PartitionKey(order.Id));
+
+var query = container.GetItemQueryIterator<Order>("SELECT * FROM c WHERE c.Total > 100");
+while (query.HasMoreResults)
+{
+    var response = await query.ReadNextAsync();
+    foreach (var item in response) Console.WriteLine(item.CustomerName);
+}
+```
+
+### Cosmos DB Consistency Levels
+
+| Level | Guarantee |
+|---|---|
+| Strong | Reads always return latest committed write |
+| Bounded Staleness | Reads lag by a defined time/version window |
+| Session (default) | Consistent within a single client session |
+| Consistent Prefix | Reads never see out-of-order writes |
+| Eventual | No ordering guarantee, fastest, cheapest |
+
+## 4.3 Azure SQL vs Cosmos DB vs Azure Database for PostgreSQL/MySQL
+
+| Aspect | Azure SQL | Cosmos DB | PostgreSQL/MySQL (managed) |
+|---|---|---|---|
+| Data model | Relational | NoSQL (document, key-value, graph) | Relational |
+| Scaling | Vertical (mostly) | Horizontal (global distribution) | Vertical mostly |
+| Best for | Structured transactional apps | High-scale, globally distributed apps | Open-source app compatibility |
+
+---
+
+# 5. Security & Identity
+
+## 5.1 Microsoft Entra ID (formerly Azure AD)
+
+Identity provider for authentication/authorization across Azure and apps.
+
+```csharp
+// Program.cs - Azure AD authentication in ASP.NET Core
+builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
+    .AddMicrosoftIdentityWebApp(builder.Configuration.GetSection("AzureAd"));
+```
+
+```json
+// appsettings.json
+{
+  "AzureAd": {
+    "Instance": "https://login.microsoftonline.com/",
+    "Domain": "mycompany.onmicrosoft.com",
+    "TenantId": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+    "ClientId": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+    "ClientSecret": "your-client-secret"
+  }
+}
+```
+
+## 5.2 Managed Identity (avoid storing credentials/secrets in code)
+
+```csharp
+// System-assigned Managed Identity - no secrets needed at all
+var credential = new DefaultAzureCredential();
+var secretClient = new SecretClient(new Uri("https://mykeyvault.vault.azure.net/"), credential);
+KeyVaultSecret secret = await secretClient.GetSecretAsync("DbPassword");
+```
+
+| Type | Description |
+|---|---|
+| System-assigned | Tied to a single resource's lifecycle, deleted when resource is deleted |
+| User-assigned | Standalone identity, can be shared across multiple resources |
+
+## 5.3 Azure Key Vault (secrets, keys, certificates)
+
+```bash
+az keyvault create --name MyKeyVault --resource-group MyResourceGroup --location centralindia
+az keyvault secret set --vault-name MyKeyVault --name "DbPassword" --value "P@ssword123!"
+```
+
+```csharp
+// Program.cs - load Key Vault secrets into configuration directly
+builder.Configuration.AddAzureKeyVault(
+    new Uri("https://mykeyvault.vault.azure.net/"),
+    new DefaultAzureCredential());
+```
+
+## 5.4 Role-Based Access Control (RBAC)
+
+```bash
+az role assignment create --assignee "user@company.com" \
+  --role "Contributor" --scope /subscriptions/xxxx/resourceGroups/MyResourceGroup
+```
+
+| Role | Access Level |
+|---|---|
+| Owner | Full access + can grant access to others |
+| Contributor | Full access, but cannot grant access to others |
+| Reader | View-only access |
+| Custom Roles | Defined granular permissions |
+
+---
+
+# 6. Networking
+
+## 6.1 Virtual Network (VNet)
+Isolated private network within Azure, controls inbound/outbound traffic via subnets and Network Security Groups (NSGs).
+
+```bash
+az network vnet create --resource-group MyResourceGroup --name MyVNet \
+  --address-prefix 10.0.0.0/16 --subnet-name MySubnet --subnet-prefix 10.0.0.0/24
+```
+
+## 6.2 Application Gateway vs Load Balancer vs Front Door
+
+| Service | Layer | Purpose |
+|---|---|---|
+| Load Balancer | Layer 4 (TCP/UDP) | Distributes traffic across VMs within a region |
+| Application Gateway | Layer 7 (HTTP/HTTPS) | Web traffic load balancing, SSL termination, WAF (firewall) |
+| Front Door | Layer 7, Global | Global load balancing, CDN-like routing, closest-region routing |
+
+## 6.3 Private Endpoint vs Service Endpoint
+
+| Aspect | Private Endpoint | Service Endpoint |
+|---|---|---|
+| IP | Gets a private IP inside your VNet | Uses service's public IP, but routes via Azure backbone |
+| Security | Most secure — fully isolates traffic | Restricts access but still uses public endpoint infrastructure |
+
+---
+
+# 7. Messaging Services
+
+## 7.1 Azure Service Bus (enterprise messaging, queues + topics)
+
+```csharp
+using Azure.Messaging.ServiceBus;
+
+var client = new ServiceBusClient(connectionString);
+var sender = client.CreateSender("orders-queue");
+await sender.SendMessageAsync(new ServiceBusMessage("New Order #123"));
+
+// Receiving
+var processor = client.CreateProcessor("orders-queue");
+processor.ProcessMessageAsync += async args =>
+{
+    Console.WriteLine(args.Message.Body.ToString());
+    await args.CompleteMessageAsync(args.Message);
+};
+await processor.StartProcessingAsync();
+```
+
+## 7.2 Azure Event Grid vs Event Hub vs Service Bus
+
+| Aspect | Event Grid | Event Hub | Service Bus |
+|---|---|---|---|
+| Model | Event-driven (reactive), pub/sub | Big-data event streaming | Enterprise messaging (queues/topics) |
+| Use case | React to resource changes (e.g., blob created) | Telemetry, IoT, high-throughput logs | Ordered, reliable business messages (orders, transactions) |
+| Throughput | Low latency, low volume per event | Extremely high volume | Moderate, but guarantees ordering/transactions |
+| Message retention | Not retained (fire-and-forget) | Retained for a configurable window (replayable) | Retained until processed (queue semantics) |
+
+```csharp
+// Event Grid - handling a Blob Created event
+[Function("BlobCreatedHandler")]
+public void Run([EventGridTrigger] EventGridEvent eventGridEvent)
+{
+    Console.WriteLine($"Event: {eventGridEvent.EventType}, Subject: {eventGridEvent.Subject}");
+}
+```
+
+---
+
+# 8. Configuration & App Settings for .NET Apps
+
+## 8.1 App Service Configuration (Application Settings & Connection Strings)
+
+```bash
+az webapp config appsettings set --resource-group MyResourceGroup --name MyDotNetApp \
+  --settings ApiKey="abc123" Environment="Production"
+
+az webapp config connection-string set --resource-group MyResourceGroup --name MyDotNetApp \
+  --connection-string-type SQLAzure --settings DefaultConnection="Server=tcp:...;"
+```
+
+These override values in `appsettings.json` automatically at runtime — no code change needed, and they map to `IConfiguration` in .NET (using `:` or `__` as the hierarchy separator, e.g. `Logging__LogLevel__Default`).
+
+## 8.2 Azure App Configuration (centralized config + feature flags)
+
+```csharp
+builder.Configuration.AddAzureAppConfiguration(options =>
+{
+    options.Connect(builder.Configuration["AppConfig:ConnectionString"])
+           .UseFeatureFlags();
+});
+
+builder.Services.AddFeatureManagement();
+```
+
+```csharp
+// Using a feature flag in code
+if (await featureManager.IsEnabledAsync("NewCheckoutFlow"))
+{
+    // show new checkout UI
+}
+```
+
+## 8.3 Deployment Slots (Staging vs Production)
+
+```bash
+az webapp deployment slot create --name MyDotNetApp --resource-group MyResourceGroup --slot staging
+
+# Swap staging into production (zero-downtime deployment)
+az webapp deployment slot swap --name MyDotNetApp --resource-group MyResourceGroup --slot staging --target-slot production
+```
+
+Deployment slots let you test in a production-like environment, then swap with zero downtime — great for blue-green deployments.
+
+---
+
+# 9. Monitoring & Diagnostics
+
+## 9.1 Application Insights
+
+```csharp
+// Program.cs
+builder.Services.AddApplicationInsightsTelemetry(builder.Configuration["ApplicationInsights:ConnectionString"]);
+```
+
+```json
+{
+  "ApplicationInsights": {
+    "ConnectionString": "InstrumentationKey=xxxx-xxxx;IngestionEndpoint=https://centralindia-1.in.applicationinsights.azure.com/"
+  }
+}
+```
+
+```csharp
+// Custom tracking
+private readonly TelemetryClient _telemetryClient;
+
+_telemetryClient.TrackEvent("OrderPlaced", new Dictionary<string, string> { { "OrderId", "1234" } });
+_telemetryClient.TrackException(ex);
+```
+
+## 9.2 Azure Monitor + Log Analytics
+
+Central platform collecting metrics/logs from all Azure resources; queried using **KQL (Kusto Query Language)**.
+
+```kql
+requests
+| where success == false
+| summarize FailureCount = count() by bin(timestamp, 1h)
+| order by timestamp desc
+```
+
+---
+
+# 10. CI/CD — Azure DevOps & GitHub Actions
+
+## 10.1 Azure DevOps Pipeline (YAML) for a .NET App
+
+```yaml
+trigger:
+  - main
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+steps:
+  - task: UseDotNet@2
+    inputs:
+      version: '8.0.x'
+
+  - script: dotnet restore
+  - script: dotnet build --configuration Release
+  - script: dotnet publish -c Release -o $(Build.ArtifactStagingDirectory)
+
+  - task: AzureWebApp@1
+    inputs:
+      azureSubscription: 'MyServiceConnection'
+      appName: 'MyDotNetApp'
+      package: '$(Build.ArtifactStagingDirectory)/**/*.zip'
+```
+
+## 10.2 GitHub Actions Workflow
+
+```yaml
+name: Deploy to Azure
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet publish -c Release -o ./publish
+      - name: Deploy to Azure Web App
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: 'MyDotNetApp'
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: './publish'
+```
+
+---
+
+# 11. Infrastructure as Code (IaC)
+
+## 11.1 ARM Templates (JSON)
+
+```json
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "resources": [
+    {
+      "type": "Microsoft.Web/sites",
+      "apiVersion": "2022-03-01",
+      "name": "MyDotNetApp",
+      "location": "centralindia",
+      "properties": {
+        "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', 'MyPlan')]"
+      }
+    }
+  ]
+}
+```
+
+## 11.2 Bicep (simplified, modern alternative to ARM)
+
+```bicep
+resource appPlan 'Microsoft.Web/serverfarms@2022-03-01' = {
+  name: 'MyPlan'
+  location: 'centralindia'
+  sku: { name: 'B1' }
+}
+
+resource webApp 'Microsoft.Web/sites@2022-03-01' = {
+  name: 'MyDotNetApp'
+  location: 'centralindia'
+  properties: {
+    serverFarmId: appPlan.id
+  }
+}
+```
+
+```bash
+az deployment group create --resource-group MyResourceGroup --template-file main.bicep
+```
+
+### ARM vs Bicep vs Terraform
+
+| Aspect | ARM (JSON) | Bicep | Terraform |
+|---|---|---|---|
+| Syntax | Verbose JSON | Clean, concise DSL | HCL, cloud-agnostic |
+| Azure-only | Yes | Yes | No (multi-cloud) |
+| Readability | Low | High | High |
+
+---
+
+# 12. Caching — Azure Cache for Redis
+
+```csharp
+builder.Services.AddStackExchangeRedisCache(options =>
+{
+    options.Configuration = builder.Configuration["Redis:ConnectionString"];
+});
+
+// Usage
+await _cache.SetStringAsync("key1", "value1", new DistributedCacheEntryOptions
+{
+    AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10)
+});
+var value = await _cache.GetStringAsync("key1");
+```
+
+---
+
+# 13. Scaling
+
+## 13.1 Vertical vs Horizontal Scaling
+
+| Aspect | Vertical (Scale Up) | Horizontal (Scale Out) |
+|---|---|---|
+| Method | Increase VM/instance size (more CPU/RAM) | Add more instances |
+| Limit | Hardware ceiling | Virtually unlimited |
+| Downtime | Sometimes required | None (rolling addition) |
+
+```bash
+# Manual scale out
+az appservice plan update --name MyPlan --resource-group MyResourceGroup --number-of-workers 3
+
+# Autoscale rule based on CPU
+az monitor autoscale create --resource-group MyResourceGroup --resource MyPlan \
+  --resource-type Microsoft.Web/serverfarms --name autoscale-setting --min-count 1 --max-count 5 --count 1
+```
+
+---
+
+# 14. Azure Storage/Compute Redundancy Options
+
+| Type | Description |
+|---|---|
+| LRS (Locally Redundant Storage) | 3 copies within a single data center |
+| ZRS (Zone-Redundant Storage) | Copies across availability zones in same region |
+| GRS (Geo-Redundant Storage) | Copies in a secondary, distant region |
+| RA-GRS | GRS + read access to the secondary region |
+
+---
+
+# 15. Common Full .NET + Azure Integration Example
+
+**Program.cs — putting several pieces together:**
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+
+// Azure Key Vault for secrets
+builder.Configuration.AddAzureKeyVault(
+    new Uri(builder.Configuration["KeyVaultUrl"]!),
+    new DefaultAzureCredential());
+
+// Azure SQL via EF Core
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlServer(builder.Configuration.GetConnectionString("AzureSqlConnection")));
+
+// Application Insights
+builder.Services.AddApplicationInsightsTelemetry();
+
+// Azure AD Authentication
+builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
+    .AddMicrosoftIdentityWebApp(builder.Configuration.GetSection("AzureAd"));
+
+// Redis Cache
+builder.Services.AddStackExchangeRedisCache(options =>
+    options.Configuration = builder.Configuration["Redis:ConnectionString"]);
+
+var app = builder.Build();
+app.MapControllers();
+app.Run();
+```
+
+---
+
+# 16. Quick-Fire Azure Terms Cheat Sheet
+
+| Term A | Term B | Key Difference |
+|---|---|---|
+| App Service | Azure Functions | App Service = always-on web app; Functions = event-driven, can scale to zero |
+| Blob Storage | File Storage | Blob = REST-based unstructured storage; File = SMB-mounted file shares |
+| Azure SQL | Cosmos DB | Relational vs NoSQL/globally distributed |
+| Service Bus | Event Grid | Reliable ordered messaging vs lightweight reactive events |
+| ARM Template | Bicep | JSON verbose vs concise DSL (compiles to ARM) |
+| Managed Identity | Service Principal | Managed Identity = no credentials to manage, auto-rotated; Service Principal = app identity needing secret/cert management |
+| Resource Group | Subscription | RG = logical container of resources; Subscription = billing + access boundary containing RGs |
+| Vertical Scaling | Horizontal Scaling | Bigger machine vs more machines |
+
+---
+
+## Final Interview / Practical Tips
+
+1. Be ready to explain **why you'd choose App Service vs Azure Functions vs AKS** for a given scenario.
+2. Know how **Managed Identity removes the need for secrets** in code — a big selling point interviewers look for.
+3. Practice describing a **CI/CD pipeline** end-to-end: code push → build → test → deploy to staging slot → swap to production.
+4. Understand how **appsettings.json + App Service Application Settings** work together (App Service settings override JSON at runtime).
+5. Be comfortable explaining **Key Vault + DefaultAzureCredential** — this is the modern, secretless way of connecting .NET apps to Azure resources.

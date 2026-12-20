@@ -21,7 +21,8 @@ const LEARN_MODES = [['fundamental', 'Fundamentals'], ['docs', 'Official docs'],
   ['qa', 'Top Q&A'], ['latest', 'Latest'], ['todo', 'Not known yet']];
 const TRACKED = new Set(['fundamental', 'docs', 'interview']);   // modes with a "Mark known" button
 const LEVEL_ORDER = { basic: 0, intermediate: 1, advanced: 2 };
-const VIEWS = ['news', 'dotnet', 'learn', 'book', 'rising', 'jobs', 'opps', 'saved'];
+const VIEWS = ['news', 'dotnet', 'learn', 'book', 'notes', 'rising', 'jobs', 'opps', 'saved'];
+const isReader = v => v === 'book' || v === 'notes';   // views that show a library of books in a frame
 
 const urlView = new URLSearchParams(location.search).get('view');
 const state = {
@@ -32,6 +33,7 @@ const state = {
   known: store.get('known', {}),
   learnTopic: store.get('learnTopic', 'csharp'),
   book: new URLSearchParams(location.search).get('book') || store.get('book', null),
+  notes: store.get('notes', null),
   prevVisit: store.get('lastVisit', null),
   query: '',
   meta: null, news: [], live: store.get('live', []), liveAt: store.get('liveAt', 0), sync: null,
@@ -163,7 +165,7 @@ async function load({ quiet = false, notify = quiet } = {}) {
     return fresh;
   } catch (e) {
     console.error(e);
-    if (!state.news.length && state.view !== 'book') {
+    if (!state.news.length && !isReader(state.view)) {
       $('#list').replaceChildren(h('div', { class: 'empty' },
         'Could not load updates. ', navigator.onLine ? 'The first data refresh may still be running — try again in a few minutes.' : 'You are offline.'));
     }
@@ -433,15 +435,15 @@ function markTabs() {
 
 function render() {
   // keep an open book's frame (and the reader's place in it) across background data refreshes
-  if (state.view === 'book' && openBook() && $('#list iframe.book-frame')?.dataset.book === state.book) { markTabs(); return; }
+  if (isReader(state.view) && openBook() && $('#list iframe.book-frame')?.dataset.book === openBook().id) { markTabs(); return; }
   markTabs();
   renderChips();
   const main = $('#list');
   main.replaceChildren();
   state.list = [];
   document.body.toggleAttribute('data-guide', state.view === 'learn' && state.learnTopic === GUIDE.id);
-  document.body.toggleAttribute('data-reading', state.view === 'book' && !!openBook());
-  if (state.view === 'book') { main.append(...bookView()); return; }
+  document.body.toggleAttribute('data-reading', isReader(state.view) && !!openBook());
+  if (isReader(state.view)) { main.append(...bookView()); return; }
   if (state.view === 'rising') { renderTrends(main); return; }
   if (state.view === 'learn' && state.learnTopic === GUIDE.id) { main.append(...guideView()); return; }
   if (state.view === 'learn' && !state.learnCache[state.learnTopic]) {
@@ -541,11 +543,24 @@ const BOOKS = [
     blurb: 'Architecture, SQL, semi-structured data, loading, warehouses, performance, Time Travel, streams/tasks/dynamic tables, Snowpark, security, sharing and cost.',
     tags: ['SQL samples', 'Diagrams', 'Quizzes', 'Offline'] },
 ];
-const openBook = () => BOOKS.find(b => b.id === state.book);
+// Notes tab: the user's own notes (Joplin export) as one reader per section, site/notes/<id>/.
+const note = (id, title, kicker, blurb, tags) => ({ id: `n-${id}`, title, kicker, blurb, tags, src: `books/book.html?n=${id}` });
+const NOTES = [
+  note('dotnet', '.NET & Web API', '40 notes', 'C#, ASP.NET Core Web API, filters, JWT/OAuth2/Azure AD tokens, EF Core & ADO.NET, OOP & SOLID, all the "difference between" sets and 100-scenario banks.', ['Guides', 'Interview Q&A', 'Scenarios']),
+  note('angular', 'Angular', '54 notes', 'Complete Angular guides, 33 interview sets, routing, guards, forms, RxJS, lazy loading, memory leaks and real-time scenarios with code.', ['Guides', 'Interview Q&A', 'Scenarios']),
+  note('react', 'React', '51 notes', 'Complete React guides and reference, 33 interview sets (latest versions), 300 scenarios, JWT handling, API calling and React vs Angular.', ['Guides', 'Interview Q&A', 'Scenarios', 'React vs Angular']),
+  note('sqlserver', 'SQL Server', '20 notes', 'Interview Q&A, 250+ query sets with output, the 299-query bank, built-in functions, keywords and business scenarios.', ['Query banks', 'Interview Q&A', 'Scenarios']),
+  note('azure', 'Azure & DevOps', '25 notes', 'Azure for .NET from fundamentals to setup, failure modes and resolutions, AWS vs Azure, Functions triggers and CI/CD with Azure and GitHub Actions.', ['Guides', 'Challenges', 'CI/CD']),
+  note('architecture', 'Architecture & System Design', '13 notes', 'System design interview sets, microservices and SOA, event-driven and clean architecture, one end-to-end system and React/Angular + .NET integration.', ['Guides', 'System design']),
+  note('coding', 'C# & LINQ Coding', '9 notes', 'Hundreds of number and string problems with output (with and without LINQ), the LINQ query bank and .NET coding interview banks.', ['Coding banks', 'LINQ']),
+];
+const library = () => (state.view === 'notes' ? NOTES : BOOKS);
+const openBook = () => library().find(b => b.id === state[state.view === 'notes' ? 'notes' : 'book']);
 
 function setBook(id) {
-  state.book = id;
-  store.set('book', id);
+  const key = state.view === 'notes' ? 'notes' : 'book';
+  state[key] = id;
+  store.set(key, id);
   render();
   window.scrollTo({ top: 0 });
 }
@@ -554,16 +569,18 @@ function bookView() {
   const b = openBook();
   if (!b) {
     return [
-      h('p', { class: 'section-note' }, 'Interactive books that work offline. Pick one to start reading.'),
-      ...BOOKS.map(x => h('button', { class: 'bookcard', onclick: () => setBook(x.id) },
+      h('p', { class: 'section-note' }, state.view === 'notes'
+        ? 'Your own notes, imported from Joplin and organised by topic. Search inside each section; works offline.'
+        : 'Interactive books that work offline. Pick one to start reading.'),
+      ...library().map(x => h('button', { class: 'bookcard', onclick: () => setBook(x.id) },
         h('span', { class: 'bc-art' + (x.art ? ` bc-${x.art}` : ''), 'aria-hidden': 'true' }, h('span', null, x.art === 'react' ? '⚛' : x.art === 'angular' ? 'A' : x.title[0])),
         h('span', { class: 'bc-body' },
           h('span', { class: 'bc-kicker' }, x.kicker),
           h('strong', null, x.title),
           h('span', { class: 'bc-blurb' }, x.blurb),
           h('span', { class: 'bc-tags' }, x.tags.map(t => h('span', { class: 'tag' }, t))),
-          h('span', { class: 'btn' }, 'Open book ›')))),
-      h('div', { class: 'card bookcard-soon' }, h('strong', null, 'More books coming'), h('p', { class: 'sum' }, 'The same moving, hands-on format for more topics.')),
+          h('span', { class: 'btn' }, state.view === 'notes' ? 'Open notes ›' : 'Open book ›')))),
+      state.view === 'notes' ? '' : h('div', { class: 'card bookcard-soon' }, h('strong', null, 'More books coming'), h('p', { class: 'sum' }, 'The same moving, hands-on format for more topics.')),
     ];
   }
   const frame = h('iframe', { class: 'guide book-frame', 'data-book': b.id, src: b.src, title: `${b.title} book`, loading: 'eager' });
@@ -1013,7 +1030,7 @@ function init() {
   markTabs();
   document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
     // tapping Book again while reading goes back to the library
-    if (b.dataset.view === 'book' && state.view === 'book' && state.book) { setBook(null); return; }
+    if (isReader(b.dataset.view) && state.view === b.dataset.view && openBook()) { setBook(null); return; }
     setView(b.dataset.view);
   }));
 
@@ -1069,7 +1086,7 @@ function init() {
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
-  if (state.view === 'book') render();   // books need no feed data: show them straight away
+  if (isReader(state.view)) render();   // books need no feed data: show them straight away
   else $('#list').replaceChildren(...Array.from({ length: 5 }, () => h('div', { class: 'skeleton' })));
   refresh({ auto: true });
 }
