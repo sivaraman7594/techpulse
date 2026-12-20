@@ -68,10 +68,15 @@ mark { background:#facc1566; color:inherit; }
 <script src="vendor/marked.min.js"></script>
 <script src="vendor/mermaid.min.js"></script>
 <script>
-const id = new URLSearchParams(location.search).get('b') || '';
+// ?b=<book> reads books/<book>/, ?n=<section> reads notes/<section>/ (your imported notes).
+const qs = new URLSearchParams(location.search);
+const note = (qs.get('n') || '').replace(/[^\w-]/g, '');
+const id = note ? `../notes/${note}` : (qs.get('b') || '').replace(/[^\w-]/g, '');
 const $ = s => document.querySelector(s);
 const main = $('#main');
-const KEY = 'tpbook.' + id;
+const KEY = 'tpbook.' + (note ? 'notes-' + note : id);
+// Show raw HTML in notes as text (never run it): pasted Angular/React templates stay visible.
+marked.use({ renderer: { html: t => esc(typeof t === 'string' ? t : t.text) } });
 const prog = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } })();
 prog.done = prog.done || [];
 const save = () => localStorage.setItem(KEY, JSON.stringify(prog));
