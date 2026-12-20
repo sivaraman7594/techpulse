@@ -1,6 +1,6 @@
 // Offline support: app shell is served cache-first and refreshed in the background;
 // data/*.json is network-first so updates always win when online.
-const VERSION = 'tp-v11';
+const VERSION = 'tp-v12';
 // Books: the shared engine plus each book's chapters are cached up front. The React playground runtime
 // (book/react/vendor/*, ~3 MB with Babel) and the Angular runtime (book/angular/vendor/*, ~3.5 MB) are cached on
 // first use by the fetch handler below instead, as are the markdown books' chapters and Mermaid (books/vendor/mermaid.min.js).
@@ -36,10 +36,11 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
 
-  if (url.pathname.includes('/data/')) {
+  // Data, pages, book/notes contents and chapters: network-first so a new upload shows on the next open;
+  // the cache is only the offline fallback.
+  if (url.pathname.includes('/data/') || e.request.mode === 'navigate' || /\.(html|json|md)$/.test(url.pathname)) {
     e.respondWith(fetch(e.request).then(res => {
-      const copy = res.clone();
-      caches.open(VERSION).then(c => c.put(e.request, copy));
+      if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(e.request, copy)); }
       return res;
     }).catch(() => caches.match(e.request, { ignoreSearch: true })));
     return;
