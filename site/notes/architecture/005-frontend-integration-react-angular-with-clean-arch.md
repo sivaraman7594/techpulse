@@ -1,6 +1,44 @@
 <!-- part: Complete guides -->
 # Frontend Integration (React & Angular) With Clean Architecture, Microservices & (Claude)
-> From your notes · Claude · Claude · updated 6 Aug 2026
+> From your notes · Claude · updated 6 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A browser can only speak HTTP and WebSocket-style connections, so a React or Angular frontend must talk to a single gateway or backend-for-frontend, and real-time events reach it through a bridge such as SignalR, never directly from Service Bus.
+
+```mermaid
+flowchart LR
+    FE["React / Angular"] -->|"HTTPS"| GW["API Gateway or BFF"]
+    GW --> O["Order service"]
+    GW --> I["Inventory service"]
+    GW --> B["Billing service"]
+    O --> SB["Service Bus"]
+    SB --> N["Notification service"]
+    N -->|"SignalR push"| FE
+```
+
+### Key points
+- **Clean Architecture is invisible to the frontend**: it only sees HTTP endpoints and DTOs.
+- **Stable DTOs**: Application-layer DTOs keep the JSON contract steady across backend refactors.
+- **Do not call every microservice directly**: it couples the UI to topology, multiplies CORS and duplicates auth.
+- **API Gateway**: one origin, central auth, rate limiting and logging, but it mostly routes rather than aggregates.
+- **BFF**: a per-frontend backend that aggregates several service calls into one response.
+- **Browser cannot subscribe to Service Bus**: a server component must bridge events to it.
+- **Real-time options**: SignalR, WebSockets or server-sent events, fed by event consumers.
+
+### Quick example
+```typescript
+// Angular: one call to the gateway, unaware of the microservices behind it
+this.http.get<OrderSummary>('/api/orders/5/summary').subscribe(s => {
+  console.log(s.status); // "Confirmed"
+});
+```
+
+> [!TIP]
+> If asked how the browser gets events, answer: a bridge service consumes the broker and pushes via SignalR.
+<!-- visual:end -->
 
 ## Frontend Integration (React & Angular) With Clean Architecture, Microservices & Event-Driven .NET Core Backends
 

@@ -2,6 +2,45 @@
 # SQL Business scenario with output - set 2
 > From your notes · Sql server · updated 18 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> More business scenarios (sections 6-11) with query and output: retail, support, finance, web analytics, HR and projects.
+
+```mermaid
+flowchart LR
+    A["Scenarios set 2"] --> B["Retail and inventory"]
+    A --> C["Customer support"]
+    A --> D["Advanced finance"]
+    A --> E["Web and app analytics"]
+    A --> F["HR advanced"]
+    A --> G["Project management"]
+```
+
+### Key points
+- **Dead stock** - LEFT JOIN recent orders and keep rows where the order is NULL.
+- **Reorder alert** - WHERE StockQty < ReorderLevel with a computed shortfall.
+- **Filter in ON** - date filters on the right table belong in ON to keep LEFT JOIN semantics.
+- **SLA breach** - DATEDIFF between created and resolved times against a limit.
+- **Sessionization** - LAG on event time to start a new session after a gap.
+- **Budget vs actual** - aggregate both sides, then join and subtract.
+- **Overdue tasks** - compare due date to GETDATE() where status is not done.
+
+### Quick example
+```sql
+SELECT ProductName, StockQty, ReorderLevel,
+       ReorderLevel - StockQty AS Shortfall
+FROM Products
+WHERE StockQty < ReorderLevel;
+-- ProductName  StockQty  ReorderLevel  Shortfall
+-- USB Cable    10        50            40
+```
+
+> [!TIP]
+> A date condition in WHERE on the outer-joined table silently turns a LEFT JOIN into an INNER JOIN. Put it in ON.
+<!-- visual:end -->
+
 Here are additional business scenario queries with their corresponding SQL code and expected output data.
 
 ---

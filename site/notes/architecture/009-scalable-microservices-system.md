@@ -2,6 +2,51 @@
 # scalable microservices system
 > From your notes · System Design Interview · updated 5 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Use synchronous calls only for immediate reads and asynchronous messaging for writes across service boundaries; RabbitMQ routes through exchanges, and MassTransit supplies retries, idempotency and dead-letter handling.
+
+```mermaid
+flowchart LR
+    P["Producer service"] --> EX["Exchange"]
+    EX -->|"binding"| Q1["Inventory queue"]
+    EX -->|"binding"| Q2["Email queue"]
+    EX -->|"binding"| Q3["Analytics queue"]
+    Q1 --> C1["Inventory consumer"]
+    Q2 --> C2["Email consumer"]
+    Q1 -.->|"after retries fail"| DLQ["Dead letter queue"]
+```
+
+### Key points
+- **Sync (HTTP/gRPC)**: for queries needed now; risk is temporal coupling.
+- **Async (broker)**: for commands and state changes; the broker stores messages until consumers recover.
+- **Exchange**: producers publish to an exchange, never directly to a queue.
+- **Direct, Topic, Fanout**: exact key, pattern match, or broadcast routing.
+- **Add consumers freely**: bind a new queue without touching the producer.
+- **Dead letter queue**: parks messages that keep failing.
+- **MassTransit**: gives retries, idempotency helpers and consumer plumbing on top of RabbitMQ.
+
+### Quick example
+```csharp
+public record OrderPlaced(Guid OrderId);
+
+public class OrderPlacedConsumer : IConsumer<OrderPlaced>
+{
+    public Task Consume(ConsumeContext<OrderPlaced> ctx)
+    {
+        Console.WriteLine($"Reserving stock for {ctx.Message.OrderId}");
+        return Task.CompletedTask;
+    }
+}
+// await bus.Publish(new OrderPlaced(id)); -> "Reserving stock for <id>"
+```
+
+> [!TIP]
+> Because delivery is at-least-once, always make consumers idempotent.
+<!-- visual:end -->
+
 As a Senior Architect, I will explain how to build a **Resilient, Event-Driven Architecture** using .NET Core and RabbitMQ. This is the backbone of any scalable microservices system.
 
 We will cover:

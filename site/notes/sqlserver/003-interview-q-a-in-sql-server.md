@@ -2,19 +2,60 @@
 # Interview Q&A in sql server
 > From your notes · Sql server · updated 22 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A twelve-section SQL Server interview Q&A, from basics and DDL/DML to indexes, transactions, security and tricky questions.
+
+```mermaid
+flowchart LR
+    A["SQL Server Q and A"] --> B["Basics"]
+    A --> C["DDL and DML"]
+    A --> D["Queries and joins"]
+    A --> E["Aggregates"]
+    A --> F["Indexes and performance"]
+    A --> G["Views, procs, functions"]
+    A --> H["Triggers"]
+    A --> I["Transactions and errors"]
+    A --> J["Advanced topics"]
+    A --> K["Security and admin"]
+    A --> L["Tricky questions"]
+```
+
+### Key points
+- **SQL vs SQL Server** - SQL is the language; SQL Server is Microsoft's RDBMS with T-SQL extensions.
+- **Normalization** - removes redundancy; denormalize deliberately for read performance.
+- **Primary vs foreign key** - row identity vs link to another table.
+- **Joins** - INNER matches both sides; LEFT/RIGHT/FULL keep unmatched rows.
+- **Indexes** - speed reads, cost writes and storage.
+- **Views / procs / functions** - view is a saved query; procedure runs logic; function returns a value.
+- **Triggers** - run automatically on DML, using inserted and deleted tables.
+- **Transactions** - BEGIN TRAN with TRY...CATCH and ROLLBACK keeps data consistent.
+- **Security** - least privilege, parameterized queries, encryption.
+
+### Quick example
+```sql
+BEGIN TRY
+    BEGIN TRAN;
+    UPDATE Accounts SET Balance = Balance - 100 WHERE Id = 1;
+    UPDATE Accounts SET Balance = Balance + 100 WHERE Id = 2;
+    COMMIT;
+END TRY
+BEGIN CATCH
+    IF @@TRANCOUNT > 0 ROLLBACK;
+    THROW;
+END CATCH;
+-- (1 row affected) (1 row affected)  -> committed; on error both are rolled back
+```
+
+> [!TIP]
+> For every concept give a one-line definition, a real use case, and one trade-off. That structure fits almost any question here.
+<!-- visual:end -->
+
 ## SQL Server Interview Questions and Answers
 
-This comprehensive guide covers key SQL Server interview questions and answers, organized by topic for easy navigation. I've drawn from common industry practices and reliable sources to ensure accuracy and relevance for 2026 interviews.<grok:render card_id="81a43f" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">0</argument>
-</grok:render><grok:render card_id="b8fd83" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">1</argument>
-</grok:render><grok:render card_id="7e14d1" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">6</argument>
-</grok:render><grok:render card_id="30e155" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">10</argument>
-</grok:render><grok:render card_id="9152ba" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">13</argument>
-</grok:render> Questions range from beginner to advanced, with explanations and T-SQL query examples (assuming a sample database like AdventureWorks or simple schemas for illustration). Practice executing these in SQL Server Management Studio (SSMS) to verify.
+This comprehensive guide covers key SQL Server interview questions and answers, organized by topic for easy navigation. I've drawn from common industry practices and reliable sources to ensure accuracy and relevance for 2026 interviews. Questions range from beginner to advanced, with explanations and T-SQL query examples (assuming a sample database like AdventureWorks or simple schemas for illustration). Practice executing these in SQL Server Management Studio (SSMS) to verify.
 
 ### 1. Basics and Fundamentals
 These cover core concepts, SQL vs. SQL Server, and basic syntax.

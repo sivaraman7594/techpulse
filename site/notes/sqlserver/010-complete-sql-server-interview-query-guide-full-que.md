@@ -1,6 +1,51 @@
 <!-- part: Query & coding banks -->
 # Complete SQL Server Interview Query Guide — Full Question Bank (Low to High Leve (Claude)
-> From your notes · Claude · Claude · updated 30 Jul 2026
+> From your notes · Claude · updated 30 Jul 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A query bank on one shared schema (Departments, Employees, Orders, Products) that climbs ten difficulty levels from SELECT to tricky puzzles.
+
+```mermaid
+flowchart LR
+    A["Level 1 Select and filter"] --> B["Level 2 Joins"]
+    B --> C["Level 3 Group and having"]
+    C --> D["Level 4 Subqueries"]
+    D --> E["Level 5 Window functions"]
+    E --> F["Level 6 CTEs"]
+    F --> G["Level 7 Advanced queries"]
+    G --> H["Level 8 Procs and triggers"]
+    H --> I["Level 9 Indexing"]
+    I --> J["Level 10 Puzzles"]
+```
+
+### Key points
+- **Nth highest salary** - DENSE_RANK in a CTE, or OFFSET/FETCH.
+- **Duplicates** - GROUP BY with HAVING COUNT(*) > 1.
+- **No match** - LEFT JOIN ... IS NULL or NOT EXISTS (safer than NOT IN with NULLs).
+- **Top N per group** - ROW_NUMBER partitioned by group, filter rn <= N.
+- **Hierarchy** - recursive CTE walks manager chains.
+- **Running total** - SUM() OVER (ORDER BY ...).
+- **Delete duplicates** - delete rows where ROW_NUMBER > 1 in a CTE.
+- **SARGable filters** - avoid functions on indexed columns in WHERE.
+
+### Quick example
+```sql
+SELECT DeptId, Name, Salary FROM (
+  SELECT *, ROW_NUMBER() OVER (PARTITION BY DeptId ORDER BY Salary DESC) AS rn
+  FROM Employees) x
+WHERE rn <= 2;
+-- DeptId  Name  Salary
+-- 1       Asha  90000
+-- 1       Ravi  85000
+-- 2       Meena 80000
+```
+
+> [!TIP]
+> Always ask whether ties matter: that decides between ROW_NUMBER, RANK and DENSE_RANK.
+<!-- visual:end -->
 
 ## Complete SQL Server Interview Query Guide — Full Question Bank (Low to High Level)
 

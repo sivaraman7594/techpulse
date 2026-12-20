@@ -2,6 +2,55 @@
 # Angular+ .Net integration
 > From your notes · Welcome! · updated 18 Feb 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> How to wire an Angular SPA to a .NET API securely: Angular sanitizes and sends XSRF headers, .NET validates JWTs and enforces policies, and both sides communicate over typed HTTP calls.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant A as Angular SPA
+    participant I as HTTP Interceptor
+    participant API as .NET API
+    U->>A: Login credentials
+    A->>API: POST /auth/login
+    API-->>A: JWT access token
+    A->>I: Call protected endpoint
+    I->>API: Request with Bearer token
+    API->>API: Validate JWT and policy
+    API-->>A: 200 data or 401/403
+```
+
+### Key points
+- **XSS protection**: Angular treats all bound values as untrusted and sanitizes them; bypassSecurityTrust* is a last resort.
+- **CSP**: send Content-Security-Policy headers with nonces from the web server.
+- **XSRF**: HttpClient copies the XSRF-TOKEN cookie into the X-XSRF-TOKEN header on mutating requests.
+- **JWT bearer**: .NET validates issuer, audience, lifetime and signing key in AddJwtBearer.
+- **Policies**: AddAuthorization policies (for example RequireRole Admin) guard endpoints declaratively.
+- **Interceptors**: attach the token and handle 401 centrally on the Angular side.
+- **AOT and Trusted Types**: use AOT in production and enable Trusted Types.
+- **Secrets**: keep the signing key out of source control (user secrets or Key Vault).
+
+### Quick example
+```csharp
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(o => o.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true, ValidateAudience = true,
+        ValidateLifetime = true, ValidateIssuerSigningKey = true
+    });
+builder.Services.AddAuthorization(o =>
+    o.AddPolicy("ElevatedRights", p => p.RequireRole("Admin")));
+app.MapGet("/admin", () => "ok").RequireAuthorization("ElevatedRights");
+// no token -> 401, wrong role -> 403
+```
+
+> [!TIP]
+> Do not store JWTs in localStorage if you can avoid it; prefer HttpOnly cookies or short-lived tokens, and explain the XSS trade-off.
+<!-- visual:end -->
+
 Perfect! Now I have comprehensive information. Let me create a detailed response covering all aspects of Angular and .NET integration, security, dependency management, and API communication.
 
 Complete Guide: Angular and .NET Integration - Security, Dependencies, and API Communication

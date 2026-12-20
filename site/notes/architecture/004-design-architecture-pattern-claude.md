@@ -1,6 +1,49 @@
 <!-- part: Complete guides -->
 # Design& architecture pattern (Claude)
-> From your notes · Claude · Claude · updated 27 Jul 2026
+> From your notes · Claude · updated 27 Jul 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> The 23 GoF design patterns (creational, structural, behavioral) plus the architecture styles built from them: layered, Clean Architecture, CQRS, event sourcing, DDD and microservices.
+
+```mermaid
+flowchart LR
+    ROOT["Patterns and architecture"] --> CR["Creational"]
+    ROOT --> ST["Structural"]
+    ROOT --> BE["Behavioral"]
+    ROOT --> AR["Architecture styles"]
+    CR --> CR1["Singleton, Factory, Builder, Prototype"]
+    ST --> ST1["Adapter, Decorator, Facade, Proxy"]
+    BE --> BE1["Strategy, Observer, Command, Mediator"]
+    AR --> AR1["Layered, Clean, CQRS, Event Sourcing, DDD"]
+```
+
+### Key points
+- **Creational**: control how objects are created (Singleton, Factory Method, Abstract Factory, Builder, Prototype).
+- **Structural**: compose objects (Adapter, Decorator, Facade, Proxy, Composite, Bridge, Flyweight).
+- **Behavioral**: distribute responsibility (Strategy, Observer, Command, Mediator, State and others).
+- **Singleton caution**: prefer DI-registered singletons over static instances for testability.
+- **Factory**: hides which concrete class is built behind an interface.
+- **Clean Architecture**: dependencies point inward toward the domain.
+- **CQRS**: separate write models from read models.
+- **Event sourcing**: store events as the source of truth and rebuild state by replay.
+
+### Quick example
+```csharp
+public interface IShippingProvider { decimal CalculateCost(); }
+public class DhlProvider : IShippingProvider { public decimal CalculateCost() => 450; }
+public class FedExProvider : IShippingProvider { public decimal CalculateCost() => 500; }
+
+// Strategy chosen at runtime, resolved via DI in real code
+IShippingProvider p = new DhlProvider();
+Console.WriteLine(p.CalculateCost()); // 450
+```
+
+> [!TIP]
+> Name the problem a pattern solves before naming the pattern; avoid forcing patterns where a simple function works.
+<!-- visual:end -->
 
 ## Complete Design Patterns & Architecture Guide — .NET (Deep Level)
 

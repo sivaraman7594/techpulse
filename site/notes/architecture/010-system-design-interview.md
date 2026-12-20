@@ -2,6 +2,47 @@
 # System Design Interview
 > From your notes · System Design Interview · updated 24 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Architect-level .NET full stack Q&A: platform history, security, performance, integration, microservices, CQRS, CI/CD and a BookMyShow ticket-booking system design.
+
+```mermaid
+flowchart LR
+    ROOT["Architect Q&A"] --> P["Platform: Framework, Core, 5/6"]
+    ROOT --> S["Security: OAuth2, JWT, RBAC"]
+    ROOT --> F["Performance: async, caching"]
+    ROOT --> I["Integration: REST, gRPC, queues"]
+    ROOT --> A["Architecture: microservices, CQRS"]
+    ROOT --> D["Delivery: CI/CD, monitoring"]
+    ROOT --> SD["System design: ticket booking"]
+```
+
+### Key points
+- **.NET unification**: .NET 5+ merges Framework and Core into one cross-platform platform.
+- **Security**: OIDC/OAuth2, claims or role policies, input validation, Data Protection API.
+- **Performance**: async I/O, Span and Memory, caching (memory or Redis), profiling first.
+- **Integration**: HttpClient and gRPC, queues via MassTransit, Polly for resilience.
+- **Microservices**: bounded contexts, gateway, sagas for consistency.
+- **CQRS**: MediatR with a separate read store; accept eventual consistency.
+- **CI/CD**: build, test, scan, deploy with blue-green and rollback.
+- **Operations**: Application Insights, structured logging, feature flags.
+- **Booking design**: the core problem is preventing double-booking under concurrency.
+
+### Quick example
+```csharp
+// Prevent double-booking with optimistic concurrency (EF Core)
+public class Seat { public int Id { get; set; } public bool Booked { get; set; }
+                    [Timestamp] public byte[] RowVersion { get; set; } }
+// SaveChangesAsync throws DbUpdateConcurrencyException if another user booked first
+// -> return 409 Conflict and ask the user to pick another seat
+```
+
+> [!TIP]
+> In the ticket-booking question, lead with the seat-hold with expiry plus atomic booking, then scale and caching.
+<!-- visual:end -->
+
 ### Core .NET Concepts for Architect-Level Interviews
 
 Here are some key architect-level interview questions focused on .NET full stack development. These cover foundational differences, features, and best practices, drawn from advanced discussions in the field. I've included detailed answers with explanations and examples where relevant.

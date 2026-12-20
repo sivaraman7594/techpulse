@@ -2,6 +2,56 @@
 # Interview set 2
 > From your notes · Sql server · updated 11 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Eleven high-frequency SQL Server topics, each with explanation, real-time scenario and sample query. Joins, indexes and transactions come up most.
+
+```mermaid
+flowchart LR
+    A["Interview set 2"] --> B["Joins"]
+    A --> C["Indexes"]
+    A --> D["Procedures vs functions"]
+    A --> E["Triggers"]
+    A --> F["Transactions and ACID"]
+    A --> G["Ranking and CTE"]
+    A --> H["DBA concepts"]
+    A --> I["NULL handling"]
+    A --> J["Views"]
+    A --> K["Error handling"]
+    A --> L["Normalization"]
+```
+
+### Key points
+- **LEFT JOIN** - list all rows from the left, NULL where nothing matches (e.g. absent employees).
+- **Clustered index** - defines physical order; one per table.
+- **Non-clustered index** - separate structure with row pointers; many allowed.
+- **Procedure vs function** - procedures can modify data; functions must be side-effect free.
+- **Triggers** - AFTER or INSTEAD OF, reading inserted/deleted pseudo-tables.
+- **ACID** - the four guarantees of a reliable transaction.
+- **ROW_NUMBER / RANK / DENSE_RANK** - ranking variants; CTEs make them readable.
+- **NULL** - comparisons need IS NULL; use ISNULL or COALESCE.
+- **TRY...CATCH** - structured error handling in T-SQL.
+- **Normal forms** - 1NF atomic values, 2NF no partial dependency, 3NF no transitive dependency.
+
+### Quick example
+```sql
+SELECT Name, Salary,
+       ROW_NUMBER() OVER (ORDER BY Salary DESC) AS rn,
+       RANK()       OVER (ORDER BY Salary DESC) AS rk,
+       DENSE_RANK() OVER (ORDER BY Salary DESC) AS drk
+FROM Employees;
+-- Name  Salary  rn  rk  drk
+-- A     90000   1   1   1
+-- B     90000   2   1   1
+-- C     80000   3   3   2
+```
+
+> [!TIP]
+> Never compare with `= NULL`; it returns no rows. Use `IS NULL`, and mention three-valued logic to stand out.
+<!-- visual:end -->
+
 Because SQL Server is a vast ecosystem, providing "all possible questions" in a single response is impossible. However, I have compiled the **most essential, high-frequency questions** that cover the entire spectrum: from Basic T-SQL to Advanced Administration and Performance Tuning.
 
 Here is a comprehensive guide structured by topic.

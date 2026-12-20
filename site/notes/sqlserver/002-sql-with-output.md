@@ -2,6 +2,51 @@
 # SQL with output
 > From your notes · Sql server · updated 18 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Selected key queries from ten categories, each shown with the exact result you would see in SSMS. Read the pattern, then the output.
+
+```mermaid
+flowchart LR
+    A["Queries with output"] --> B["Select and filter"]
+    A --> C["Joins"]
+    A --> D["Aggregation"]
+    A --> E["Window functions"]
+    A --> F["String and date"]
+    A --> G["CTE and subquery"]
+    A --> H["OUTPUT clause"]
+    A --> I["JSON and XML"]
+    A --> J["Admin"]
+    A --> K["Business logic"]
+```
+
+### Key points
+- **TOP WITH TIES** - includes all rows that tie on the last ORDER BY value.
+- **INNER vs LEFT JOIN** - LEFT keeps unmatched left rows with NULLs on the right.
+- **Self join** - join a table to itself with aliases, e.g. employee to manager.
+- **GROUP BY / HAVING** - aggregate per group, then filter groups.
+- **Window functions** - OVER (PARTITION BY ... ORDER BY ...) adds ranking or running values without collapsing rows.
+- **CTE** - names an intermediate result so the main query stays readable.
+- **OUTPUT clause** - returns inserted/deleted rows from a DML statement.
+- **JSON/XML** - OPENJSON, JSON_VALUE and FOR JSON shape or shred documents.
+
+### Quick example
+```sql
+SELECT DeptID, COUNT(*) AS Cnt, AVG(Salary) AS AvgSal
+FROM Employees
+GROUP BY DeptID
+HAVING COUNT(*) > 1;
+-- DeptID  Cnt  AvgSal
+-- 1       3    88333.33
+-- 2       2    70000.00
+```
+
+> [!TIP]
+> When you present a query, state the expected output shape (columns and row count) first. It shows you understand the logic, not just the syntax.
+<!-- visual:end -->
+
 Since providing the text output for every single one of the 250+ queries would be too large to fit in a single message, I have selected the **most critical queries** from each category and provided their exact output based on the sample data I gave you in the previous step.
 
 These outputs mimic exactly what you would see in SQL Server Management Studio (SSMS).

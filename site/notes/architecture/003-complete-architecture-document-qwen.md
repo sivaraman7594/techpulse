@@ -2,6 +2,52 @@
 # Complete Architecture Document (Qwen)
 > From your notes · System Design Interview · Qwen · updated 5 Aug 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A 44-section blueprint combining Clean Architecture, microservices and event-driven design on Azure; the reliability core is outbox on the producer, inbox and idempotency on the consumer, and sagas across services.
+
+```mermaid
+flowchart LR
+    C["Client"] --> GW["API Gateway / APIM"]
+    GW --> S1["Order service"]
+    GW --> S2["Payment service"]
+    S1 --> OB[("Outbox table")]
+    OB --> BUS["Azure Service Bus"]
+    BUS --> S2
+    BUS --> S3["Inventory service"]
+    S2 --> IN[("Inbox table")]
+    S1 --> KV["Key Vault and App Config"]
+```
+
+### Key points
+- **Clean Architecture**: Domain, Application, Infrastructure, API layers with inward dependencies.
+- **Transactional outbox**: write the event in the same DB transaction as the state change, then publish it.
+- **Inbox and idempotency**: consumers record processed message ids so redelivery is harmless.
+- **Saga**: coordinates multi-service workflows with compensating actions instead of distributed transactions.
+- **Service Bus vs Event Hubs vs Event Grid**: commands/events with guarantees vs high-volume streams vs reactive notifications.
+- **Key Vault and App Configuration**: secrets and feature flags live outside the code.
+- **Resilience**: retries with backoff, timeouts, circuit breakers, dead-letter queues.
+- **Hosting**: Container Apps or AKS for services, Functions for light event handlers.
+- **Observability**: logs, metrics and distributed tracing with correlation ids.
+
+### Quick example
+```csharp
+// Transactional outbox: one commit for state + event
+await using var tx = await db.Database.BeginTransactionAsync(ct);
+db.Orders.Add(order);
+db.Outbox.Add(new OutboxMessage(
+    Guid.NewGuid(), "OrderPlaced", JsonSerializer.Serialize(new { order.Id })));
+await db.SaveChangesAsync(ct);
+await tx.CommitAsync(ct);
+// a background publisher later sends pending outbox rows to Service Bus
+```
+
+> [!TIP]
+> Say "at-least-once delivery plus idempotent consumers" rather than claiming exactly-once messaging.
+<!-- visual:end -->
+
 ## Complete Architecture Document  
 ## Clean Architecture + Microservices + Event-Driven Architecture with .NET Core and Azure
 

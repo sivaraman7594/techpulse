@@ -2,6 +2,54 @@
 # Microservice Realtime flow
 > From your notes · System Design Interview · updated 5 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Start as a modular monolith and split into microservices only when a module needs independent scaling; then apply database-per-service, CQRS, async messaging and sagas to cope with distribution.
+
+```mermaid
+flowchart LR
+    C["React / Angular"] --> GW["API Gateway: YARP or Ocelot"]
+    GW --> ID["Identity service"]
+    GW --> CA["Catalog service"]
+    GW --> OR["Ordering service"]
+    GW --> BA["Basket service"]
+    CA --- PG[("PostgreSQL")]
+    OR --- SQ[("SQL Server")]
+    BA --- RE[("Redis")]
+    OR -->|"events"| BUS["RabbitMQ or Service Bus"]
+```
+
+### Key points
+- **Modular monolith first**: premature microservices add transactions and deployment overhead.
+- **Split by need**: extract Search or Payments when they need separate scaling or tech.
+- **Database per service**: pick the store that fits (PostgreSQL, Redis, SQL Server).
+- **CQRS**: normalized write model, denormalized read model in Elasticsearch or Redis.
+- **Event-synced reads**: a product update event refreshes the read model.
+- **Message broker**: Order does not fail just because Email is down.
+- **Saga**: replaces distributed transactions with compensating steps.
+- **Gateway**: one entry point for clients.
+
+### Quick example
+```csharp
+// Saga idea: orchestrate steps, compensate on failure
+try
+{
+    await inventory.ReserveAsync(orderId);   // step 1
+    await payment.ChargeAsync(orderId);      // step 2
+}
+catch
+{
+    await inventory.ReleaseAsync(orderId);   // compensation
+    await orders.CancelAsync(orderId);       // final state: Cancelled
+}
+```
+
+> [!TIP]
+> Defend the modular monolith answer; saying "always microservices" signals inexperience.
+<!-- visual:end -->
+
 Designing and developing a scalable application using .NET Core with a Service-Oriented Architecture (SOA) or Microservices architecture is a significant undertaking. As a Senior Architect, I divide this into **Architecture Design**, **Scalability Patterns**, **Challenges & Solutions**, and **Implementation**.
 
 We will use a **Large-Scale E-Commerce System** as our real-world scenario.
@@ -50,6 +98,24 @@ To achieve scalability, we must address State, Data, and Communication.
 #### 3. Asynchronous Messaging (Event Bus)
 **Problem:** The "Order Service" needs to notify the "Inventory Service" and "Email Service" that an order was placed. If we use HTTP calls, and Email Service is down, the order fails.
 **Solution:** Use a Message Broker (RabbitMQ / Azure Service Bus).
+
+<!-- visual:start -->
+> [!NOTE]
+> Visual: the Order service publishes one event; the broker delivers it to Inventory and Email independently, so an Email outage does not fail the order.
+
+```mermaid
+sequenceDiagram
+    participant O as Order service
+    participant B as Broker
+    participant I as Inventory service
+    participant E as Email service
+    O->>B: Publish OrderPlaced
+    O-->>O: Order saved, respond to user
+    B->>I: Deliver event
+    B-->>E: Held until Email recovers
+    E->>B: Consumes later
+```
+<!-- visual:end -->
 
 ---
 

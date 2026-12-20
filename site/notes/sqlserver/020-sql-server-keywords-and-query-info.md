@@ -2,6 +2,47 @@
 # SQL Server keywords and query info
 > From your notes · Sql server · updated 22 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> The everyday T-SQL keywords with one-line examples, plus a partial list of reserved words that need [brackets] when used as names.
+
+```mermaid
+flowchart LR
+    A["T-SQL keywords"] --> B["Querying"]
+    A --> C["Joins and sets"]
+    A --> D["DDL"]
+    A --> E["Control flow"]
+    A --> F["Conversion"]
+    B --> B1["SELECT FROM WHERE GROUP HAVING ORDER"]
+    C --> C1["JOIN UNION EXISTS"]
+    D --> D1["CREATE ALTER DROP TRUNCATE"]
+    E --> E1["IF WHILE TRY CATCH RETURN"]
+    F --> F1["CAST CONVERT TRY_CAST"]
+```
+
+### Key points
+- **Logical order** - FROM, WHERE, GROUP BY, HAVING, SELECT, ORDER BY.
+- **WHERE vs HAVING** - rows before grouping vs groups after.
+- **UNION vs UNION ALL** - dedupe vs keep all.
+- **TRY_CAST** - returns NULL instead of failing.
+- **TRUNCATE** - fast empty, minimal logging.
+- **DECLARE / SET** - variables, prefixed with @.
+- **EXEC** - runs a stored procedure.
+- **Reserved words** - bracket them or rename.
+
+### Quick example
+```sql
+SELECT TRY_CAST('2025-abc' AS date) AS Bad, TRY_CAST('2025-01-31' AS date) AS Good;
+-- Bad   Good
+-- NULL  2025-01-31
+```
+
+> [!TIP]
+> Explain the logical processing order of a SELECT; it answers why a column alias cannot be used in WHERE.
+<!-- visual:end -->
+
 Here is a practical overview of the most important **T-SQL keywords** in SQL Server (up to recent versions like 2022/2025 — the core list remains very stable).  
 
 Microsoft officially lists **reserved keywords** here:  

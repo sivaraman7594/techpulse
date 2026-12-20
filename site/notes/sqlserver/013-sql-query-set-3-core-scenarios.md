@@ -2,6 +2,47 @@
 # SQL Query set - 3 Core Scenarios
 > From your notes · Sql server · updated 18 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A setup script that creates CompanyDB with HR, Sales and Finance tables plus sample data, so you can run the query banks yourself.
+
+```mermaid
+flowchart LR
+    A["CompanyDB setup"] --> B["HR schema"]
+    A --> C["Sales schema"]
+    A --> D["Finance schema"]
+    B --> B1["Departments"]
+    B --> B2["Employees"]
+    C --> C1["Customers and Orders"]
+    D --> D1["Accounts and Transactions"]
+    A --> E["Run query banks"]
+```
+
+### Key points
+- **Run first** - execute the script before the other query sets.
+- **IF DB_ID(...) IS NULL** - makes database creation re-runnable.
+- **GO** - batch separator for SSMS, not a T-SQL statement.
+- **Three scenarios** - HR, Sales and Finance cover about 80 percent of the earlier queries.
+- **Keys** - primary and foreign keys are set up so joins work as expected.
+- **Reset** - drop and recreate the database to restore clean sample data.
+
+### Quick example
+```sql
+USE CompanyDB;
+SELECT d.DeptName, COUNT(*) AS Emp
+FROM Employees e JOIN Departments d ON e.DeptID = d.DeptID
+GROUP BY d.DeptName;
+-- DeptName  Emp
+-- IT        3
+-- HR        2
+```
+
+> [!TIP]
+> Practice on the same sample data until you can predict each result before running it.
+<!-- visual:end -->
+
 Providing sample data for every single one of the 250+ queries in one go would create a massive, unreadable wall of text. However, I have consolidated the necessary data into **3 Core Scenarios** (HR, Sales, and Finance).
 
 You can run the scripts below to create the tables and populate the data. This data set covers about 80% of the previous queries (Joins, Window Functions, Aggregates, Stored Procs, etc.).

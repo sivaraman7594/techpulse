@@ -2,9 +2,48 @@
 # Built-in Functions in SQL Server
 > From your notes · Sql server · updated 23 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A catalog of SQL Server built-in functions by category, each with an example query. Pick the category first, then the function.
+
+```mermaid
+flowchart LR
+    A["Built-in functions"] --> B["Analytic"]
+    A --> C["Bit manipulation"]
+    A --> D["Configuration"]
+    A --> E["String and date"]
+    A --> F["Aggregate"]
+    A --> G["System"]
+    B --> B1["LAG LEAD"]
+    B --> B2["FIRST_VALUE LAST_VALUE"]
+    B --> B3["PERCENTILE_CONT"]
+```
+
+### Key points
+- **LAG / LEAD** - previous or next row value.
+- **FIRST_VALUE / LAST_VALUE** - LAST_VALUE needs an explicit frame to see the whole partition.
+- **PERCENTILE_CONT / DISC** - continuous (interpolated) vs discrete percentile.
+- **CUME_DIST / PERCENT_RANK** - relative position of a row in the ordered set.
+- **Bit functions (2022+)** - BIT_COUNT, GET_BIT, LEFT_SHIFT, RIGHT_SHIFT, SET_BIT.
+- **Configuration @@ variables** - @@DATEFIRST, @@MAX_CONNECTIONS, @@LOCK_TIMEOUT.
+- **IGNORE NULLS (2022+)** - skips NULLs in FIRST_VALUE and LAST_VALUE.
+
+### Quick example
+```sql
+SELECT LEFT_SHIFT(1, 3) AS Shifted, BIT_COUNT(CAST(255 AS binary(1))) AS Ones;
+-- Shifted  Ones
+-- 8        8
+```
+
+> [!TIP]
+> The default window frame ends at the current row, so LAST_VALUE often returns the current row. Use ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING.
+<!-- visual:end -->
+
 ### Built-in Functions in SQL Server
 
-SQL Server provides a wide range of built-in functions for data manipulation, calculations, and system information retrieval. These are categorized by Microsoft for ease of reference.<grok:render card_id="20acb4" card_type="citation_card" type="render_inline_citation">
+SQL Server provides a wide range of built-in functions for data manipulation, calculations, and system information retrieval. These are categorized by Microsoft for ease of reference.
 Below is a comprehensive list based on SQL Server 2022 (and compatible with earlier versions where applicable), compiled from official sources and references.
  I've included a brief description and a simple example query for each function. Note that some functions (e.g., deprecated text/image ones) are included for completeness but should be avoided in new code. Functions introduced or enhanced in SQL Server 2022 are marked with *(2022+)*.
 
@@ -30,9 +69,9 @@ These perform calculations on a set of values and return a single value.
 | VARP | Returns the statistical variance (population). | `SELECT VARP(Salary) FROM Employees;` |
 
 #### 2. Analytic Functions
-These compute values over a group of rows and return multiple rows.<grok:render card_id="d9e4b1" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">1</argument>
-</grok:render>
+These compute values over a group of rows and return multiple rows.
+
+
 
 | Function | Description | Example Query |
 |----------|-------------|---------------|
@@ -46,11 +85,11 @@ These compute values over a group of rows and return multiple rows.<grok:render 
 | PERCENTILE_DISC | Computes a percentile value (discrete distribution). | `SELECT PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY Salary) OVER () FROM Employees;` |
 
 #### 3. Bit Manipulation Functions *(2022+)*
-These operate on binary data types.<grok:render card_id="7b03b2" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">1</argument>
-</grok:render><grok:render card_id="0f1d6f" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">17</argument>
-</grok:render>
+These operate on binary data types.
+
+
+
+
 
 | Function | Description | Example Query |
 |----------|-------------|---------------|
@@ -131,9 +170,9 @@ These return cursor status info.
 | CURSOR_STATUS | Returns status of a cursor variable. | `SELECT CURSOR_STATUS('global', 'MyCursor');` |
 
 #### 8. Date and Time Functions
-These handle date/time operations.<grok:render card_id="8de08b" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">2</argument>
-</grok:render>
+These handle date/time operations.
+
+
 
 | Function | Description | Example Query |
 |----------|-------------|---------------|
@@ -177,9 +216,9 @@ These work with JSON data.
 | JSON_VALUE | Extracts a scalar value from JSON. | `SELECT JSON_VALUE('{"name":"Grok"}', '$.name');` -- Grok |
 
 #### 10. Logical Functions
-These perform conditional operations.<grok:render card_id="38e1f3" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">2</argument>
-</grok:render>
+These perform conditional operations.
+
+
 
 | Function | Description | Example Query |
 |----------|-------------|---------------|
@@ -189,9 +228,9 @@ These perform conditional operations.<grok:render card_id="38e1f3" card_type="ci
 | LEAST *(2022+)* | Returns the least value from a list. | `SELECT LEAST(10, 20, 5);` -- 5 |
 
 #### 11. Mathematical Functions
-These perform numeric calculations.<grok:render card_id="507a28" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">2</argument>
-</grok:render>
+These perform numeric calculations.
+
+
 
 | Function | Description | Example Query |
 |----------|-------------|---------------|
@@ -316,11 +355,11 @@ These return security-related info.
 | USER_NAME | Returns user name from ID. | `SELECT USER_NAME(1);` |
 
 #### 16. String Functions
-These manipulate strings.<grok:render card_id="32361a" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">2</argument>
-</grok:render><grok:render card_id="0710c2" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">3</argument>
-</grok:render>
+These manipulate strings.
+
+
+
+
 
 | Function | Description | Example Query |
 |----------|-------------|---------------|

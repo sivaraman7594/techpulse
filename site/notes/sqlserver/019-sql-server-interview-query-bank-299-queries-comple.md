@@ -1,6 +1,48 @@
 <!-- part: Query & coding banks -->
 # SQL Server Interview Query Bank — 299+ Queries (Complete Coverage) (Claude)
-> From your notes · Claude · Claude · updated 3 Aug 2026
+> From your notes · Claude · updated 3 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A 299+ query bank in fifteen categories on the HR, e-commerce, banking, library and hospital schemas, ending in analytics scenarios and gotchas.
+
+```mermaid
+flowchart LR
+    A["299 queries"] --> B["Core querying"]
+    A --> C["Functions"]
+    A --> D["Programmability"]
+    A --> E["Operations"]
+    A --> F["Applied"]
+    B --> B1["Select, joins, aggregation, subqueries, windows"]
+    C --> C1["String, date, data modification"]
+    D --> D1["Procs, functions, triggers"]
+    E --> E1["Transactions, security, JSON XML, indexes"]
+    F --> F1["Analytics scenarios and gotchas"]
+```
+
+### Key points
+- **Joins (25)** - extended join shapes, anti and semi joins.
+- **Windows (25)** - ranking, frames, LAG/LEAD, running and moving averages.
+- **Strings/dates (40)** - STRING_AGG, STRING_SPLIT, DATEFROMPARTS, EOMONTH.
+- **Transactions** - isolation levels, deadlocks, locking hints.
+- **Security** - roles, row-level security, dynamic data masking.
+- **Indexes** - covering, filtered, include columns, reading plans.
+- **Analytics (30)** - retention, funnels, cohorts, gaps and islands.
+- **Gotchas (29)** - NULL logic, implicit conversion, integer division.
+- **Master index** - use it to revise by category.
+
+### Quick example
+```sql
+SELECT 5 / 2 AS IntDiv, 5 / 2.0 AS DecDiv;
+-- IntDiv  DecDiv
+-- 2       2.500000
+```
+
+> [!TIP]
+> The gotcha category is the best last-day revision: integer division, NULL in NOT IN, and BETWEEN with datetimes.
+<!-- visual:end -->
 
 ## SQL Server Interview Query Bank — 299+ Queries (Complete Coverage)
 

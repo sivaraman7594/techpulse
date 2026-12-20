@@ -2,6 +2,49 @@
 # SQL query set 101-150 ---  Advanced Transactions, XML/JSON, Security, Triggers, Cursors, and Administration.
 > From your notes · Sql server · updated 18 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Queries 101-150: transactions and locking, XML/JSON, security, triggers, cursors, DMVs, partitioning and advanced functions.
+
+```mermaid
+flowchart LR
+    A["Queries 101-150"] --> B["13 Transactions and locking"]
+    A --> C["14 XML and JSON"]
+    A --> D["15 Security"]
+    A --> E["16 Triggers"]
+    A --> F["17 Cursors"]
+    A --> G["18 Admin and DMVs"]
+    A --> H["19 Partitioning"]
+    A --> I["20 Data types and functions"]
+    A --> J["21 Metadata"]
+    A --> K["22 String and math"]
+```
+
+### Key points
+- **Explicit transaction** - BEGIN TRAN ... COMMIT groups statements atomically.
+- **TRY...CATCH** - rollback in CATCH when XACT_STATE or @@TRANCOUNT is above zero.
+- **JSON/XML** - OPENJSON, JSON_VALUE, FOR JSON, FOR XML, nodes().
+- **Security** - logins, users, roles, GRANT/DENY, least privilege.
+- **Triggers** - AFTER vs INSTEAD OF with inserted/deleted tables.
+- **Cursors** - row-by-row; use only when set-based is impossible.
+- **DMVs** - sys.dm_exec_requests, sys.dm_os_wait_stats for live diagnostics.
+- **Partitioning** - partition function plus scheme splits big tables (Enterprise).
+
+### Quick example
+```sql
+DECLARE @j NVARCHAR(MAX) = N'[{"id":1,"name":"Asha"},{"id":2,"name":"Ravi"}]';
+SELECT * FROM OPENJSON(@j) WITH (id INT '$.id', name NVARCHAR(50) '$.name');
+-- id  name
+-- 1   Asha
+-- 2   Ravi
+```
+
+> [!TIP]
+> If a cursor appears in an answer, be ready to explain the set-based rewrite; that is what interviewers check.
+<!-- visual:end -->
+
 Continuing from the previous section, here is the next batch of queries covering **Advanced Transactions, XML/JSON, Security, Triggers, Cursors, and Administration**.
 
 ### **Section 13: Transaction Control & Locking**

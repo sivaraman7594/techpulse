@@ -2,6 +2,51 @@
 # SQL Business & complex scenario 50 set
 > From your notes · Sql server · updated 18 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Fifty-plus business scenarios with query and expected output, grouped by industry. Most solve with CTEs, window functions and date math.
+
+```mermaid
+flowchart LR
+    A["50 business scenarios"] --> B["E-commerce"]
+    A --> C["Finance and banking"]
+    A --> D["Inventory and supply"]
+    A --> E["HR"]
+    A --> F["Healthcare"]
+    A --> G["IT and operations"]
+    A --> H["Education"]
+    A --> I["Travel"]
+    A --> J["Data quality"]
+    A --> K["Advanced analytics"]
+```
+
+### Key points
+- **RFM analysis** - Recency, Frequency, Monetary scored with NTILE.
+- **Funnel conversion** - count distinct users per stage, divide by the previous stage.
+- **Running totals** - SUM() OVER (ORDER BY ...) for balances.
+- **Gaps and islands** - ROW_NUMBER difference groups consecutive runs.
+- **Dead stock / reorder** - LEFT JOIN with IS NULL, or compare stock to threshold.
+- **Overlap detection** - ranges overlap when start1 <= end2 AND end1 >= start2.
+- **Duplicate finding** - GROUP BY ... HAVING COUNT(*) > 1 or ROW_NUMBER partition.
+- **Cohort / retention** - first-order month as the cohort key.
+
+### Quick example
+```sql
+SELECT CustomerId, SUM(Amount) AS Total,
+       NTILE(4) OVER (ORDER BY SUM(Amount)) AS Quartile
+FROM Orders
+GROUP BY CustomerId;
+-- CustomerId  Total  Quartile
+-- 102         50     1
+-- 101         5000   4
+```
+
+> [!TIP]
+> State the business need in one sentence before the query. Interviewers reward candidates who map a business ask to the SQL pattern.
+<!-- visual:end -->
+
 Here is a comprehensive collection of **50+ Advanced Business Scenarios**, complete with the SQL Query and the expected Output Data.
 
 I have categorized them by industry and function to cover a wide breadth of real-world applications.

@@ -1,6 +1,48 @@
 <!-- part: Query & coding banks -->
 # SQL Server Complete Interview Guide — Every Query WITH Output Shown (Claude)
-> From your notes · Claude · Claude · updated 7 Aug 2026
+> From your notes · Claude · updated 7 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Every query is shown as sample data, then query, then actual output, across 21 topics. Use it to verify you can predict results.
+
+```mermaid
+flowchart LR
+    A["Guide with outputs"] --> B["Select, joins, aggregation"]
+    A --> C["Subqueries, windows, CTEs"]
+    A --> D["Set operations, PIVOT"]
+    A --> E["String and date functions"]
+    A --> F["Views, procs, functions, triggers"]
+    A --> G["Transactions, indexes"]
+    A --> H["NULL, CASE, paging"]
+    A --> I["Rollup and gotchas"]
+```
+
+### Key points
+- **Anti-join** - LEFT JOIN with IS NULL finds rows with no match.
+- **Self join** - employee to manager using two aliases.
+- **UNION vs UNION ALL** - UNION removes duplicates and sorts; UNION ALL is faster.
+- **EXCEPT / INTERSECT** - set difference and overlap.
+- **PIVOT** - rows to columns with an aggregate.
+- **COALESCE / NULLIF** - NULL defaults and divide-by-zero guards.
+- **OFFSET FETCH** - pagination needs ORDER BY.
+- **ROLLUP / GROUPING SETS** - subtotals and grand totals in one query.
+- **NOT IN with NULL** - returns no rows; the classic gotcha.
+
+### Quick example
+```sql
+SELECT DeptId, COUNT(*) AS Cnt FROM Employees GROUP BY ROLLUP (DeptId);
+-- DeptId  Cnt
+-- 1       3
+-- 2       2
+-- NULL    5
+```
+
+> [!TIP]
+> If a query unexpectedly returns zero rows, check NULLs in NOT IN, implicit conversions and join conditions moved to WHERE.
+<!-- visual:end -->
 
 ## SQL Server Complete Interview Guide — Every Query WITH Output Shown
 

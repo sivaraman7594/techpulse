@@ -1,6 +1,56 @@
 <!-- part: Query & coding banks -->
 # MASSIVE SQL Server Interview Query Bank — All Topics, All Scenarios (100+ Querie (Claude)
-> From your notes · Claude · Claude · updated 1 Aug 2026
+> From your notes · Claude · updated 1 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A 100+ query bank over five schemas (HR, e-commerce, banking, library, hospital) in eleven categories. Learn the patterns, not each query.
+
+```mermaid
+flowchart LR
+    A["Query bank"] --> B["1 Filtering"]
+    A --> C["2 Joins"]
+    A --> D["3 Aggregation"]
+    A --> E["4 Subqueries"]
+    A --> F["5 Window functions"]
+    A --> G["6 CTE and recursion"]
+    A --> H["7 String and date"]
+    A --> I["8 Data modification"]
+    A --> J["9 Procs and triggers"]
+    A --> K["10 Business scenarios"]
+    A --> L["11 JSON and XML"]
+```
+
+### Key points
+- **Filtering** - DISTINCT, TOP, LIKE, IN, BETWEEN, NULL checks.
+- **Joins** - inner, left, right, full, cross, self; anti-join with IS NULL.
+- **Aggregation** - GROUP BY then HAVING; conditional counts with CASE.
+- **Subqueries** - scalar, correlated, EXISTS; prefer EXISTS over IN for NULL safety.
+- **Window pattern** - PARTITION BY group, ORDER BY metric, then rank or running total.
+- **Recursion** - anchor member UNION ALL recursive member.
+- **Dates** - DATEDIFF, DATEADD, EOMONTH, FORMAT.
+- **Modification** - UPDATE with JOIN, MERGE, DELETE duplicates via CTE.
+- **Programmability** - procedures with TRY...CATCH, triggers using inserted/deleted.
+- **JSON/XML** - OPENJSON, FOR JSON, nodes() and value().
+
+### Quick example
+```sql
+WITH Org AS (
+  SELECT EmpId, Name, ManagerId, 0 AS Lvl FROM Employees WHERE ManagerId IS NULL
+  UNION ALL
+  SELECT e.EmpId, e.Name, e.ManagerId, o.Lvl + 1
+  FROM Employees e JOIN Org o ON e.ManagerId = o.EmpId)
+SELECT * FROM Org;
+-- EmpId  Name  ManagerId  Lvl
+-- 1      Boss  NULL       0
+-- 2      John  1          1
+```
+
+> [!TIP]
+> Use the "Which category to revise" table near the end to target weak areas instead of reading top to bottom.
+<!-- visual:end -->
 
 ## MASSIVE SQL Server Interview Query Bank — All Topics, All Scenarios (100+ Queries)
 

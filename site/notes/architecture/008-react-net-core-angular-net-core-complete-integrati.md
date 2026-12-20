@@ -1,6 +1,48 @@
 <!-- part: Complete guides -->
 # React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
-> From your notes · Claude · Claude · updated 4 Aug 2026
+> From your notes · Claude · updated 4 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Modern React or Angular with .NET Core means a JSON-only Web API plus a browser-run SPA, deployed separately or together; the guide compares repo layouts, communication methods and deployment models.
+
+```mermaid
+flowchart LR
+    subgraph Old["Old: server-rendered MVC"]
+        B1["Browser"] -->|"full page request"| S1["ASP.NET MVC renders HTML"]
+    end
+    subgraph New["Current: SPA plus API"]
+        CDN["CDN: static SPA files"] --> B2["Browser SPA"]
+        B2 -->|"JSON over HTTP"| API["ASP.NET Core Web API"]
+        API --> DB[("Database")]
+    end
+```
+
+### Key points
+- **Web API plus SPA**: .NET returns JSON only; the browser does all rendering.
+- **Independent scaling**: static frontend on a CDN, API scaled by CPU and DB load.
+- **Independent evolution**: a stable API contract lets each side change on its own.
+- **Reusability**: one API can serve web, admin and mobile clients.
+- **Trade-offs**: larger first load, weaker default SEO, CORS, two pipelines.
+- **Separate repos**: the usual choice, independent CI/CD and teams.
+- **Monorepo**: backend and frontend folders together, easier coordinated changes.
+
+### Quick example
+```csharp
+// Program.cs: allow the SPA origin during development
+builder.Services.AddCors(o => o.AddPolicy("spa", p =>
+    p.WithOrigins("http://localhost:4200", "http://localhost:5173")
+     .AllowAnyHeader().AllowAnyMethod()));
+var app = builder.Build();
+app.UseCors("spa");
+app.MapGet("/api/hello", () => new { message = "hi" }); // {"message":"hi"}
+```
+
+> [!TIP]
+> Mention CORS only as a cross-origin setup concern; with a reverse proxy or same-origin hosting you may not need it.
+<!-- visual:end -->
 
 ## React + .NET Core & Angular + .NET Core — Complete Integration Guide
 

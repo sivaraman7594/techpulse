@@ -2,6 +2,48 @@
 # SQL query set 206-250 --- Complex Business Logic, Financial Calculations, Inventory Management, HR Analytic…
 > From your notes · Sql server · updated 18 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Queries 206-250: business logic for HR, finance, sales, inventory, data cleaning, reporting, security and quick performance wins.
+
+```mermaid
+flowchart LR
+    A["Queries 206-250"] --> B["34 HR logic"]
+    A --> C["35 Finance"]
+    A --> D["36 Sales analytics"]
+    A --> E["37 Inventory"]
+    A --> F["38 Data cleaning"]
+    A --> G["39 Reporting"]
+    A --> H["40 Admin and security"]
+    A --> I["41 Performance quick wins"]
+    A --> J["42 Miscellaneous"]
+```
+
+### Key points
+- **Accurate age** - subtract 1 when the birthday has not happened yet this year.
+- **Finance** - running balances, interest, aging buckets using CASE on DATEDIFF.
+- **Sales** - month-over-month growth with LAG, top N per region.
+- **Inventory** - reorder levels and turnover.
+- **Cleaning** - TRIM, REPLACE, TRY_CAST, remove duplicates with ROW_NUMBER.
+- **Reporting** - FORMAT, PIVOT, ROLLUP for presentation.
+- **Quick wins** - SARGable predicates, covering indexes, avoid SELECT star.
+
+### Quick example
+```sql
+SELECT Month, Sales,
+       Sales - LAG(Sales) OVER (ORDER BY Month) AS Growth
+FROM MonthlySales;
+-- Month  Sales  Growth
+-- 1      1000   NULL
+-- 2      1200   200
+```
+
+> [!TIP]
+> For performance questions, name the cause (scan, key lookup, implicit conversion) before proposing the fix.
+<!-- visual:end -->
+
 Continuing from the previous sections, here is the final batch of queries focusing heavily on **Complex Business Logic**, **Financial Calculations**, **Inventory Management**, **HR Analytics**, and **Data Cleaning**.
 
 ### **Section 34: HR & Personnel Business Logic**

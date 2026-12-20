@@ -2,6 +2,46 @@
 # SQL query - Business Scenario  with output
 > From your notes · Sql server · updated 18 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Business scenario queries with output in five areas: HR, finance, sales, inventory and data cleaning. Each ties a business need to a SQL pattern.
+
+```mermaid
+flowchart LR
+    A["Business scenarios"] --> B["HR analytics"]
+    A --> C["Finance and accounting"]
+    A --> D["Sales and marketing"]
+    A --> E["Inventory"]
+    A --> F["Data cleaning"]
+    B --> B1["Age and leave overlap"]
+    F --> F1["Trim and dedupe"]
+```
+
+### Key points
+- **Exact age** - DATEDIFF(YEAR) overcounts; subtract 1 if the birthday has not occurred yet.
+- **Leave overlap** - self join where start1 <= end2 AND end1 >= start2.
+- **Running balance** - windowed SUM ordered by date.
+- **Sales ranking** - RANK within region or month.
+- **Stock checks** - compare quantity with reorder level.
+- **Cleaning** - TRIM, REPLACE, ISNULL and ROW_NUMBER to remove duplicates.
+
+### Quick example
+```sql
+SELECT FirstName, BirthDate,
+  DATEDIFF(YEAR, BirthDate, GETDATE())
+  - CASE WHEN DATEADD(YEAR, DATEDIFF(YEAR, BirthDate, GETDATE()), BirthDate) > GETDATE()
+         THEN 1 ELSE 0 END AS Age
+FROM Employees;
+-- FirstName  BirthDate   Age
+-- John       1990-06-15  36
+```
+
+> [!TIP]
+> Never compute age with DATEDIFF(YEAR) alone; it counts calendar-year boundaries, not birthdays.
+<!-- visual:end -->
+
 Here is a comprehensive list of **Business Scenario Queries** paired directly with their **Output Data**, based on the sample data provided earlier and standard business logic.
 
 ---

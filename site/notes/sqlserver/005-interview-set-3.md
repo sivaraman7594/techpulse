@@ -2,6 +2,55 @@
 # Interview Set 3
 > From your notes · Sql server · updated 11 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Advanced SQL Server topics 12-22: MERGE, execution plans, locking and deadlocks, isolation levels, LAG/LEAD, constraints, JSON, partitioning, temporal tables, cursors and SQL injection.
+
+```mermaid
+flowchart LR
+    A["Interview set 3"] --> B["MERGE upsert"]
+    A --> C["Execution plans"]
+    A --> D["Locking and deadlocks"]
+    A --> E["Isolation levels"]
+    A --> F["LAG and LEAD"]
+    A --> G["Constraints"]
+    A --> H["JSON"]
+    A --> I["Partitioning"]
+    A --> J["Temporal tables"]
+    A --> K["Cursors vs set-based"]
+    A --> L["SQL injection"]
+```
+
+### Key points
+- **MERGE** - insert, update and delete in one statement based on a join with a source.
+- **Execution plan** - look for scans, key lookups and missing-index hints.
+- **Deadlock** - two sessions wait on each other; SQL Server kills one victim. Keep access order consistent.
+- **Isolation levels** - READ COMMITTED is default; SNAPSHOT avoids reader/writer blocking.
+- **LAG / LEAD** - read the previous or next row without a self join.
+- **Constraints** - PK, FK, UNIQUE, CHECK, DEFAULT enforce integrity in the database.
+- **JSON** - OPENJSON, JSON_VALUE, FOR JSON PATH.
+- **Partitioning** - splits large tables by a key for maintenance and pruning.
+- **Temporal tables** - automatic history with FOR SYSTEM_TIME queries.
+- **Set-based over cursors** - cursors are row-by-row and slow.
+- **SQL injection** - prevent with parameterized queries.
+
+### Quick example
+```sql
+SELECT OrderDate, Amount,
+       LAG(Amount) OVER (ORDER BY OrderDate) AS PrevAmount,
+       Amount - LAG(Amount) OVER (ORDER BY OrderDate) AS Diff
+FROM Sales;
+-- OrderDate   Amount  PrevAmount  Diff
+-- 2026-01-01  100     NULL        NULL
+-- 2026-01-02  150     100         50
+```
+
+> [!TIP]
+> When asked about deadlocks, give three fixes: consistent object order, short transactions, and appropriate indexes or snapshot isolation.
+<!-- visual:end -->
+
 Here is **Part 2** of the complete SQL Server guide, covering Advanced T-SQL, Performance Tuning, Locking, and modern features like JSON/Table Partitioning.
 
 ---

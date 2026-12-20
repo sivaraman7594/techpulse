@@ -2,6 +2,49 @@
 # Sql server second set
 > From your notes · Sql server · updated 22 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A reference of T-SQL keywords. Reserved keywords cannot be used as identifiers unless wrapped in [brackets] or double quotes.
+
+```mermaid
+flowchart LR
+    A["T-SQL keywords"] --> B["Currently reserved"]
+    A --> C["ODBC reserved"]
+    A --> D["Future reserved"]
+    B --> B1["Parsed by T-SQL grammar"]
+    B --> B2["Need brackets as names"]
+    C --> C1["Compatibility only"]
+    D --> D1["Avoid as names"]
+```
+
+### Key points
+- **Reserved keyword** - part of the T-SQL grammar; naming a column `Order` needs `[Order]`.
+- **ODBC reserved** - kept for driver compatibility; safest to avoid.
+- **Future reserved** - may become keywords later; avoid to future-proof code.
+- **DDL keywords** - ADD, ALTER, DROP, CREATE change structure.
+- **Subquery comparison** - ALL and ANY compare a value against a subquery set.
+- **Flow control** - BEGIN, BREAK, WHILE, IF structure procedural code.
+- **BULK / BACKUP** - bulk loading and backup commands.
+- **Best practice** - pick descriptive names that are not keywords instead of bracketing.
+
+### Quick example
+```sql
+-- ALL: salary higher than every contractor
+SELECT Name FROM Employees
+WHERE Salary > ALL (SELECT Salary FROM Contractors);
+
+-- Reserved word as a column name needs brackets
+SELECT [Order], [Group] FROM Reports;
+-- Name
+-- Asha
+```
+
+> [!TIP]
+> Interviewers may ask how to use a keyword as a name: answer with square brackets or QUOTED_IDENTIFIER double quotes, then say you would rename it.
+<!-- visual:end -->
+
 Here is a more complete overview of **T-SQL keywords** in SQL Server, building on the previous practical/common ones.
 
 The official source is Microsoft's documentation (Reserved Keywords for Transact-SQL), which lists **currently reserved keywords** (cannot be used as identifiers without `[brackets]`), **ODBC reserved** (for compatibility), and **future reserved** (avoid using them to future-proof code).

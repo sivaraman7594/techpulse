@@ -2,6 +2,49 @@
 # System Design Interview Set 3
 > From your notes · System Design Interview · updated 24 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Four more architect-level system designs, led by a Netflix-style streaming platform; the key idea is to push heavy delivery to a CDN with adaptive bitrate and keep metadata, personalization and billing in separate services.
+
+```mermaid
+flowchart LR
+    AD["Admin upload"] --> BL["Blob Storage"]
+    BL --> ENC["Encoding job: HLS and DASH"]
+    ENC --> CDN["CDN edge"]
+    ENC --> META[("Cosmos DB metadata")]
+    CL["Client player"] --> CDN
+    CL --> CAT["Catalog service"]
+    CAT --> META
+    CL -->|"progress events"| PB["Playback service via queue"]
+    PB --> REC["Recommendations in Redis"]
+```
+
+### Key points
+- **Adaptive bitrate**: HLS or DASH manifests let players switch quality as bandwidth changes.
+- **CDN and Front Door**: global edge caching keeps start time and latency low.
+- **Cosmos DB**: high-read metadata and profiles, partitioned by region.
+- **SQL Server**: billing and subscriptions that need transactions.
+- **Recommendations**: offline training (ML.NET) with top-N results cached in Redis.
+- **Async playback progress**: queued so resume-across-devices never blocks streaming.
+- **SignalR**: pushes continue-watching and playback sync.
+- **DRM**: encryption handled by the media pipeline; JWT claims guard profiles.
+
+### Quick example
+```csharp
+app.MapPost("/playback/progress", async (Progress p, IPublishEndpoint bus) =>
+{
+    await bus.Publish(p);          // fire and forget through the queue
+    return Results.Accepted();     // 202 Accepted, client does not wait for storage
+});
+public record Progress(Guid UserId, Guid VideoId, int Seconds);
+```
+
+> [!TIP]
+> For streaming designs, say that video bytes never pass through your API servers; they flow from the CDN.
+<!-- visual:end -->
+
 Here are four more architect-level system design interview questions, similar in scope and depth to the previous ones (e.g., BookMyShow, Uber, Amazon). Each is tailored for .NET full stack architects, emphasizing scalable, production-ready designs using ASP.NET Core, EF Core, Azure integrations, Blazor/.NET MAUI/Angular frontends, microservices, caching, messaging, and real-time features. I've included functional/non-functional requirements, high-level architecture, workflow, .NET-specific implementations, and key challenges/solutions.
 
 1. **How would you design a video streaming platform like Netflix using .NET full stack technologies?**  

@@ -2,6 +2,55 @@
 # SQL Query set 1-100 --- DDL, DML, Advanced Joins, Window Functions, Stored Procedures, Administration, and…
 > From your notes · Sql server · updated 18 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Queries 1-100 across twelve sections, from DDL and DML through joins, windows, procedures and tuning.
+
+```mermaid
+flowchart LR
+    A["Queries 1-100"] --> B["1 DDL"]
+    A --> C["2 DML and retrieval"]
+    A --> D["3 Joins"]
+    A --> E["4 Aggregation"]
+    A --> F["5 Window functions"]
+    A --> G["6 CTE and subqueries"]
+    A --> H["7 Types, dates, strings"]
+    A --> I["8 T-SQL logic"]
+    A --> J["9 Procs and functions"]
+    A --> K["10 Views, indexes, constraints"]
+    A --> L["11 Admin and metadata"]
+    A --> M["12 Advanced scenarios"]
+```
+
+### Key points
+- **DDL** - CREATE, ALTER, DROP with IDENTITY, DEFAULT and constraints.
+- **DML** - INSERT, UPDATE, DELETE; always test with a WHERE and a transaction.
+- **Joins** - match shape to question: inner, left, self, cross, anti.
+- **GROUP BY** - every non-aggregated select column must be grouped.
+- **Window functions** - ranking, running totals, LAG/LEAD, NTILE.
+- **CTEs** - readable steps and recursion.
+- **Procedures** - parameters, OUTPUT, TRY...CATCH.
+- **Indexes/views** - speed up reads, encapsulate queries.
+- **Metadata** - sys.tables, sys.columns, INFORMATION_SCHEMA.
+
+### Quick example
+```sql
+CREATE TABLE Employees (
+    EmpID INT PRIMARY KEY IDENTITY(1,1),
+    FirstName VARCHAR(50) NOT NULL,
+    HireDate DATE DEFAULT GETDATE());
+INSERT INTO Employees (FirstName) VALUES ('Asha');
+SELECT * FROM Employees;
+-- EmpID  FirstName  HireDate
+-- 1      Asha       2026-03-18
+```
+
+> [!TIP]
+> Wrap risky UPDATE or DELETE statements in BEGIN TRAN, check @@ROWCOUNT, then COMMIT or ROLLBACK.
+<!-- visual:end -->
+
 Writing a complete list of **250+ distinct, high-quality queries** with full explanations in a single response is technically impossible due to length limits. However, I have compiled a **Master Collection** categorized by topic and scenario.
 
 Below is a comprehensive guide covering **DDL, DML, Advanced Joins, Window Functions, Stored Procedures, Administration, and Performance Tuning**. This collection is designed to cover the vast majority of real-world SQL Server scenarios.

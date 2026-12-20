@@ -1,6 +1,57 @@
 <!-- part: Complete guides -->
 # Clean Architecture, Microservices & Event-Driven Architecture — Complete Deep-Di (Claude)
-> From your notes · Claude · Claude · updated 6 Aug 2026
+> From your notes · Claude · updated 6 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Three complementary architectures for .NET on Azure: Clean Architecture organizes code inside a service by the inward Dependency Rule, microservices split the system by business capability, and events decouple the services.
+
+```mermaid
+flowchart TD
+    API["Presentation / API"] --> APP["Application: use cases"]
+    INF["Infrastructure: EF Core, HTTP"] --> APP
+    APP --> DOM["Domain: entities, rules"]
+    INF -.->|"implements interfaces"| APP
+```
+
+```mermaid
+flowchart LR
+    O["Order service"] -->|"OrderPlaced event"| B["Service Bus topic"]
+    B --> P["Payment service"]
+    B --> I["Inventory service"]
+    B --> N["Notification service"]
+    O --- ODB[("Order DB")]
+    P --- PDB[("Payment DB")]
+```
+
+### Key points
+- **Dependency Rule**: source dependencies point inward; Domain depends on nothing.
+- **Dependency Inversion**: Application defines interfaces, Infrastructure implements them.
+- **Database per service**: no shared tables; services share data via APIs or events.
+- **Sync vs async**: HTTP/gRPC for queries needing an answer now, messaging for workflows and notifications.
+- **Resilience**: retries, timeouts, circuit breakers and bulkheads are mandatory in distributed calls.
+- **Eventual consistency**: accept it between services; use outbox and sagas to keep data correct.
+- **Azure mapping**: Service Bus for commands and events, Event Hubs for streams, Event Grid for reactive notifications.
+
+### Quick example
+```csharp
+// Application layer owns the abstraction
+public interface IOrderRepository { Task AddAsync(Order o, CancellationToken ct); }
+
+// Infrastructure implements it
+public class OrderRepository(AppDbContext db) : IOrderRepository
+{
+    public async Task AddAsync(Order o, CancellationToken ct)
+    { db.Orders.Add(o); await db.SaveChangesAsync(ct); }
+}
+// Domain never references EF Core; unit tests use a fake IOrderRepository
+```
+
+> [!TIP]
+> Interviewers love hearing why shared databases between microservices defeat the purpose: it recreates a distributed monolith.
+<!-- visual:end -->
 
 ## Clean Architecture, Microservices & Event-Driven Architecture — Complete Deep-Dive (.NET Core + Azure)
 

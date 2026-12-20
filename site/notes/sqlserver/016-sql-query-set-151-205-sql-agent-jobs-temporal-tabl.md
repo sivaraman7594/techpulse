@@ -2,6 +2,48 @@
 # SQL Query set 151-205 --- SQL Agent Jobs, Temporal Tables, Change Data Capture, Full-Text Search, Query Sto…
 > From your notes · Sql server · updated 18 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Queries 151-205: automation and platform features - SQL Agent, temporal tables, CDC, full-text, Query Store, Service Broker, ETL loading, graph tables and maintenance.
+
+```mermaid
+flowchart LR
+    A["Queries 151-205"] --> B["23 SQL Agent"]
+    A --> C["24 Temporal tables"]
+    A --> D["25 CDC"]
+    A --> E["26 Full-text search"]
+    A --> F["27 Query Store"]
+    A --> G["28 Service Broker"]
+    A --> H["29 Data loading and ETL"]
+    A --> I["30 Graph tables"]
+    A --> J["31 Maintenance"]
+    A --> K["32-33 Business and metadata"]
+```
+
+### Key points
+- **SQL Agent job** - sp_add_job, sp_add_jobstep, sp_add_jobschedule in msdb.
+- **Temporal table** - SYSTEM_VERSIONING keeps row history; query with FOR SYSTEM_TIME AS OF.
+- **CDC** - reads the log to capture row changes for ETL.
+- **Full-text** - CONTAINS and FREETEXT beat LIKE for word search.
+- **Query Store** - records plans and runtime stats; find regressions and force a plan.
+- **Service Broker** - queued asynchronous messaging inside the database.
+- **Graph** - NODE and EDGE tables with MATCH.
+- **Maintenance** - DBCC CHECKDB, index rebuild/reorganize, statistics update.
+
+### Quick example
+```sql
+SELECT * FROM Employees
+FOR SYSTEM_TIME AS OF '2026-01-01T00:00:00';
+-- EmpID  Name  Salary
+-- 1      Asha  70000   (value as of 1 Jan 2026)
+```
+
+> [!TIP]
+> Know the difference: temporal tables keep history inside the table; CDC publishes changes to change tables for downstream consumers.
+<!-- visual:end -->
+
 Continuing from the previous sections, here is the next batch of queries covering **SQL Agent Jobs, Temporal Tables, Change Data Capture, Full-Text Search, Query Store, and advanced Business Logic scenarios**.
 
 ### **Section 23: SQL Server Agent & Automation**

@@ -1,6 +1,62 @@
 <!-- part: Complete guides -->
 # SQL server full details (Claude)
-> From your notes · Claude · Claude · updated 27 Jul 2026
+> From your notes · Claude · updated 27 Jul 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A one-stop SQL Server reference: command categories, keys, constraints, joins, indexes, programmability, transactions and window functions. Know which tool fits which problem.
+
+```mermaid
+flowchart LR
+    A["SQL Server guide"] --> B["Command types"]
+    A --> C["Design"]
+    A --> D["Querying"]
+    A --> E["Programmability"]
+    A --> F["Reliability"]
+    B --> B1["DDL DML DCL TCL"]
+    C --> C1["Keys and constraints"]
+    C --> C2["Normalization"]
+    D --> D1["Joins and subqueries"]
+    D --> D2["CTE and window functions"]
+    D --> D3["Indexes"]
+    E --> E1["Views"]
+    E --> E2["Procedures and functions"]
+    E --> E3["Triggers"]
+    F --> F1["Transactions and ACID"]
+    F --> F2["Isolation levels"]
+```
+
+### Key points
+- **DDL / DML / DCL / TCL** - define structure, change data, grant access, control transactions.
+- **TRUNCATE vs DELETE** - TRUNCATE deallocates pages, resets identity, fires no triggers; DELETE logs each row.
+- **Primary key** - unique and not null, one per table; a unique key allows one NULL.
+- **Foreign key** - enforces referential integrity; actions are CASCADE, SET NULL, NO ACTION.
+- **Clustered index** - the table is the index, one per table; non-clustered adds a separate lookup structure.
+- **WHERE vs HAVING** - WHERE filters rows before grouping, HAVING filters groups after.
+- **Procedure vs function** - procedures can change data and return many results; functions return a value or table and compose in queries.
+- **ACID** - atomic, consistent, isolated, durable; isolation levels trade consistency for concurrency.
+- **ROW_NUMBER / RANK / DENSE_RANK** - unique numbers, gaps after ties, no gaps after ties.
+- **CTE vs temp table** - a CTE is a named query for one statement; a temp table is materialized and indexable.
+
+### Quick example
+```sql
+-- Top earner per department with a window function
+WITH r AS (
+  SELECT Name, DeptId, Salary,
+         DENSE_RANK() OVER (PARTITION BY DeptId ORDER BY Salary DESC) AS rk
+  FROM Employees
+)
+SELECT Name, DeptId, Salary FROM r WHERE rk = 1;
+-- Name  DeptId  Salary
+-- Asha  1       90000
+-- Ravi  2       85000
+```
+
+> [!TIP]
+> Interviewers love "DELETE vs TRUNCATE vs DROP" and "clustered vs non-clustered". Answer with rollback, triggers, identity and locking behavior, not just definitions.
+<!-- visual:end -->
 
 ## Complete SQL Server Guide — All Topics, Keys & Sample Queries
 

@@ -2,6 +2,45 @@
 # Microservice or SOA full detailed info
 > From your notes · System Design Interview · updated 5 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Enterprise microservices in .NET for a 10,000+ requests-per-second e-commerce platform: draw service boundaries with DDD bounded contexts, give each service its own data, and use aggregates and domain events to keep consistency inside a boundary.
+
+```mermaid
+flowchart LR
+    GW["API Gateway"] --> CAT["Catalog service"]
+    GW --> ORD["Order service"]
+    GW --> INV["Inventory service"]
+    CAT --- CDB[("Catalog DB")]
+    ORD --- ODB[("Order DB")]
+    INV --- IDB[("Inventory DB")]
+    ORD -->|"OrderCreated event"| BUS["Message broker"]
+    BUS --> INV
+```
+
+### Key points
+- **Distributed monolith**: chatty services with shared data are the worst outcome.
+- **Bounded context**: the same real-world thing (Product) is modeled differently per service.
+- **No shared tables or DTO libraries**: a shared schema couples every deployment.
+- **Anti-Corruption Layer**: translates another context's model so it does not leak in.
+- **Aggregate root**: enforces invariants and is the unit of transaction.
+- **Rich domain model**: behavior methods like MarkAsPaid, not just setters.
+- **Domain events**: the aggregate raises events that other services react to.
+
+### Quick example
+```csharp
+var order = new Order(userId, items);   // throws DomainException if items is empty
+order.MarkAsPaid();                     // allowed only when Status == Pending
+// order.MarkAsPaid() again -> DomainException "Only pending orders can be paid."
+// order now holds OrderCreatedEvent and OrderPaidEvent to dispatch
+```
+
+> [!TIP]
+> Justify boundaries by data ownership and change frequency, not by technical layers.
+<!-- visual:end -->
+
 As a Senior Architect, I will skip the basic definitions and dive straight into the **implementation patterns, infrastructure specifics, and distributed system complexities** required to build an enterprise-grade scalable system in .NET Core.
 
 We will design a **Distributed E-Commerce Platform** handling 10,000+ requests per second.

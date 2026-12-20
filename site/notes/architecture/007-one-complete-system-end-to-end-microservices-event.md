@@ -1,6 +1,53 @@
 <!-- part: Complete guides -->
 # ONE Complete System, End-to-End: Microservices + Event-Driven Architecture on Az (Claude)
-> From your notes · Claude · Claude · updated 9 Aug 2026
+> From your notes · Claude · updated 9 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> One complete e-commerce system with four services on Azure Container Apps, wired by Service Bus topics, with SignalR pushing live status to the browser; the note traces one order through every service.
+
+```mermaid
+sequenceDiagram
+    participant UI as Frontend
+    participant O as Order service
+    participant SB as Service Bus
+    participant I as Inventory service
+    participant B as Billing service
+    participant N as Notification service
+    UI->>O: Place order
+    O->>SB: order-placed
+    SB->>I: inventory-sub
+    SB->>N: notification-sub
+    I->>SB: stock-reserved
+    SB->>B: billing-sub
+    B->>SB: payment-processed
+    SB->>O: order-sub
+    N-->>UI: SignalR updates
+```
+
+### Key points
+- **Four services**: Order, Inventory, Billing, Notification, each with its own database.
+- **Topics and subscriptions**: order-placed, stock-reserved, payment-processed, each fanned out to interested services.
+- **One synchronous call**: the checkout stock check needs an immediate answer.
+- **Container Apps and ACR**: images live in Azure Container Registry and run in a shared environment.
+- **Key Vault**: holds secrets and connection strings.
+- **SignalR Service**: the Notification service pushes real-time updates to Angular or React.
+- **Provisioning order**: group, vault, registry, environment, databases, bus, SignalR.
+
+### Quick example
+```bash
+az servicebus topic create --resource-group rg-ecommerce-prod \
+  --namespace-name sb-ecommerce-prod --name order-placed
+az servicebus topic subscription create --resource-group rg-ecommerce-prod \
+  --namespace-name sb-ecommerce-prod --topic-name order-placed --name inventory-sub
+# each consumer gets its own subscription, so every service sees every event
+```
+
+> [!TIP]
+> When tracing the flow, also name the failure path: StockUnavailable triggers a compensating action on the order.
+<!-- visual:end -->
 
 ## ONE Complete System, End-to-End: Microservices + Event-Driven Architecture on Azure with .NET Core
 

@@ -2,6 +2,49 @@
 # System Design Interview set 2
 > From your notes · System Design Interview · updated 24 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Four high-concurrency system designs for .NET architects, starting with a Booking.com-style hotel system; the recurring theme is gateway plus microservices plus cache, with locks and optimistic concurrency preventing overbooking.
+
+```mermaid
+flowchart LR
+    U["Client"] --> LB["Load balancer"]
+    LB --> GW["API Gateway"]
+    GW --> SE["Search service"]
+    GW --> BK["Booking service"]
+    SE --> ES["Elasticsearch and Redis"]
+    BK --> RL["Redis room lock, 15 min"]
+    BK --> SQL[("SQL Server bookings")]
+    BK --> SB["Service Bus"]
+    SB --> NT["Email and notifications"]
+```
+
+### Key points
+- **Requirements first**: state functional and non-functional targets (users, latency, availability).
+- **Microservices**: search, booking and user services behind a gateway.
+- **Redis**: caches availability and provides time-boxed distributed locks.
+- **Hybrid storage**: SQL Server for transactional bookings, Cosmos DB for reviews and metadata.
+- **Elasticsearch**: fuzzy search across locations and amenities.
+- **Service Bus**: async work such as confirmation emails.
+- **Payments**: use a provider SDK and keep card data off your servers for PCI.
+- **Inventory consistency**: optimistic locking plus Redis locks.
+- **Scale**: AKS autoscaling and partitioning by region.
+
+### Quick example
+```csharp
+// Hold a room for 15 minutes using a Redis lock-style key
+var held = await redis.StringSetAsync($"hold:room:{roomId}", userId,
+    TimeSpan.FromMinutes(15), When.NotExists);
+// held == true  -> proceed to payment
+// held == false -> someone else holds it, show "unavailable"
+```
+
+> [!TIP]
+> Always explain what happens when the hold expires or payment fails; that is where designs usually have gaps.
+<!-- visual:end -->
+
 ### Additional System Design Interview Questions for .NET Architects
 
 Here are four more architect-level system design interview questions, inspired by high-traffic, real-time applications similar to the BookMyShow ticket booking system. Each focuses on .NET full stack development, incorporating technologies like ASP.NET Core, Blazor or Angular for frontend, Entity Framework Core (EF Core), Azure services, and patterns for scalability. I've provided detailed answers with functional/non-functional requirements, high-level architecture, workflow, key .NET implementations, and challenges/solutions.
