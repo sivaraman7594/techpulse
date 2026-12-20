@@ -2,6 +2,48 @@
 # Angular set 17
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Modern Angular replaces older patterns: new control flow over structural directives, standalone components over NgModules, deferrable views over manual lazy loading, harnesses over raw TestBed queries and signals over subjects for local state.
+
+```mermaid
+flowchart LR
+    O1["ngIf / ngFor"] --> N1["@if / @for"]
+    O2["NgModules"] --> N2["Standalone components"]
+    O3["Lazy routes only"] --> N3["@defer blocks"]
+    O4["TestBed DOM queries"] --> N4["Component harnesses"]
+    O5["Subject state"] --> N5["Signals"]
+    O6["Scoped CSS only"] --> N6["CSS variables theming"]
+```
+
+### Key points
+- **Control flow** `@if`, `@for` (with required `track`) and `@switch` are built into templates and faster.
+- **Standalone** components import their own dependencies; no NgModule needed.
+- **@defer** loads a template chunk on a trigger such as viewport, idle or interaction.
+- **Component harnesses** test through a stable API rather than fragile CSS selectors.
+- **Signals** give simple synchronous reactive state without subscriptions.
+- **CSS variables** allow runtime theming that scoped CSS alone cannot.
+
+### Quick example
+```html
+@if (user(); as u) {
+  <p>Hello {{ u.name }}</p>
+} @else {
+  <p>Please log in</p>
+}
+@defer (on viewport) {
+  <app-heavy-chart />
+} @placeholder {
+  <p>Chart loads when visible</p>
+}
+```
+
+> [!TIP]
+> `@for` requires a `track` expression; use a unique id, not the index, to avoid unnecessary DOM re-creation.
+<!-- visual:end -->
+
 Here are more advanced topics focusing on the **latest Angular features (v17+)** and professional development patterns that bridge the gap between "writing code" and "architecting an application."
 
 ---

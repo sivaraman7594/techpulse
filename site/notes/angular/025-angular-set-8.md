@@ -2,6 +2,50 @@
 # Angular Set 8
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Advanced app concerns: role-based UI with a custom structural directive, Web Workers, dynamic forms from JSON, XSS protection, micro-frontends and query versus matrix params.
+
+```mermaid
+flowchart LR
+    A["Set 8"] --> B["Role directive"]
+    A --> C["Web Workers"]
+    A --> D["Dynamic forms"]
+    A --> E["XSS sanitization"]
+    A --> F["Micro-frontends"]
+    A --> G["Query vs matrix params"]
+    F --> H["Module Federation"]
+```
+
+### Key points
+- **Structural directive**: uses `TemplateRef` and `ViewContainerRef` to show or hide by role.
+- **Web Worker**: runs heavy CPU work off the main thread to keep the UI responsive.
+- **Dynamic forms**: build controls from a JSON definition.
+- **XSS**: Angular sanitizes bindings by default; avoid `bypassSecurityTrust*` and `innerHTML` with raw input.
+- **Micro-frontends**: independently deployed apps composed with Module Federation.
+- **Query params**: `?a=1` apply to the whole URL; matrix params `;a=1` belong to one path segment.
+
+### Quick example
+```typescript
+@Directive({ selector: '[appHasRole]', standalone: true })
+export class HasRoleDirective {
+  private tpl = inject(TemplateRef);
+  private vcr = inject(ViewContainerRef);
+  private auth = inject(AuthService);
+  @Input() set appHasRole(role: string) {
+    this.vcr.clear();
+    if (this.auth.hasRole(role)) this.vcr.createEmbeddedView(this.tpl);
+  }
+}
+// <button *appHasRole="'admin'">Delete</button> shows only for admins
+```
+
+> [!WARNING]
+> Hiding UI by role is cosmetic; the API must enforce permissions.
+<!-- visual:end -->
+
 Here are distinct, high-level Angular scenarios covering **Security/Permissions**, **CPU Performance**, **Form Complexity**, and **Micro-Frontend Architecture**.
 
 ---

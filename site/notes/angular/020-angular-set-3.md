@@ -2,6 +2,48 @@
 # Angular Set 3
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Senior topics: Signals, resolvers, dynamic components, dynamic form arrays, OnPush change detection and WebSockets with RxJS. Signals are the modern way to hold reactive state.
+
+```mermaid
+flowchart LR
+    A["Set 3"] --> B["Signals"]
+    A --> C["Resolvers"]
+    A --> D["Dynamic components"]
+    A --> E["FormArray"]
+    A --> F["OnPush"]
+    A --> G["WebSockets and RxJS"]
+    B --> H["signal, computed, effect"]
+    C --> I["Data ready before render"]
+```
+
+### Key points
+- **signal()**: a reactive value, read by calling it, changed with `set` or `update`.
+- **computed()**: derived value that recalculates only when its dependencies change.
+- **effect()**: runs side effects when signals change.
+- **Resolver**: fetches data before the route activates, avoiding loading flicker.
+- **Dynamic component**: created at runtime with `ViewContainerRef`.
+- **FormArray**: add and remove form controls dynamically.
+- **OnPush**: component re-checks only on input change, event or signal update.
+- **WebSocket with RxJS**: `webSocket()` gives an Observable stream for real-time data.
+
+### Quick example
+```typescript
+const count = signal(1);
+const double = computed(() => count() * 2);
+
+effect(() => console.log('double is', double()));
+count.set(5);
+// logs: double is 2, then double is 10
+```
+
+> [!TIP]
+> Contrast signals with Observables: signals always hold a current value and are synchronous, Observables are streams over time.
+<!-- visual:end -->
+
 Here are advanced Angular topics that are critical for large-scale enterprise applications, complete with real-time scenarios and code samples.
 
 ---

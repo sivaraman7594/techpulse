@@ -2,6 +2,45 @@
 # Angular Set 13
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Choose the right RxJS flattening operator (switchMap, mergeMap, concatMap) and let Angular handle subscriptions (async pipe, pure pipes) to avoid race conditions, leaks and slow change detection.
+
+```mermaid
+flowchart TD
+    Q["Need to run an inner request?"] --> A{"New value arrives while one is running"}
+    A -->|"Cancel the old one"| S["switchMap: search typeahead"]
+    A -->|"Run all in parallel"| M["mergeMap: bulk delete"]
+    A -->|"Wait in line"| C["concatMap: ordered saves"]
+```
+
+### Key points
+- **switchMap** cancels the previous inner request; ideal for search boxes.
+- **mergeMap** runs all inner requests at once; order of results is not guaranteed.
+- **concatMap** queues requests so they run one after another.
+- **Pure pipe** reruns only when its input reference changes (the default and cheap).
+- **Impure pipe** reruns on every change detection cycle; avoid it.
+- **async pipe** subscribes and unsubscribes automatically and works with OnPush.
+- **Template reference variable** (`#var`) gives direct access to an element or directive in the template.
+- **ng-template, ng-container, ng-content** define lazy markup, group without DOM, and project content.
+
+### Quick example
+```typescript
+search$ = this.term$.pipe(
+  debounceTime(300),
+  distinctUntilChanged(),
+  switchMap(term => this.http.get<Item[]>(`/api/items?q=${term}`))
+);
+// template: @for (i of search$ | async; track i.id) { ... }
+// typing "Ang" then "Angu" quickly -> the "Ang" request is cancelled
+```
+
+> [!TIP]
+> Never use `switchMap` for saves or deletes: a cancelled request may leave the server in an unknown state. Use `concatMap` or `exhaustMap` there.
+<!-- visual:end -->
+
 Here are more **Basic to Moderate** Angular scenarios with detailed explanations, focusing on common stumbling blocks and best practices.
 
 ---

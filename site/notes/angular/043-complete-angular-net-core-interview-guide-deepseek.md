@@ -1,6 +1,55 @@
 <!-- part: Interview Q&A -->
 # Complete Angular + .NET Core Interview Guide (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A 44-question full-stack guide: .NET Core and EF Core on the backend, Angular fundamentals and RxJS on the frontend, then integration (CORS, JWT, interceptors), architecture patterns and DevOps. The core idea is how an Angular client and an ASP.NET Core API fit together securely.
+
+```mermaid
+flowchart LR
+    A["Angular app"] -->|"HTTP + JWT"| I["Interceptor adds token"]
+    I --> M["ASP.NET Core middleware pipeline"]
+    M --> C["Controller or Minimal API"]
+    C --> S["Service and repository"]
+    S --> E["EF Core"]
+    E --> D[("SQL database")]
+```
+
+```mermaid
+flowchart TD
+    R["Request"] --> M1["Exception handling"]
+    M1 --> M2["Authentication"]
+    M2 --> M3["Authorization"]
+    M3 --> M4["Endpoint"]
+```
+
+### Key points
+- **DI lifetimes**: Transient is new per use, Scoped is one per request, Singleton is one per app.
+- **Middleware** runs in the order registered; order matters (auth before authorization).
+- **EF Core N+1** is fixed with `Include` or projection; use `AsNoTracking` for read-only queries.
+- **IQueryable** builds SQL and runs in the database; **IEnumerable** filters in memory.
+- **JWT** is a signed token; the API validates it on every request.
+- **Interceptors** attach the token and handle 401 and errors globally.
+- **Subject types**: Subject has no memory, BehaviorSubject keeps the latest, ReplaySubject replays several.
+- **Outbox and Saga** patterns keep distributed data consistent and messages reliable.
+- **Signals and OnPush** reduce change detection work in large apps.
+
+### Quick example
+```csharp
+builder.Services.AddScoped<IOrderRepository, OrderRepository>(); // one per HTTP request
+var app = builder.Build();
+app.UseAuthentication();   // who are you?
+app.UseAuthorization();    // what may you do?
+app.MapGet("/api/ping", () => "pong").RequireAuthorization();
+// GET /api/ping without a valid JWT -> 401
+```
+
+> [!TIP]
+> Never inject a Scoped service into a Singleton; it captures one request's instance for the whole app lifetime.
+<!-- visual:end -->
 
 ## Complete Angular + .NET Core Interview Guide
 

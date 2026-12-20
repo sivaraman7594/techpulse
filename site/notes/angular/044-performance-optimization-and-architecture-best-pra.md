@@ -2,6 +2,42 @@
 # Performance & Optimization and Architecture & Best Practices questions.
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Scenario questions in two groups: performance and optimisation (render cost, bundle size, change detection) and architecture and best practices (structure, state, reuse). Start from measuring, then apply the targeted fix.
+
+```mermaid
+flowchart TD
+    P["Slow app"] --> M["Measure: DevTools profiler, bundle analyzer"]
+    M --> R{"Where is the cost?"}
+    R -->|"Rendering"| R1["OnPush, trackBy, virtual scroll"]
+    R -->|"Bundle size"| R2["Lazy loading, defer, tree shaking"]
+    R -->|"Network"| R3["Caching, debounce, compression"]
+```
+
+### Key points
+- **Measure first** with the Angular DevTools profiler and a bundle analyzer.
+- **OnPush** limits change detection to components whose inputs or signals changed.
+- **trackBy / track** avoids recreating DOM for unchanged list rows.
+- **Virtual scrolling** renders only visible rows of long lists.
+- **Lazy loading and @defer** shrink the initial bundle.
+- **Pure pipes and signals** replace heavy template method calls.
+- **Feature-based structure** with smart and dumb components keeps large apps maintainable.
+
+### Quick example
+```typescript
+@for (u of users(); track u.id) {
+  <app-user-row [user]="u" />   // stable identity, only changed rows re-render
+}
+// with cdk: <cdk-virtual-scroll-viewport itemSize="48"> for 10,000+ rows
+```
+
+> [!TIP]
+> Avoid calling methods in templates; they run on every change detection pass. Use signals, computed or pure pipes.
+<!-- visual:end -->
+
 Here is a detailed explanation with real-time scenarios and code samples for the **Performance & Optimization** and **Architecture & Best Practices** questions.
 
 ---

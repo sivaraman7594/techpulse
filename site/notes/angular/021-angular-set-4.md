@@ -2,6 +2,44 @@
 # Angular set 4
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Practical patterns: block navigation with unsaved changes, share one HTTP call among subscribers, clean up with takeUntil, load config at startup and separate smart from dumb components.
+
+```mermaid
+flowchart TD
+    A["Smart container component"] -->|"Input data"| B["Dumb presentational component"]
+    B -->|"Output events"| A
+    A --> C["Service"]
+    C --> D["API (shareReplay)"]
+    A --> E["CanDeactivate guard"]
+```
+
+### Key points
+- **CanDeactivate**: confirms before leaving a form with unsaved changes.
+- **shareReplay**: multicasts one HTTP call to many subscribers and caches the result.
+- **takeUntil pattern**: a destroy Subject ends subscriptions to prevent leaks.
+- **APP_INITIALIZER**: runs async setup (like loading config) before the app starts; `provideAppInitializer` is the modern form.
+- **Environment files**: separate settings per build target for CI/CD.
+- **Smart component**: fetches data and holds state.
+- **Dumb component**: only inputs and outputs, easy to test and reuse.
+
+### Quick example
+```typescript
+data$ = this.http.get<User[]>('/api/users').pipe(shareReplay(1));
+
+// two subscribers, one HTTP request
+this.data$.subscribe(a => console.log('A', a));
+this.data$.subscribe(b => console.log('B', b));
+// Network tab shows a single GET /api/users
+```
+
+> [!TIP]
+> Without shareReplay, each subscribe (or async pipe) to a cold HTTP Observable fires another request.
+<!-- visual:end -->
+
 Here are further advanced Angular topics focusing on architectural scalability, performance optimization, and complex real-time scenarios.
 
 ---

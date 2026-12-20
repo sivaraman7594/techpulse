@@ -1,6 +1,50 @@
 <!-- part: Complete guides -->
 # Complete Angular Guide for .NET Core Developers (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Angular as the SPA front end for an ASP.NET Core API: Angular calls the API through HttpClient, a dev proxy avoids CORS locally, and the API enables CORS for production.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (Angular)
+    participant P as Dev proxy
+    participant A as ASP.NET Core API
+    participant D as Database
+    B->>P: GET /api/employees
+    P->>A: Forward request
+    A->>D: Query
+    D-->>A: Rows
+    A-->>B: JSON response
+```
+
+### Key points
+- **Angular CLI**: `ng new`, `ng serve`, `ng generate` scaffold and run the client.
+- **proxy.conf.json**: forwards `/api` calls to the .NET backend during development.
+- **Components and templates**: the UI building blocks, with modern `@if` and `@for` control flow.
+- **Services and DI**: similar to .NET constructor injection.
+- **HttpClient and interceptors**: like middleware, adding auth headers or handling errors.
+- **CORS**: configure it in the .NET API for deployed environments.
+- **Routing and guards**: client-side navigation and authorization checks.
+- **Forms**: template-driven and reactive, validated on client and server.
+- **Signals**: modern, simple state management.
+
+### Quick example
+```typescript
+@Injectable({ providedIn: 'root' })
+export class EmployeeService {
+  private http = inject(HttpClient);
+  getAll() { return this.http.get<Employee[]>('/api/employees'); }
+}
+// ng serve with proxy.conf.json: { "/api": { "target": "https://localhost:7001", "secure": false } }
+```
+
+> [!TIP]
+> Client-side validation and guards are only for UX; always validate and authorize again in the .NET API.
+<!-- visual:end -->
 
 ## Complete Angular Guide for .NET Core Developers
 

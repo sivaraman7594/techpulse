@@ -2,6 +2,50 @@
 # Angular Lazy Loading
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Lazy loading downloads a feature's code only when the user navigates to its route, which shrinks the initial bundle and speeds up Time to Interactive.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant R as Router
+    participant S as Server
+    U->>R: Open app
+    R->>S: Fetch main bundle only
+    U->>R: Click /admin
+    R->>S: Fetch admin chunk
+    S-->>R: admin.js
+    R-->>U: Render admin page
+```
+
+### Key points
+- **Eager loading**: everything ships in the first bundle, slow start.
+- **Lazy loading**: a route loads its code on demand via `loadChildren` or `loadComponent`.
+- **Smaller main bundle**: faster first paint and Time to Interactive.
+- **Dynamic import**: `() => import('./admin/admin.routes')` creates a separate chunk.
+- **Guards**: protect lazy areas (`canMatch` prevents even downloading the chunk).
+- **Preloading**: `PreloadAllModules` or a custom strategy fetches chunks in idle time.
+- **Standalone**: lazy-load components or route arrays, no NgModule needed.
+
+### Quick example
+```typescript
+export const routes: Routes = [
+  { path: '', component: HomeComponent },
+  {
+    path: 'admin',
+    loadChildren: () => import('./admin/admin.routes').then(m => m.ADMIN_ROUTES)
+  }
+];
+// admin.routes is only downloaded when the user visits /admin
+```
+
+> [!TIP]
+> Do not import a lazy feature's components in the root module or routes, or the code ends up in the main bundle again.
+<!-- visual:end -->
+
 Here is a detailed explanation and real-time scenario examples for the **6 questions regarding Angular Lazy Loading** described in your image.
 
 ---

@@ -2,6 +2,43 @@
 # Angular Set 21
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Handling the awkward parts of API responses: ISO date strings that are not Date objects, response envelopes, empty 204 bodies, SSE vs WebSockets, cancelling on navigation and caching with expiry.
+
+```mermaid
+flowchart TD
+    R["HTTP response"] --> I["Interceptor"]
+    I --> D["Convert date strings to Date"]
+    I --> E["Unwrap data from envelope"]
+    D --> C["Component gets clean data"]
+    E --> C
+```
+
+### Key points
+- **JSON dates** arrive as strings; convert them in an interceptor or mapper.
+- **Envelope pattern** wraps data as `{ data, meta }`; unwrap it once with `map`.
+- **204 No Content** has a null body, so do not parse it as JSON.
+- **SSE** is one-way server push over HTTP; **WebSockets** are two-way.
+- **takeUntilDestroyed** or the async pipe cancels work when the view is destroyed.
+- **TTL cache** stores a value with a timestamp and refetches when it is expired.
+
+### Quick example
+```typescript
+getCached<T>(key: string, ttlMs: number): T | null {
+  const raw = localStorage.getItem(key);
+  if (!raw) return null;
+  const { value, savedAt } = JSON.parse(raw);
+  return Date.now() - savedAt < ttlMs ? value as T : null; // null when expired
+}
+```
+
+> [!TIP]
+> Do not store sensitive data in localStorage cache; it is readable by any script on the page.
+<!-- visual:end -->
+
 Here are more advanced API-related scenarios focusing on **Data Transformation**, **Network Efficiency**, and **Real-Time connections**.
 
 ---

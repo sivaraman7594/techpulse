@@ -2,6 +2,52 @@
 # Angular set 11
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Production-readiness topics: test without a real backend, work offline, drag and drop, avoid duplicate SSR requests, accessibility and code generation. The key idea is to mock or cache the network so behaviour stays predictable.
+
+```mermaid
+flowchart LR
+    A["Angular set 11"] --> B["Unit testing"]
+    A --> C["PWA offline"]
+    A --> D["CDK drag and drop"]
+    A --> E["SSR TransferState"]
+    A --> F["Accessibility"]
+    A --> G["Schematics"]
+    B --> B1["TestBed + HttpTestingController"]
+    C --> C1["Service worker + ngsw-config"]
+    E --> E1["Server fetch, client reuse"]
+```
+
+### Key points
+- **TestBed** builds a mini Angular module for a test; inject the service from it.
+- **HttpTestingController** intercepts HTTP calls; use `expectOne` then `flush` to fake a response.
+- **PWA** is added with `ng add @angular/pwa`, which creates `ngsw-config.json` and a manifest.
+- **assetGroups vs dataGroups** cache static files vs API responses in the service worker.
+- **CDK drag and drop** gives `cdkDrag`, `cdkDropList` and `moveItemInArray` for reorderable lists.
+- **TransferState** passes data fetched on the server to the browser so it is not requested twice.
+- **Focus trap** keeps keyboard focus inside a modal for accessibility.
+- **Schematics** automate repetitive boilerplate generation.
+
+### Quick example
+```typescript
+it('should login', () => {
+  service.login({ email: 'a@b.com', password: '1' }).subscribe(r => {
+    expect(r.token).toBe('abc123');
+  });
+  const req = httpMock.expectOne('api/login');
+  expect(req.request.method).toBe('POST');
+  req.flush({ token: 'abc123' }); // fake server reply
+  httpMock.verify();              // no unexpected requests -> passes
+});
+```
+
+> [!TIP]
+> Call `httpMock.verify()` in `afterEach` so stray or missing HTTP calls fail the test. In newer Angular prefer `provideHttpClient()` with `provideHttpClientTesting()` over the deprecated `HttpClientTestingModule`.
+<!-- visual:end -->
+
 Here are more advanced and practical Angular topics covering **Testing**, **PWA capabilities**, **Drag & Drop**, and **SSR Optimization**. These are critical for modern, production-ready applications.
 
 ---

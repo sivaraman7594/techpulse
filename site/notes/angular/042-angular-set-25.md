@@ -2,6 +2,39 @@
 # Angular set 25
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Another three-level question set: essential syntax, feature development and senior architecture and performance. Use it to check that fundamentals and advanced trade-offs are both covered.
+
+```mermaid
+flowchart LR
+    L1["Level 1: Essential syntax"] --> L2["Level 2: Feature development"] --> L3["Level 3: Architecture and performance"]
+```
+
+### Key points
+- **Level 1** is syntax: bindings, directives, pipes and component basics.
+- **Level 2** is building features: forms, services, HTTP and routing.
+- **Level 3** is design: lazy loading, OnPush, state management, bundle size.
+- **Interview habit**: explain why, not only how.
+- **Performance basics**: OnPush, trackBy, lazy loading and avoiding heavy template functions.
+
+### Quick example
+```typescript
+@Component({
+  selector: 'app-list',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `@for (i of items(); track i.id) { <li>{{ i.name }}</li> }`
+})
+export class List { items = input.required<{ id: number; name: string }[]>(); }
+// re-renders only when the items input reference changes
+```
+
+> [!TIP]
+> Under OnPush, mutating an array in place does not trigger an update; create a new array.
+<!-- visual:end -->
+
 Here is another set of Angular topics categorized by difficulty, focusing on **DOM Interaction**, **Routing Strategies**, **Directive Architecture**, and **Performance Tuning**.
 
 ---

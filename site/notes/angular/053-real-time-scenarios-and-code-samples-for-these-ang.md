@@ -2,6 +2,45 @@
 # real-time scenarios and code samples for these Angular Memory Leak and Unsubscription questions
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Memory leaks come from subscriptions that outlive their component. Detect them with DevTools heap snapshots and fix them with the async pipe, takeUntil or takeUntilDestroyed, and by cleaning up router event subscriptions.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Created
+    Created --> Subscribed: subscribe
+    Subscribed --> Destroyed: component destroyed
+    Destroyed --> Leak: no unsubscribe
+    Destroyed --> Clean: takeUntilDestroyed or async pipe
+    Leak --> [*]
+    Clean --> [*]
+```
+
+### Key points
+- **Detect** leaks by navigating repeatedly and comparing heap snapshots in Chrome DevTools.
+- **Many subscriptions**: group with one `Subject` and `takeUntil`, or use `takeUntilDestroyed`.
+- **async pipe** unsubscribes automatically when the view is destroyed.
+- **Router events** in a component keep firing after destroy if not unsubscribed.
+- **takeUntil** must be the last operator in the pipe.
+- **HTTP calls** complete on their own and rarely leak; long-lived streams do.
+
+### Quick example
+```typescript
+private destroyRef = inject(DestroyRef);
+ngOnInit() {
+  this.router.events.pipe(takeUntilDestroyed(this.destroyRef))
+    .subscribe(e => console.log(e));
+}
+// subscription ends when the component is destroyed
+```
+
+> [!TIP]
+> Put `takeUntil` last in the pipe; operators after it may still create subscriptions that leak.
+<!-- visual:end -->
+
 Here is a detailed explanation with real-time scenarios and code samples for these **Angular Memory Leak and Unsubscription** questions.
 
 ---

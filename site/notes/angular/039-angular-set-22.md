@@ -2,6 +2,49 @@
 # Angular Set 22
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Hardening and observing an Angular HTTP layer: XSRF protection, client-side rate limiting, latency monitoring, network status, automatic unsubscription and GraphQL access.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as Angular HttpClient
+    participant S as Server
+    S->>B: Set XSRF-TOKEN cookie
+    B->>A: Mutating request
+    A->>S: Send X-XSRF-TOKEN header
+    S-->>A: Validate then respond
+```
+
+### Key points
+- **XSRF** protection reads the `XSRF-TOKEN` cookie and sends it back as the `X-XSRF-TOKEN` header on mutating requests.
+- **Concurrency limit** uses `mergeMap` with a concurrency argument to cap parallel calls.
+- **Latency interceptor** measures time per request for monitoring.
+- **Network status service** wraps `online` and `offline` events in an observable.
+- **takeUntilDestroyed** (Angular 16+) completes subscriptions when the component or service is destroyed.
+- **GraphQL** (for example Apollo) queries exactly the fields needed through one endpoint.
+
+### Quick example
+```typescript
+@Component({ /* ... */ })
+export class Feed {
+  private http = inject(HttpClient);
+  constructor() {
+    interval(5000).pipe(
+      switchMap(() => this.http.get('/api/feed')),
+      takeUntilDestroyed()   // auto-unsubscribes on destroy
+    ).subscribe();
+  }
+}
+```
+
+> [!TIP]
+> `takeUntilDestroyed()` without arguments only works in an injection context such as a constructor; elsewhere pass a `DestroyRef`.
+<!-- visual:end -->
+
 Here are more advanced API-related scenarios focusing on **Security**, **Client-Side Concurrency**, **Monitoring**, and **Modern Angular Patterns**.
 
 ---

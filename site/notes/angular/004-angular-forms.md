@@ -2,6 +2,51 @@
 # Angular Forms
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Angular has template-driven forms (simple, logic in HTML) and reactive forms (explicit FormGroup/FormControl in code, better for complex and testable forms).
+
+```mermaid
+flowchart TD
+    A["Angular forms"] --> B["Template-driven"]
+    A --> C["Reactive"]
+    B --> D["ngModel, ngForm"]
+    C --> E["FormGroup"]
+    E --> F["FormControl"]
+    F --> G["Validators"]
+    G --> H["valid or invalid state"]
+    H --> I["Show errors, enable submit"]
+```
+
+### Key points
+- **Template-driven**: uses `ngModel` and `ngForm`, good for small forms.
+- **Reactive**: built in the class, scalable and unit-testable.
+- **ReactiveFormsModule**: must be imported to use `[formGroup]`.
+- **FormControl / FormGroup**: one field and a group of fields.
+- **Validators**: built-in (`required`, `email`, `minLength`) or custom functions.
+- **Form state**: `valid`, `touched`, `dirty` drive error display.
+- **ngSubmit**: handles submission; read `form.value`.
+
+### Quick example
+```typescript
+import { FormGroup, FormControl, Validators } from '@angular/forms';
+
+profileForm = new FormGroup({
+  email: new FormControl('', [Validators.required, Validators.email])
+});
+
+onSubmit() {
+  console.log(this.profileForm.valid, this.profileForm.value);
+}
+// Empty email -> false { email: '' }
+```
+
+> [!TIP]
+> Show validation messages only when the control is `touched` or `dirty`, otherwise users see errors before typing.
+<!-- visual:end -->
+
 Here is a detailed explanation and real-time scenario examples for the **12 questions regarding Angular Forms**.
 
 ---

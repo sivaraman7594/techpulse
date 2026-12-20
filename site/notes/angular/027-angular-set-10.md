@@ -2,6 +2,44 @@
 # Angular set 10
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Component-level skills: ViewEncapsulation, ViewChild, Material dialogs, route params as snapshot versus Observable, animations and i18n.
+
+```mermaid
+flowchart LR
+    A["Set 10"] --> B["ViewEncapsulation"]
+    A --> C["ViewChild and ViewChildren"]
+    A --> D["Material Dialog"]
+    A --> E["Route params"]
+    A --> F["Animations"]
+    A --> G["i18n"]
+    E --> H["snapshot or paramMap Observable"]
+```
+
+### Key points
+- **ViewEncapsulation**: `Emulated` (default) scopes CSS, `None` makes it global, `ShadowDom` uses native shadow DOM.
+- **ViewChild / ViewChildren**: query elements or child components; available after `ngAfterViewInit`.
+- **MatDialog**: opens modal components and returns results via `afterClosed()`.
+- **snapshot**: read route params once, fine if the component is recreated.
+- **paramMap Observable**: required when the same component stays and params change.
+- **Animations**: trigger, state and transition for smooth UI changes.
+- **i18n**: mark text with `i18n`, extract with `ng extract-i18n`, build per locale.
+
+### Quick example
+```typescript
+private route = inject(ActivatedRoute);
+
+id$ = this.route.paramMap.pipe(map(p => p.get('id')));
+// Navigating /product/1 -> /product/2 emits "1" then "2" without recreating the component
+```
+
+> [!TIP]
+> If asked about `ViewChild` returning undefined, the answer is timing: it is not set until the view initializes.
+<!-- visual:end -->
+
 Here are more essential Angular topics covering **DOM Interaction**, **Styling Strategies**, **UI Components**, and **Internationalization**. These are frequently asked in interviews and used daily in projects.
 
 ---

@@ -2,6 +2,45 @@
 # Angular Set 12 - Basic to moderate
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Everyday Angular building blocks: nested routes with a shell component, virtual containers in templates, service scope, custom validators, getters, environments and friendly HTTP errors.
+
+```mermaid
+flowchart TD
+    URL["URL /admin/users"] --> R["Router matches admin"]
+    R --> Shell["AdminComponent shell"]
+    Shell --> Side["Sidebar always visible"]
+    Shell --> Out["router-outlet"]
+    Out --> Child["UserListComponent"]
+```
+
+### Key points
+- **Nested routing** uses a parent route with `children`; children render in the parent's `router-outlet`.
+- **ng-container** groups elements without adding a DOM node.
+- **ng-template** is declared but only rendered when something (e.g. `else`) asks for it.
+- **Singleton service** uses `providedIn: 'root'`; a component-level `providers` entry gives one instance per component.
+- **Custom validator** is a function returning `null` when valid or an error object when invalid.
+- **Getters** keep template expressions short and readable.
+- **Environments** swap config such as API URLs per build.
+- **Error handling** maps technical HTTP errors to user-friendly messages in one place.
+
+### Quick example
+```typescript
+import { AbstractControl, ValidationErrors } from '@angular/forms';
+
+export function noSpaces(c: AbstractControl): ValidationErrors | null {
+  return /\s/.test(c.value ?? '') ? { noSpaces: true } : null;
+}
+// new FormControl('john doe', noSpaces).errors -> { noSpaces: true }
+```
+
+> [!TIP]
+> A child route path is relative to its parent. Forgetting the `router-outlet` in the parent is the classic reason child routes show nothing.
+<!-- visual:end -->
+
 Here is a detailed guide covering **Basic to Moderate** Angular scenarios. These are concepts you will use frequently in day-to-day development, explained with the "why" and "how."
 
 ---

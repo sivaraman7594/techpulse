@@ -2,6 +2,41 @@
 # real-time scenarios and code samples for these advanced Angular Routing Guard questions
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Route guards by purpose: CanDeactivate for unsaved changes, CanMatch/CanLoad to stop unauthorised lazy bundles from downloading, multiple guards in order, redirect-after-login and guards that never complete.
+
+```mermaid
+flowchart TD
+    N["Navigation starts"] --> CM["canMatch: may route be used?"]
+    CM --> CA["canActivate: auth and subscription"]
+    CA --> L["Load component"]
+    L --> CD["canDeactivate on leaving"]
+    CA -->|"false or UrlTree"| X["Redirect to login"]
+```
+
+### Key points
+- **CanDeactivate** asks to confirm leaving a dirty form.
+- **CanMatch** (replaces CanLoad) blocks the lazy chunk download for unauthorised users.
+- **Multiple guards** in `canActivate: [a, b]` all must pass, and run in order.
+- **Return URL**: store the attempted URL, then navigate to it after login.
+- **Never-completing Observable**: the navigation hangs, so use `take(1)` or `first()`.
+- **UrlTree** return value redirects cleanly.
+
+### Quick example
+```typescript
+export const unsavedGuard: CanDeactivateFn<{ form: FormGroup }> =
+  c => !c.form.dirty || confirm('Discard changes?');
+// { path: 'edit', component: Edit, canDeactivate: [unsavedGuard] }
+// dirty form + Cancel -> navigation stays
+```
+
+> [!TIP]
+> Always end guard Observables with `take(1)`; router guards need a value, and a long-lived stream stalls navigation.
+<!-- visual:end -->
+
 Here is a detailed explanation with real-time scenarios and code samples for these advanced Angular Routing Guard questions.
 
 ---

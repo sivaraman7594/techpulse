@@ -2,6 +2,43 @@
 # Angular set 5
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Performance and flexibility topics: route reuse, virtual scrolling for large lists, content projection, injection tokens for configuration, server-side rendering and the CDK overlay.
+
+```mermaid
+flowchart LR
+    A["Set 5"] --> B["Route reuse strategy"]
+    A --> C["Virtual scrolling"]
+    A --> D["Content projection"]
+    A --> E["InjectionToken config"]
+    A --> F["SSR"]
+    A --> G["CDK Overlay"]
+    F --> H["Faster first paint and SEO"]
+```
+
+### Key points
+- **RouteReuseStrategy**: keep a component alive when navigating away and back.
+- **Virtual scrolling**: renders only visible rows, so huge lists stay fast.
+- **ng-content**: lets a parent inject markup into a reusable component.
+- **InjectionToken**: injects config values that are not classes.
+- **SSR**: renders HTML on the server for SEO and faster first paint; hydration then reuses it.
+- **CDK Overlay**: floating panels for dropdowns and tooltips.
+
+### Quick example
+```html
+<cdk-virtual-scroll-viewport itemSize="48" style="height: 400px">
+  <div *cdkVirtualFor="let item of items">{{ item.name }}</div>
+</cdk-virtual-scroll-viewport>
+<!-- 100,000 items, only about 10 DOM rows exist at a time -->
+```
+
+> [!TIP]
+> Mention that Angular Universal is now part of `@angular/ssr`, with hydration enabled via `provideClientHydration()`.
+<!-- visual:end -->
+
 Here are more advanced, high-value Angular topics that address specific enterprise challenges: Route Reuse, Virtual Scrolling for performance, Content Projection for reusable UIs, and Server-Side Rendering (SSR).
 
 ---

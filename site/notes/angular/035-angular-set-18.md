@@ -2,6 +2,40 @@
 # Angular Set 18
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Basic vs advanced for SEO tags, images, unit-test mocking, runtime configuration, theming and template patterns. The advanced option usually moves work out of hard-coded files into services, initializers or built-in optimisations.
+
+```mermaid
+flowchart TD
+    S["App starts"] --> I["App initializer loads config JSON"]
+    I --> R["App renders"]
+    R --> M["Route sets Title and Meta tags"]
+    R --> P["NgOptimizedImage loads images"]
+```
+
+### Key points
+- **Title and Meta services** set per-page SEO tags dynamically on route change.
+- **NgOptimizedImage** (`ngSrc`) enforces width/height, lazy loads and supports priority for the LCP image.
+- **Spy mocking** (`jasmine.createSpyObj`) isolates a component from the real service.
+- **Environment files** are baked in at build time; an **app initializer** loads config at runtime.
+- **CSS variables** let one class switch the whole theme.
+- **ngSwitch / containers** replace deeply nested `*ngIf` blocks.
+
+### Quick example
+```typescript
+const api = jasmine.createSpyObj('UserService', ['getUsers']);
+api.getUsers.and.returnValue(of([{ id: 1, name: 'Ann' }]));
+TestBed.configureTestingModule({ providers: [{ provide: UserService, useValue: api }] });
+// component now receives the fake list; no HTTP call is made
+```
+
+> [!TIP]
+> Mark only the above-the-fold hero image with `priority`; marking many images defeats the purpose.
+<!-- visual:end -->
+
 Here are more advanced topics focusing on **SEO/Performance utilities**, **Testing strategies**, and **Deployment patterns**, moving from basic implementations to professional standards.
 
 ---

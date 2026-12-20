@@ -2,6 +2,46 @@
 # Angular Set 20
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> RxJS recipes for real UI problems: block double clicks with exhaustMap, show cached data then refresh silently, accumulate pages with scan, build query strings safely, retry with a toast and track loading per request.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant B as Login button
+    participant S as Server
+    U->>B: Click
+    B->>S: POST login
+    U->>B: Click again
+    Note over B: ignored by exhaustMap
+    S-->>B: Response
+    B-->>U: Done
+```
+
+### Key points
+- **exhaustMap** ignores new triggers while an inner request is running; ideal for submit buttons.
+- **Stale-while-revalidate** emits cached data immediately, then the fresh response.
+- **scan** accumulates values over time, such as appending each page for infinite scroll.
+- **HttpParams** builds encoded query strings without manual concatenation.
+- **retry + catchError** recovers from transient errors and shows a toast.
+- **Per-request loading state** avoids one global spinner for unrelated calls.
+
+### Quick example
+```typescript
+const pages$ = loadMore$.pipe(
+  concatMap(page => this.http.get<Item[]>('/api/items', { params: new HttpParams().set('page', page) })),
+  scan((all, next) => [...all, ...next], [] as Item[])
+);
+// page 1 -> 10 items, page 2 -> 20 items (accumulated)
+```
+
+> [!TIP]
+> `HttpParams` is immutable: `params.set(...)` returns a new object, so reassign it.
+<!-- visual:end -->
+
 Here are more advanced API-related scenarios focusing on **User Experience (UX)**, **Network Reliability**, and **Data Stream Management**.
 
 ---

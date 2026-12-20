@@ -2,6 +2,51 @@
 # Angular Memory Leaks
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A memory leak happens when something outlives its destroyed component (subscriptions, listeners, timers) and keeps it from being garbage collected. Always tie cleanup to the component's lifetime.
+
+```mermaid
+flowchart TD
+    A["Component created"] --> B["Subscribe, add listener, start timer"]
+    B --> C["User navigates away"]
+    C --> D["Component destroyed"]
+    D --> E{"Cleaned up?"}
+    E -->|"No"| F["Reference kept, memory leak"]
+    E -->|"Yes"| G["Garbage collected"]
+```
+
+### Key points
+- **Unsubscribed Observables**: the most common cause, especially long-lived streams like `interval`.
+- **Manual listeners and timers**: remove `addEventListener` and clear `setInterval`.
+- **async pipe**: subscribes and unsubscribes automatically.
+- **takeUntil**: complete the stream when a destroy Subject emits.
+- **takeUntilDestroyed**: modern helper that does the same without boilerplate.
+- **ngOnDestroy**: the place to unsubscribe manually.
+- **HttpClient calls**: complete on their own, so they usually need no cleanup.
+
+### Quick example
+```typescript
+import { Component, DestroyRef, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { interval } from 'rxjs';
+
+@Component({ selector: 'app-timer', standalone: true, template: `{{ tick }}` })
+export class TimerComponent {
+  tick = 0;
+  constructor() {
+    interval(1000).pipe(takeUntilDestroyed()).subscribe(n => this.tick = n);
+  }
+}
+// The interval stops when the component is destroyed
+```
+
+> [!TIP]
+> Interviewers expect a list: async pipe, takeUntil or takeUntilDestroyed, ngOnDestroy unsubscribe, clearing timers and listeners.
+<!-- visual:end -->
+
 Here is a detailed explanation and real-time scenario examples for the **7 questions regarding Angular Memory Leaks**.
 
 ---

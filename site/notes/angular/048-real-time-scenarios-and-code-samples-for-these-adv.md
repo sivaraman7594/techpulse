@@ -2,6 +2,46 @@
 # real-time scenarios and code samples for these advanced Angular Reactive Forms questions.
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Advanced reactive forms scenarios: required-field control in large forms, dynamic controls, async validation, nested FormGroup and FormArray, marking invalid fields on submit, performance and auto-save.
+
+```mermaid
+flowchart TD
+    F["FormGroup"] --> G1["FormGroup: address"]
+    F --> A1["FormArray: phones"]
+    F --> C1["FormControl: username"]
+    C1 --> V["Async validator checks server"]
+    F --> S["Submit"]
+    S --> M["markAllAsTouched shows errors"]
+```
+
+### Key points
+- **Validators.required** only on the mandatory controls; form is invalid until they are filled.
+- **addControl / removeControl** change the form based on user selection.
+- **Async validators** run after sync validators pass; combine with `debounceTime`.
+- **FormArray** handles repeated groups; validity bubbles up to the parent.
+- **markAllAsTouched** reveals every error on submit.
+- **Performance**: use `updateOn: 'blur'` and OnPush for very large forms.
+- **Auto-save** uses `valueChanges` with debounce or `interval(30000)`.
+
+### Quick example
+```typescript
+usernameTaken(): AsyncValidatorFn {
+  return c => timer(400).pipe(
+    switchMap(() => this.api.exists(c.value)),
+    map(taken => taken ? { taken: true } : null)
+  );
+}
+// new FormControl('', { asyncValidators: [this.usernameTaken()], updateOn: 'blur' })
+```
+
+> [!TIP]
+> The `timer` plus `switchMap` trick debounces an async validator because Angular cancels the previous pending validation.
+<!-- visual:end -->
+
 Here is a detailed explanation with real-time scenarios and code samples for these advanced Angular Reactive Forms questions.
 
 ---

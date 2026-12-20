@@ -2,6 +2,40 @@
 # real-time scenarios and code samples for these Angular Lazy Loading and Optimization questions.
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Lazy loading and optimisation: split the bundle by route, preload after startup, pick a preloading strategy, avoid duplicate service instances and avoid importing shared modules incorrectly.
+
+```mermaid
+flowchart LR
+    I["Initial bundle: core and shell"] --> N["User navigates"]
+    N --> L["Lazy chunk loads on demand"]
+    I --> P["Idle: preload strategy"]
+    P --> L2["Chunk cached before click"]
+```
+
+### Key points
+- **Lazy loading** uses `loadComponent` or `loadChildren` with dynamic `import()`.
+- **PreloadAllModules** fetches every lazy chunk after startup; a **custom strategy** preloads selected routes.
+- **Singleton services** use `providedIn: 'root'` so lazy areas share one instance.
+- **Providing a service in a lazy NgModule** creates a second instance.
+- **Shared modules** should hold only declarations; providers in them can duplicate in lazy modules.
+- **Standalone** components make lazy splitting simpler.
+
+### Quick example
+```typescript
+export const routes: Routes = [
+  { path: 'admin', loadChildren: () => import('./admin/admin.routes').then(m => m.ADMIN_ROUTES) }
+];
+// provideRouter(routes, withPreloading(PreloadAllModules))
+```
+
+> [!TIP]
+> Check the build output sizes after splitting; a chunk imported eagerly anywhere stays in the main bundle.
+<!-- visual:end -->
+
 Here is a detailed explanation with real-time scenarios and code samples for these **Angular Lazy Loading and Optimization** questions.
 
 ---

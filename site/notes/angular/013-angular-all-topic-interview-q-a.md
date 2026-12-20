@@ -2,6 +2,51 @@
 # Angular all topic interview q&a
 > From your notes · Welcome! · updated 18 Feb 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A very large Angular interview bank (v14 to v20+) covering core concepts, components, binding, DI, HTTP, routing, signals, change detection and performance. Signals plus OnPush are the modern performance story.
+
+```mermaid
+flowchart LR
+    A["Angular interview topics"] --> B["Core concepts"]
+    A --> C["Components and lifecycle"]
+    A --> D["Templates and binding"]
+    A --> E["Dependency injection"]
+    A --> F["Services and HTTP"]
+    A --> G["Routing"]
+    A --> H["Signals"]
+    A --> I["Change detection"]
+```
+
+### Key points
+- **Component vs directive vs pipe**: UI with template, behavior on elements, value formatting.
+- **Lifecycle**: constructor, ngOnChanges, ngOnInit, ngAfterViewInit, ngOnDestroy.
+- **Binding**: interpolation, property, event, two-way.
+- **DI**: hierarchical injectors, `providedIn: 'root'` for singletons.
+- **HttpClient**: Observables and interceptors.
+- **Routing**: guards, resolvers, lazy loading.
+- **Signals**: `signal`, `computed`, `effect` for fine-grained reactivity.
+- **Change detection**: default checks everything, OnPush checks on input change, event or signal.
+- **Standalone components**: the default in modern Angular.
+
+### Quick example
+```typescript
+import { signal, computed } from '@angular/core';
+
+price = signal(100);
+qty = signal(2);
+total = computed(() => this.price() * this.qty());
+
+this.qty.set(3);
+console.log(this.total()); // 300
+```
+
+> [!TIP]
+> Structure answers as definition, why it exists, small example, then a pitfall; it works for almost any question here.
+<!-- visual:end -->
+
 I'll create a comprehensive Angular interview questions guide covering all topics, differences, challenges, and deep-dive questions. Let me search for the latest interview trends and common questions asked in 2024-2025.
 Based on my comprehensive research, I'll now create the ultimate Angular interview questions guide covering all topics from basic to advanced, including differences, challenges, and real-world scenarios.
 

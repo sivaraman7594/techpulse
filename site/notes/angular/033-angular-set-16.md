@@ -2,6 +2,41 @@
 # Angular Set 16
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Basic vs advanced pairs for guards, dependency injection, zone performance, signals, forms validation and HTTP caching. The modern advanced forms are functional guards, InjectionToken, runOutsideAngular, computed/effect, async validators and shareReplay.
+
+```mermaid
+flowchart TD
+    N["Navigation request"] --> G{"Functional guard"}
+    G -->|"allowed"| OK["Route activates"]
+    G -->|"denied"| U["Return UrlTree redirect"]
+```
+
+### Key points
+- **Functional guards** are plain functions using `inject()`; returning a `UrlTree` redirects instead of just blocking.
+- **InjectionToken** injects non-class values (config, interfaces) with an optional factory.
+- **runOutsideAngular** runs noisy code (scroll, timers) without triggering change detection.
+- **computed()** derives a value from signals; **effect()** runs side effects when signals change.
+- **Async validators** check against the server, for example a username availability call.
+- **shareReplay(1)** caches an HTTP response so many subscribers cause one request.
+
+### Quick example
+```typescript
+export const authGuard: CanActivateFn = () => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+  return auth.isLoggedIn() ? true : router.createUrlTree(['/login']);
+};
+// { path: 'admin', component: Admin, canActivate: [authGuard] }
+```
+
+> [!TIP]
+> Class-based guards are deprecated in favour of functional guards; mention this when asked about guards.
+<!-- visual:end -->
+
 Here are more topics taking core concepts from **Basic** implementation to **Advanced** architecture, focusing on modern Angular standards (v16+) and performance optimization.
 
 ---

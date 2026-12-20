@@ -1,6 +1,56 @@
 <!-- part: Complete guides -->
 # Angular complete guide material (Claude)
-> From your notes · Claude · Claude · updated 28 Jul 2026
+> From your notes · Claude · updated 28 Jul 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> An end-to-end Angular reference: fundamentals, components, binding, directives, pipes, services and DI, routing, forms, HTTP and RxJS. Everything hangs off the component plus dependency injection model.
+
+```mermaid
+flowchart LR
+    A["Angular app"] --> B["Component"]
+    A --> C["Service"]
+    A --> D["Router"]
+    A --> E["Forms"]
+    A --> F["HttpClient"]
+    B -->|"template"| G["Binding and directives"]
+    B -->|"injects"| C
+    C --> F
+    F --> H["Observable (RxJS)"]
+    D -->|"loads"| B
+```
+
+### Key points
+- **Angular vs AngularJS**: Angular 2+ is TypeScript and component-based, AngularJS was MVC with digest cycles.
+- **Angular vs React**: Angular is a full framework, React is a library needing add-ons.
+- **Angular CLI**: `ng new`, `ng serve` scaffold and run the app.
+- **Component**: class plus template plus styles, selected by a custom tag.
+- **Services and DI**: shared logic is injected, not created with `new`.
+- **Router**: maps URLs to components and supports guards and lazy loading.
+- **Forms**: template-driven for simple, reactive for complex cases.
+- **HttpClient**: returns Observables that you subscribe to or pipe.
+- **RxJS**: operators transform async streams.
+
+### Quick example
+```typescript
+import { Injectable, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+
+@Injectable({ providedIn: 'root' })
+export class EmployeeService {
+  private http = inject(HttpClient);
+  getAll() {
+    return this.http.get<{ name: string }[]>('/api/employees');
+  }
+}
+// Component: inject(EmployeeService).getAll().subscribe(list => ...)
+```
+
+> [!TIP]
+> Use `inject()` or constructor DI and let Angular manage service lifetime; never instantiate services manually.
+<!-- visual:end -->
 
 ## Complete Angular Guide — End to End, All Topics With Examples
 

@@ -1,6 +1,49 @@
 <!-- part: Scenarios & challenges -->
 # 300+ Angular Interview Questions & Challenges: A Comprehensive Guide (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A large Angular Q&A bank organised by topic: fundamentals, components and lifecycle, change detection, RxJS, forms, state management, modern standalone/signals features and real-world scenarios. The common thread is modern, performance-aware Angular.
+
+```mermaid
+flowchart LR
+    N["Angular interview topics"] --> A["Core fundamentals"]
+    N --> B["Components and lifecycle"]
+    N --> C["Change detection and performance"]
+    N --> D["RxJS"]
+    N --> E["Forms"]
+    N --> F["State: Signals, NgRx"]
+    N --> G["Standalone, defer, zoneless"]
+    N --> H["Real-world scenarios"]
+```
+
+### Key points
+- **Lifecycle order**: constructor, ngOnChanges, ngOnInit, ngDoCheck, content/view hooks, ngOnDestroy.
+- **ViewChild vs ContentChild** query the component's own template vs projected content.
+- **ng-content vs ng-template**: projects content now vs defines markup rendered later.
+- **detectChanges vs markForCheck**: run now for this tree vs schedule a check on the next cycle.
+- **switchMap, mergeMap, concatMap, exhaustMap** differ in how they handle overlapping inner calls.
+- **Reactive vs template forms**: reactive is explicit and testable; `setValue` needs all fields, `patchValue` accepts partial.
+- **computed vs effect**: computed derives a value; effect runs side effects.
+- **@defer and zoneless** (`provideZonelessChangeDetection`) are modern performance tools.
+- **Memory leaks** come from unmanaged subscriptions; use async pipe or `takeUntilDestroyed`.
+
+### Quick example
+```typescript
+count = signal(1);
+double = computed(() => this.count() * 2);
+constructor() {
+  effect(() => console.log('count is', this.count())); // logs on every change
+}
+// this.count.set(5); double() -> 10
+```
+
+> [!TIP]
+> Do not set signals inside `effect` to derive state; use `computed` instead.
+<!-- visual:end -->
 
 ## 300+ Angular Interview Questions & Challenges: A Comprehensive Guide
 

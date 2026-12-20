@@ -2,6 +2,49 @@
 # Angular Observables and RxJS
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> An Observable is a lazy stream of values over time that only runs when subscribed. RxJS operators transform streams and Subjects let you multicast values.
+
+```mermaid
+flowchart LR
+    A["Observable source"] --> B["pipe(operators)"]
+    B --> C["map, filter, switchMap"]
+    C --> D["subscribe"]
+    D --> E["next"]
+    D --> F["error"]
+    D --> G["complete"]
+```
+
+### Key points
+- **Observable**: lazy, can emit many values, errors or completion.
+- **Promise vs Observable**: a Promise is eager and single-valued, an Observable is lazy, multi-valued and cancellable.
+- **async pipe**: subscribes in the template and unsubscribes automatically.
+- **Subject**: both Observable and Observer, multicasts to many subscribers.
+- **BehaviorSubject**: needs an initial value and replays the latest value to new subscribers.
+- **Unsubscribe**: `unsubscribe()`, `takeUntil`, `takeUntilDestroyed` or the async pipe.
+- **Operators**: `map`, `filter`, `switchMap`, `debounceTime`, `catchError`.
+- **Errors**: use `catchError` in the pipe or an error callback in `subscribe`.
+
+### Quick example
+```typescript
+import { fromEvent, debounceTime, map, distinctUntilChanged, switchMap } from 'rxjs';
+
+search$ = fromEvent<InputEvent>(input, 'input').pipe(
+  map(e => (e.target as HTMLInputElement).value),
+  debounceTime(300),
+  distinctUntilChanged(),
+  switchMap(term => this.http.get(`/api/search?q=${term}`))
+);
+// Only the latest term triggers a request; older in-flight ones are cancelled
+```
+
+> [!TIP]
+> Know why `switchMap` suits search (cancels stale requests) while `mergeMap` runs in parallel and `concatMap` runs in order.
+<!-- visual:end -->
+
 Here is a detailed explanation and real-time scenario examples for the **8 questions regarding Angular Observables and RxJS** shown in your image.
 
 ---

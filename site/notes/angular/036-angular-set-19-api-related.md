@@ -2,6 +2,41 @@
 # Angular set 19 - api related
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> API-facing patterns: isolate the frontend from backend shapes with an adapter, mock the API during development, surface 400 validation errors on fields, cancel stale requests, combine parallel calls and track upload progress.
+
+```mermaid
+flowchart LR
+    API["Backend DTO"] --> AD["Adapter maps to model"]
+    AD --> SV["Service"]
+    SV --> CO["Component uses clean model"]
+```
+
+### Key points
+- **Adapter pattern** converts backend DTOs into UI models so API changes touch one place.
+- **API mocking** (interceptor or mock server) lets frontend work without the backend.
+- **400 validation errors** are mapped onto form controls with `setErrors`.
+- **Debounce** limits request rate; **cancel on navigate** stops requests of a destroyed view.
+- **forkJoin** waits for all calls to complete once; **combineLatest** emits whenever any source emits.
+- **Upload progress** uses `reportProgress: true` and `observe: 'events'`.
+
+### Quick example
+```typescript
+this.http.post('/api/upload', form, { reportProgress: true, observe: 'events' })
+  .subscribe(e => {
+    if (e.type === HttpEventType.UploadProgress && e.total) {
+      this.percent = Math.round(100 * e.loaded / e.total); // 0..100
+    }
+  });
+```
+
+> [!TIP]
+> forkJoin never emits if any source never completes, and it errors if any source errors; know when to use combineLatest instead.
+<!-- visual:end -->
+
 Here are advanced **API-related** scenarios in Angular, covering real-world challenges like data consistency, development without a backend, and handling complex validation errors.
 
 ---

@@ -2,6 +2,38 @@
 # real-time scenarios and code samples for these advanced HTTP Interceptor questions
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> HTTP interceptor scenarios: execution order, skipping an interceptor per request, a global loading spinner, retrying failed calls and measuring response time. Interceptors form a chain that wraps every request.
+
+```mermaid
+flowchart LR
+    REQ["Request"] --> A["Auth"] --> L["Logging"] --> E["Error"] --> S["Server"]
+    S --> E2["Error"] --> L2["Logging"] --> A2["Auth"] --> RES["Response"]
+```
+
+### Key points
+- **Order**: requests pass interceptors in registration order; responses return in reverse.
+- **Skip** an interceptor with `HttpContext` and a custom token or a marker header.
+- **Global spinner** counts active requests and uses `finalize` to decrement.
+- **Retry** with `retry({ count: 3, delay })` for transient failures only.
+- **Timing** uses `performance.now()` or `Date.now()` before and after `next`.
+- **Immutability**: requests are immutable, so use `req.clone()`.
+
+### Quick example
+```typescript
+export const retryInterceptor: HttpInterceptorFn = (req, next) =>
+  next(req).pipe(retry({ count: 3, delay: 1000 }));
+// provideHttpClient(withInterceptors([authInterceptor, retryInterceptor]))
+// failing call is attempted up to 4 times in total (1 + 3 retries)
+```
+
+> [!TIP]
+> Do not blindly retry non-idempotent calls such as POST; it can create duplicates.
+<!-- visual:end -->
+
 Here is a detailed explanation with real-time scenarios and code samples for these advanced HTTP Interceptor questions.
 
 ---

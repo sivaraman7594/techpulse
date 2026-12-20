@@ -2,6 +2,49 @@
 # Angular Full Set 2
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Senior-level patterns: advanced interceptors, avoiding the token refresh race condition, debounced typeahead search, guards, file uploads with FormData, and unit testing API calls.
+
+```mermaid
+flowchart LR
+    A["Senior Angular patterns"] --> B["Interceptors"]
+    A --> C["Token refresh race"]
+    A --> D["RxJS typeahead"]
+    A --> E["Route guards"]
+    A --> F["File upload"]
+    A --> G["API unit tests"]
+    C --> H["Queue requests while refreshing"]
+```
+
+### Key points
+- **Refresh race condition**: several 401s must trigger only one refresh, the rest wait.
+- **BehaviorSubject gate**: holds the new token and releases queued requests.
+- **Typeahead**: `debounceTime`, `distinctUntilChanged`, `switchMap`.
+- **Guards**: check auth and roles before routes activate.
+- **File upload**: send `FormData`, let the browser set the multipart Content-Type.
+- **Upload progress**: `reportProgress: true, observe: 'events'`.
+- **Testing**: `HttpTestingController` mocks and verifies requests.
+
+### Quick example
+```typescript
+it('loads users', () => {
+  service.getUsers().subscribe(users => expect(users.length).toBe(1));
+
+  const req = httpMock.expectOne('/api/users');
+  expect(req.request.method).toBe('GET');
+  req.flush([{ id: 1 }]);
+  httpMock.verify();
+});
+// Passes without any real network call
+```
+
+> [!TIP]
+> Never set the Content-Type header manually for FormData; the browser needs to add the multipart boundary.
+<!-- visual:end -->
+
 Since you need **more in-depth** knowledge, let's dive into advanced patterns that separate "junior" code from "senior/architect" level Angular applications. We will cover **Advanced Interceptor Patterns**, **State Management with RxJS**, **Route Guards**, and **Unit Testing**.
 
 ---

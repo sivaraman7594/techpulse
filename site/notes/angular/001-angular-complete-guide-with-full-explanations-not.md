@@ -1,6 +1,60 @@
 <!-- part: Complete guides -->
 # Angular — Complete Guide With Full Explanations (Not Just Syntax) (Claude)
-> From your notes · Claude · Claude · updated 2 Aug 2026
+> From your notes · Claude · updated 2 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Angular is a TypeScript framework for SPAs built on declarative, isolated components. You describe what the UI looks like for the data, and Angular updates the DOM.
+
+```mermaid
+flowchart LR
+    A["Angular app"] --> B["Components"]
+    A --> C["Data binding"]
+    A --> D["Directives"]
+    A --> E["Pipes"]
+    A --> F["Communication"]
+    B --> G["Class + template + styles"]
+    C --> H["Interpolation, property, event, two-way"]
+    F --> I["Input, Output, services"]
+```
+
+### Key points
+- **Declarative UI**: you describe the view for a given state and Angular syncs the DOM.
+- **TypeScript**: compile-time type checks catch bugs before users see them.
+- **Component**: a class plus template with its own scope and scoped CSS.
+- **Standalone components**: import dependencies directly, no NgModule needed (default in modern Angular).
+- **Interpolation and property binding**: one-way, component to view.
+- **Event binding**: one-way, view to component.
+- **Two-way binding**: `[(ngModel)]` is sugar for property plus event binding and needs `FormsModule`.
+- **Directives**: structural ones add or remove DOM nodes, attribute ones change appearance or behavior.
+- **Pipes**: format values in templates without extra methods.
+- **@Input / @Output**: parent-to-child and child-to-parent communication.
+
+### Quick example
+```typescript
+import { Component } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+
+@Component({
+  selector: 'app-hello',
+  standalone: true,
+  imports: [FormsModule],
+  template: `
+    <input [(ngModel)]="name">
+    <h2>Hello, {{ name }}!</h2>
+  `
+})
+export class HelloComponent {
+  name = 'Raj';
+}
+// Typing in the input updates the heading live
+```
+
+> [!TIP]
+> When asked "why", explain the problem each feature solves (for example, four binding types exist because each data direction has a different purpose).
+<!-- visual:end -->
 
 ## Angular — Complete Guide With Full Explanations (Not Just Syntax)
 

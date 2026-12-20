@@ -2,6 +2,44 @@
 # Angular interview set 1
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> HTTP interceptors sit between your code and the server, so cross-cutting concerns like auth headers, logging and global error handling live in one place.
+
+```mermaid
+flowchart LR
+    A["Component"] --> B["Interceptor 1"]
+    B --> C["Interceptor 2"]
+    C --> D["Server"]
+    D --> E["Interceptor 2 response"]
+    E --> F["Interceptor 1 response"]
+    F --> A
+```
+
+### Key points
+- **Interceptor**: handles every request and response going through HttpClient.
+- **Functional interceptor**: `HttpInterceptorFn` registered with `withInterceptors`.
+- **Multiple interceptors**: run in the registered order for requests and in reverse for responses.
+- **Global errors**: `catchError` in the interceptor for 401, 403 and 500 handling.
+- **Clone requests**: requests are immutable, use `req.clone()`.
+- **Skipping**: use an `HttpContext` token or a header flag to bypass an interceptor.
+
+### Quick example
+```typescript
+export const loggingInterceptor: HttpInterceptorFn = (req, next) => {
+  console.log('Request:', req.method, req.url);
+  return next(req);
+};
+// provideHttpClient(withInterceptors([loggingInterceptor, authInterceptor]))
+// Order: logging -> auth -> server -> auth -> logging
+```
+
+> [!TIP]
+> Know the order rule: request flows in array order, response flows back in reverse.
+<!-- visual:end -->
+
 Here is a detailed explanation and real-time scenario examples for each of the 7 questions regarding Angular HTTP Interceptors.
 
 ---

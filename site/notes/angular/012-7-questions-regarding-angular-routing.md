@@ -2,6 +2,46 @@
 # 7 questions regarding Angular Routing.
 > From your notes · Angular · updated 26 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> The Router maps URLs to components rendered in `<router-outlet>`; params, query params, programmatic navigation and a wildcard route cover most interview questions.
+
+```mermaid
+flowchart LR
+    A["URL"] --> B["Routes array"]
+    B --> C["Params and query params"]
+    B --> D["Component in router-outlet"]
+    B --> E["Wildcard 404"]
+    D --> F["routerLink or navigate()"]
+```
+
+### Key points
+- **Routing**: SPA navigation with no full page reload.
+- **RouterModule / provideRouter**: supplies routing services and directives.
+- **Route params**: `:id` in the path, identifies a resource.
+- **Query params**: optional `?key=value` data, do not change which route matches.
+- **Programmatic navigation**: `router.navigate([...])`.
+- **Wildcard route**: `path: '**'` matches anything unmatched.
+- **404 page**: wildcard route to a NotFound component, last in the array.
+
+### Quick example
+```typescript
+constructor(private route: ActivatedRoute) {}
+
+ngOnInit() {
+  const id = this.route.snapshot.paramMap.get('id');
+  const tab = this.route.snapshot.queryParamMap.get('tab');
+  console.log(id, tab);
+}
+// URL /laptops/5?tab=specs -> "5" "specs"
+```
+
+> [!TIP]
+> Use `paramMap` as an Observable (not snapshot) if the same component instance can be reused with changing params.
+<!-- visual:end -->
+
 Here is a detailed explanation and real-time scenario examples for the **7 questions regarding Angular Routing**.
 
 ---

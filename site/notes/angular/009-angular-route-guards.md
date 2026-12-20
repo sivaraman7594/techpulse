@@ -2,6 +2,50 @@
 # Angular Route Guards
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Route guards decide whether navigation may proceed. They return `true`, `false` or a `UrlTree` redirect (also as Promise or Observable).
+
+```mermaid
+flowchart TD
+    A["Navigation requested"] --> B["canMatch"]
+    B --> C["canActivate"]
+    C --> D["resolve"]
+    D --> E["Component renders"]
+    C -->|"false"| F["Blocked"]
+    C -->|"UrlTree"| G["Redirect to /login"]
+    E --> H["canDeactivate on leave"]
+```
+
+### Key points
+- **CanActivate**: controls entering a route (for example an auth check).
+- **CanDeactivate**: controls leaving (for example unsaved changes warning).
+- **canMatch / CanLoad**: stops a lazy route from even downloading its code.
+- **Resolve**: fetches data before the route activates.
+- **Multiple guards**: run in order and all must pass.
+- **Return types**: boolean, UrlTree, Promise or Observable of those.
+- **Route data**: pass roles or config via `data` and read it from the route snapshot.
+- **Functional guards**: the modern style, using `inject()` instead of classes.
+
+### Quick example
+```typescript
+import { inject } from '@angular/core';
+import { CanActivateFn, Router } from '@angular/router';
+
+export const authGuard: CanActivateFn = () => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+  return auth.isLoggedIn() ? true : router.createUrlTree(['/login']);
+};
+// { path: 'admin', component: AdminComponent, canActivate: [authGuard] }
+```
+
+> [!TIP]
+> Guards only protect the UI; always enforce authorization again on the server API.
+<!-- visual:end -->
+
 Here is a detailed explanation and real-time scenario examples for the **10 questions regarding Angular Route Guards** shown in your image.
 
 ---

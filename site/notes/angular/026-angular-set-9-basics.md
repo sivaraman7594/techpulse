@@ -2,6 +2,49 @@
 # Angular Set 9 - basics
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Angular basics: parent-child communication, constructor versus ngOnInit, template-driven forms, built-in versus custom directives and pipes.
+
+```mermaid
+sequenceDiagram
+    participant P as Parent
+    participant C as Child
+    P->>C: Input data
+    C->>C: ngOnInit runs
+    C-->>P: Output event emit
+    P->>P: Handle event
+```
+
+### Key points
+- **@Input**: parent passes data to child.
+- **@Output + EventEmitter**: child sends events to parent.
+- **Constructor**: for dependency injection only, inputs are not ready yet.
+- **ngOnInit**: runs after inputs are set, the place for initialization logic.
+- **Template-driven form**: `ngModel` plus `ngForm` for simple forms.
+- **Built-in directives**: `*ngIf`, `*ngFor` (or `@if`, `@for`); custom ones add your own behavior.
+- **Pipes**: transform displayed values, such as `date`, `currency`, `uppercase`.
+
+### Quick example
+```typescript
+@Component({
+  selector: 'app-price',
+  standalone: true,
+  imports: [CurrencyPipe],
+  template: `<p>{{ amount | currency:'USD' }}</p>`
+})
+export class PriceComponent {
+  amount = 1234.5;
+}
+// Renders: $1,234.50
+```
+
+> [!TIP]
+> Classic question: constructor wires dependencies, ngOnInit does work that needs bound inputs.
+<!-- visual:end -->
+
 Here are the **fundamental/basic scenarios** in Angular. These are the building blocks you will use in almost every application, regardless of its size. I will explain them with real-time analogies and code samples.
 
 ---

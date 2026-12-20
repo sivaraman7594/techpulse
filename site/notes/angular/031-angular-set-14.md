@@ -2,6 +2,43 @@
 # Angular Set 14
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Practical component patterns: react to input changes, share state through a service with BehaviorSubject, guard against undefined data, style dynamically and render lists efficiently with trackBy.
+
+```mermaid
+flowchart LR
+    C1["Component A"] -->|"next(value)"| S["Service with BehaviorSubject"]
+    S -->|"state$ observable"| C2["Component B"]
+    S -->|"state$ observable"| C3["Component C"]
+```
+
+### Key points
+- **ngOnChanges** fires when an `@Input` changes and gives old and new values via `SimpleChanges`.
+- **Input setter** is a simpler way to react to a single input.
+- **BehaviorSubject** holds the current value and replays it to new subscribers; good for shared state.
+- **Safe navigation** (`user?.name`) or `@if` prevents "Cannot read property of undefined".
+- **ngClass / ngStyle** bind CSS classes and styles from component state.
+- **Template reference variables** (`#email="ngModel"`) expose validation state in the template.
+- **trackBy** gives list items a stable identity so only changed rows are re-rendered.
+
+### Quick example
+```typescript
+@Injectable({ providedIn: 'root' })
+export class CartService {
+  private count = new BehaviorSubject<number>(0);
+  count$ = this.count.asObservable();
+  add() { this.count.next(this.count.value + 1); }
+}
+// any subscriber to count$ gets 0 immediately, then 1, 2 ... after add()
+```
+
+> [!TIP]
+> Expose `asObservable()` instead of the subject itself so components cannot call `next` on your state.
+<!-- visual:end -->
+
 Here are more **Basic to Moderate** Angular scenarios, focusing on practical patterns you will use in daily development to write cleaner and more efficient code.
 
 ---

@@ -2,6 +2,48 @@
 # Angular Routing
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> The Router matches the URL against a Routes array and renders the matching component in `<router-outlet>` without a page reload.
+
+```mermaid
+flowchart LR
+    A["URL changes"] --> B["Router matches Routes"]
+    B -->|"match"| C["Load component"]
+    B -->|"no match"| D["Wildcard ** route"]
+    C --> E["Render in router-outlet"]
+    D --> F["NotFound page"]
+```
+
+### Key points
+- **router-outlet**: the placeholder where the matched component renders.
+- **Route params**: `/laptops/:id`, read with `ActivatedRoute`, required to identify a resource.
+- **Query params**: `?sort=price`, optional filters.
+- **routerLink**: declarative navigation in templates.
+- **router.navigate()**: programmatic navigation from code.
+- **Wildcard route**: the `**` path catches unknown URLs, place it last.
+- **404 handling**: wildcard route pointing to a NotFound component.
+- **provideRouter**: configures routing in standalone apps.
+
+### Quick example
+```typescript
+export const routes: Routes = [
+  { path: 'laptops', component: LaptopListComponent },
+  { path: 'laptops/:id', component: LaptopDetailComponent },
+  { path: '**', component: NotFoundComponent }
+];
+
+// in a component
+this.router.navigate(['/laptops', 5], { queryParams: { tab: 'specs' } });
+// URL: /laptops/5?tab=specs
+```
+
+> [!TIP]
+> Route order matters: first match wins, so the `**` wildcard must be the last entry.
+<!-- visual:end -->
+
 Here is a detailed explanation and real-time scenario examples for the **7 questions regarding Angular Routing**.
 
 ---

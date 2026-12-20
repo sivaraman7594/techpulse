@@ -2,6 +2,52 @@
 # Angular Keywords & Purpose
 > From your notes · Welcome! · updated 18 Feb 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A glossary of modern Angular (v17 to v20+) keywords: decorators, signals, control flow, DI, standalone components, SSR and zoneless change detection.
+
+```mermaid
+flowchart LR
+    A["Modern Angular keywords"] --> B["Decorators"]
+    A --> C["Template control flow"]
+    A --> D["Signals"]
+    A --> E["DI and inject"]
+    A --> F["Standalone"]
+    A --> G["SSR and hydration"]
+    D --> H["Zoneless change detection"]
+```
+
+### Key points
+- **@Component / @Directive / @Pipe / @Injectable**: core decorators declaring what a class is.
+- **@Input / @Output**: parent-child data flow; `input()` and `output()` are the signal-based forms.
+- **@if / @for / @switch**: built-in control flow replacing `*ngIf` and `*ngFor`.
+- **signal / computed / effect**: fine-grained reactive state.
+- **inject()**: function-style dependency injection.
+- **standalone**: components import their own dependencies.
+- **OnPush**: change detection only when inputs or signals change.
+- **SSR and hydration**: server render first, then reuse the DOM in the browser.
+- **Zoneless**: change detection driven by signals instead of Zone.js.
+
+### Quick example
+```html
+@if (users().length) {
+  <ul>
+    @for (u of users(); track u.id) {
+      <li>{{ u.name }}</li>
+    }
+  </ul>
+} @else {
+  <p>No users</p>
+}
+<!-- Renders the list, or "No users" when empty -->
+```
+
+> [!TIP]
+> `@for` requires `track`; mention it, because it replaces the old `trackBy` and is a common interview detail.
+<!-- visual:end -->
+
 I'll create a comprehensive document covering all Angular keywords, their purposes, and future-proof skills. Let me first search for the latest Angular updates and best practices to ensure the content is current.
 Now let me search for more specific information about Angular decorators, standalone components, and the latest control flow syntax:
 Now let me search for more specific information about Angular pipes, directives, and the latest features:

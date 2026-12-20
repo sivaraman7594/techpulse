@@ -2,6 +2,44 @@
 # real-time scenarios and code samples for these advanced Angular Routing questions.
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Routing scenarios: breadcrumbs from route data, protecting child routes with one parent guard, route reuse strategy, why a component does not reload when only a parameter changes, and a wildcard 404 page.
+
+```mermaid
+flowchart TD
+    R["Router config"] --> P["Parent route with canActivateChild"]
+    P --> C1["Child: list"]
+    P --> C2["Child: detail/:id"]
+    R --> W["Wildcard route ** to NotFound"]
+```
+
+### Key points
+- **Breadcrumbs** read `data: { breadcrumb }` from the route tree on `NavigationEnd`.
+- **canActivateChild** or `canActivate` on a parent protects all children.
+- **RouteReuseStrategy** decides whether to keep a component alive between navigations.
+- **Same-component navigation** (`/user/1` to `/user/2`) reuses the instance, so `ngOnInit` does not run again.
+- **Fix**: subscribe to `paramMap` or use `withComponentInputBinding` input.
+- **404**: put `{ path: '**', component: NotFound }` last.
+
+### Quick example
+```typescript
+export class UserDetail {
+  private route = inject(ActivatedRoute);
+  user$ = this.route.paramMap.pipe(
+    map(p => p.get('id')!),
+    switchMap(id => this.api.getUser(id))
+  );
+}
+// /user/1 -> /user/2 : user$ emits again, no reload needed
+```
+
+> [!TIP]
+> Route order matters: the `**` wildcard must be the last entry or it hides routes defined after it.
+<!-- visual:end -->
+
 Here is a detailed explanation with real-time scenarios and code samples for these advanced **Angular Routing** questions.
 
 ---

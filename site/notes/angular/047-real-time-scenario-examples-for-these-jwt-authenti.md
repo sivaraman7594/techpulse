@@ -2,6 +2,48 @@
 # real-time scenario examples for these JWT Authentication
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> JWT in Angular: persist the session across refresh, renew tokens with a refresh token, make concurrent 401s trigger only one refresh, control routes and UI by permission, store tokens safely and handle 401 globally.
+
+```mermaid
+sequenceDiagram
+    participant C as Angular client
+    participant A as API
+    participant AU as Auth endpoint
+    C->>A: Request with access token
+    A-->>C: 401 expired
+    C->>AU: Send refresh token
+    AU-->>C: New access token
+    C->>A: Retry original request
+    A-->>C: 200 OK
+```
+
+### Key points
+- **Refresh logout** happens because memory state is lost; restore the token from storage on app start.
+- **Refresh token** is long-lived and only used to get new short-lived access tokens.
+- **Race condition**: use a `BehaviorSubject` or lock so only the first 401 refreshes; others wait.
+- **Permission routing** uses guards plus a directive or `@if` to hide UI.
+- **Storage**: HttpOnly secure cookies resist XSS; localStorage is readable by scripts.
+- **Global 401 handling** in an interceptor logs the user out or refreshes.
+- **Decoding** a JWT only reads claims in the browser; it does not verify it.
+
+### Quick example
+```typescript
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  const token = inject(AuthService).accessToken();
+  const authed = token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
+  return next(authed);
+};
+// every outgoing request now carries: Authorization: Bearer <jwt>
+```
+
+> [!TIP]
+> Never trust decoded claims for security decisions on the client; the server must validate the signature and permissions.
+<!-- visual:end -->
+
 Based on the description provided, the image contains a list of **8 technical questions regarding JWT (JSON Web Token)** authentication in Angular. These questions focus on advanced real-world scenarios like token refresh logic, race conditions, and security.
 
 Here is a detailed explanation and real-time scenario examples for these **JWT Authentication** questions.

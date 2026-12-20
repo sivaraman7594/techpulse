@@ -2,6 +2,52 @@
 # Angular deeper set (blackbox)
 > From your notes · Angular · blackbox · updated 25 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A deep dive into Angular internals: Zone.js and change detection, content projection, dynamic components, custom directives, DI providers and injectors, routing strategies, custom form controls and advanced HTTP/RxJS patterns.
+
+```mermaid
+flowchart TD
+    A["Browser event or async task"] --> B["Zone.js notices"]
+    B --> C["ApplicationRef.tick"]
+    C --> D["Change detection from root"]
+    D --> E["Default: check all components"]
+    D --> F["OnPush: check only dirty ones"]
+    E --> G["DOM updated"]
+    F --> G
+```
+
+### Key points
+- **Zone.js**: patches async APIs so Angular knows when to run change detection.
+- **OnPush**: skips a component unless an input reference changes, an event fires, or a signal or async pipe updates.
+- **Content projection**: `ng-content` lets a parent supply the inner markup.
+- **Dynamic components**: created at runtime with `ViewContainerRef.createComponent`.
+- **Custom structural directive**: uses `TemplateRef` and `ViewContainerRef`.
+- **Providers**: `useClass`, `useValue`, `useFactory`, `useExisting`.
+- **Hierarchical injectors**: element, environment and root levels decide instances.
+- **InjectionToken**: injects non-class values like config.
+- **ControlValueAccessor**: makes a custom form control work with Angular forms.
+
+### Quick example
+```typescript
+import { InjectionToken, inject } from '@angular/core';
+
+export const API_URL = new InjectionToken<string>('API_URL');
+
+// bootstrapApplication(App, { providers: [{ provide: API_URL, useValue: '/api' }] });
+
+class DataService {
+  base = inject(API_URL);
+}
+// new DataService().base -> "/api"
+```
+
+> [!TIP]
+> Explain change detection as "Zone.js tells Angular when, the strategy decides which components"; it is a favorite deep question.
+<!-- visual:end -->
+
 ## COMPLETE ANGULAR GUIDE: ALL TOPICS COVERED (Deep Dive 2024)
 
 ## 📋 **COMPLETE TOPICS LIST** (100% Coverage)

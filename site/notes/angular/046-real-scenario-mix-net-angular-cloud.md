@@ -2,6 +2,44 @@
 # Real scenario mix - .net, angular, cloud
 > From your notes · Welcome! · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A mixed bag of scenario questions across general interviews, AWS and serverless, .NET architecture and SOLID, Angular, SQL performance, testing and CI/CD, and team leadership. Answers should show reasoning and trade-offs, not only tools.
+
+```mermaid
+flowchart LR
+    N["Scenario mix"] --> G["General"]
+    N --> A["AWS and serverless"]
+    N --> D[".NET and SOLID"]
+    N --> F["Angular front end"]
+    N --> Q["SQL and performance"]
+    N --> T["Testing and CI/CD"]
+    N --> L["Leading and coordination"]
+```
+
+### Key points
+- **Serverless** fits spiky, event-driven work; watch cold starts and timeouts.
+- **SOLID** keeps .NET code testable: depend on abstractions and inject them.
+- **Angular scenarios** focus on performance, state and API integration.
+- **SQL tuning** starts with execution plans and proper indexes.
+- **Testing pyramid**: many unit tests, fewer integration tests, few end-to-end tests.
+- **CI/CD** automates build, test and deploy with quality gates.
+- **Leadership** answers: communicate clearly, prioritise and unblock the team.
+
+### Quick example
+```sql
+-- Find a slow query: check the plan, then add a covering index
+CREATE INDEX IX_Orders_Customer_Date
+ON Orders (CustomerId, OrderDate) INCLUDE (Total);
+-- seek on CustomerId instead of scanning the whole table
+```
+
+> [!TIP]
+> For scenario questions use a simple structure: context, action, result and what you would do differently.
+<!-- visual:end -->
+
 Here is the detailed explanation of the concepts, real-world scenarios, and examples for all the questions and scenarios provided.
 
 ---

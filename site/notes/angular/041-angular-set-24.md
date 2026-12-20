@@ -2,6 +2,42 @@
 # Angular set 24
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Questions grouped in three levels: Basic (foundation), Moderate (professional development) and Senior (architecture and optimisation). Know the basics cold, then show trade-off thinking at senior level.
+
+```mermaid
+flowchart LR
+    L1["Level 1: Basic"] --> L2["Level 2: Moderate"] --> L3["Level 3: Senior"]
+    L1 --> T1["Components, binding, directives"]
+    L2 --> T2["Services, forms, HTTP, routing"]
+    L3 --> T3["Architecture, performance"]
+```
+
+### Key points
+- **Basic** covers components, data binding, directives and modules.
+- **Moderate** covers services, DI, forms, HTTP and routing.
+- **Senior** covers architecture, change detection and performance tuning.
+- **Answer pattern**: definition, small example, then the trade-off.
+- **Prefer modern APIs**: standalone components, signals, functional guards.
+
+### Quick example
+```typescript
+@Component({
+  selector: 'app-hello',
+  standalone: true,
+  template: `<h1>Hello {{ name() }}</h1>`
+})
+export class Hello { name = signal('Angular'); }
+// renders: Hello Angular
+```
+
+> [!TIP]
+> In Angular 19+ components are standalone by default, so `standalone: true` is optional there.
+<!-- visual:end -->
+
 Here is a curated list of Angular topics categorized by difficulty level, focusing on concepts that bridge the gap between learning the framework and architecting enterprise applications.
 
 ---

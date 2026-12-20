@@ -2,6 +2,41 @@
 # Angular collection 1
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Seven routing questions: how the Router works, route vs query params, programmatic navigation, wildcard and 404 handling.
+
+```mermaid
+flowchart TD
+    A["Routing Q and A"] --> B["How routing works"]
+    A --> C["RouterModule"]
+    A --> D["Route params vs query params"]
+    A --> E["navigate() and routerLink"]
+    A --> F["Wildcard and 404"]
+    B --> G["Routes array to router-outlet"]
+```
+
+### Key points
+- **Router**: matches the URL to a route and renders it in `<router-outlet>`.
+- **RouterModule**: provides `forRoot`, `forChild`, `routerLink` and the outlet.
+- **Route param**: part of the path, such as `/users/:id`.
+- **Query param**: optional filter after `?`.
+- **navigate()**: programmatic navigation, for example after saving a form.
+- **Wildcard route**: the `**` path must be last, used for the 404 page.
+
+### Quick example
+```html
+<a [routerLink]="['/users', user.id]" [queryParams]="{ tab: 'orders' }">Orders</a>
+<router-outlet />
+<!-- Click -> /users/7?tab=orders -->
+```
+
+> [!TIP]
+> Be ready to contrast route params (identify a resource) with query params (optional state like sorting).
+<!-- visual:end -->
+
 Here is a detailed explanation and real-time scenario examples for the **7 questions regarding Angular Routing**.
 
 ---

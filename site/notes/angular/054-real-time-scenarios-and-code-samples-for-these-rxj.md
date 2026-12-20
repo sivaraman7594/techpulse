@@ -2,6 +2,43 @@
 # real-time scenarios and code samples for these RxJS and State Management questions
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> RxJS in real apps: cancel stale searches with switchMap, combine multiple API calls, choose between switchMap and mergeMap, share data between components and recover from errors.
+
+```mermaid
+flowchart TD
+    Q["Need to combine or flatten streams?"] --> T{"Goal"}
+    T -->|"Latest only"| SW["switchMap"]
+    T -->|"All in parallel"| ME["mergeMap"]
+    T -->|"Wait for all once"| FJ["forkJoin"]
+    T -->|"React to any change"| CL["combineLatest"]
+```
+
+### Key points
+- **switchMap** cancels the previous request when a new term arrives.
+- **forkJoin** returns the last values after all complete; **combineLatest** keeps emitting.
+- **mergeMap** keeps all requests alive; results may arrive out of order.
+- **Shared data** uses a service with `BehaviorSubject` or `shareReplay`, or a signal.
+- **catchError** returns a fallback observable so the stream survives.
+- **retry** repeats on failure; combine with a delay or backoff.
+
+### Quick example
+```typescript
+users$ = this.http.get<User[]>('/api/users').pipe(
+  retry({ count: 2, delay: 500 }),
+  catchError(() => of([] as User[])),  // fallback keeps the stream alive
+  shareReplay(1)                        // many subscribers, one request
+);
+// failing API after retries -> emits [] instead of erroring
+```
+
+> [!TIP]
+> Place `catchError` inside the inner observable of `switchMap` so one failure does not kill the outer stream.
+<!-- visual:end -->
+
 Here is a detailed explanation with real-time scenarios and code samples for these **RxJS and State Management** questions.
 
 ---

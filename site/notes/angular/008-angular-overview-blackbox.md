@@ -2,6 +2,58 @@
 # Angular Overview (blackbox)
 > From your notes · Angular · blackbox · updated 25 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A basics-to-advanced Angular overview: components, templates, directives, services and DI, routing, forms, HTTP, pipes, modules, lifecycle hooks, state management and performance.
+
+```mermaid
+flowchart LR
+    A["Angular overview"] --> B["Components and templates"]
+    A --> C["Directives and pipes"]
+    A --> D["Services and DI"]
+    A --> E["Routing"]
+    A --> F["Forms"]
+    A --> G["HTTP client"]
+    A --> H["Lifecycle hooks"]
+    A --> I["State management"]
+    A --> J["Performance"]
+    D --> G
+    B --> H
+```
+
+### Key points
+- **Component**: class plus template plus styles, the unit of UI.
+- **Data binding**: interpolation, property, event and two-way.
+- **Directives**: structural (`@if`, `@for`, `*ngIf`) and attribute (`ngClass`).
+- **Services and DI**: share logic and state, injected by Angular.
+- **Routing**: URL to component mapping, guards, lazy loading.
+- **Forms**: template-driven or reactive.
+- **HttpClient**: Observable-based API calls, with interceptors.
+- **Lifecycle hooks**: `ngOnInit`, `ngOnChanges`, `ngOnDestroy` and others.
+- **Performance**: OnPush, lazy loading, trackBy, and signals.
+
+### Quick example
+```typescript
+@Component({
+  selector: 'app-counter',
+  standalone: true,
+  template: `<button (click)="inc()">{{ count() }}</button>`
+})
+export class CounterComponent implements OnInit, OnDestroy {
+  count = signal(0);
+  inc() { this.count.update(c => c + 1); }
+  ngOnInit() { console.log('init'); }
+  ngOnDestroy() { console.log('destroy'); }
+}
+// Click -> button text 1, 2, 3 ...
+```
+
+> [!TIP]
+> Mention the order of lifecycle hooks (constructor, ngOnChanges, ngOnInit, ngAfterViewInit, ngOnDestroy) when asked about components.
+<!-- visual:end -->
+
 ## Complete Angular Guide: From Basics to Advanced (2024 Edition)
 
 ## Table of Contents

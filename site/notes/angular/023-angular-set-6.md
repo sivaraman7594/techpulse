@@ -2,6 +2,48 @@
 # Angular Set 6
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> API strategy patterns with RxJS: polling, parallel versus sequential calls, optimistic updates, retry with backoff, cursor pagination and blob downloads.
+
+```mermaid
+flowchart TD
+    A["API strategies"] --> B["Parallel: forkJoin"]
+    A --> C["Sequential: switchMap or concatMap"]
+    A --> D["Polling: interval, switchMap, takeWhile"]
+    A --> E["Retry with backoff"]
+    A --> F["Optimistic update"]
+    F --> G{"Server ok?"}
+    G -->|"No"| H["Roll back UI"]
+    G -->|"Yes"| I["Keep UI state"]
+```
+
+### Key points
+- **Polling**: `interval` plus `switchMap` checks status, `takeWhile` stops when the job finishes.
+- **forkJoin**: runs independent calls in parallel and waits for all.
+- **switchMap / concatMap**: chain dependent calls in sequence.
+- **Optimistic UI**: update the screen immediately and roll back on error.
+- **Retry with backoff**: `retry({ count, delay })` spaces attempts out.
+- **Cursor pagination**: request the next page by cursor, stable for changing data.
+- **Blob download**: `responseType: 'blob'` plus an object URL.
+
+### Quick example
+```typescript
+forkJoin({
+  user: this.http.get<User>('/api/user'),
+  orders: this.http.get<Order[]>('/api/orders')
+}).subscribe(({ user, orders }) => {
+  console.log(user.name, orders.length);
+});
+// Both requests start together; the callback runs when both finish
+```
+
+> [!TIP]
+> Use parallel calls only for independent data; if call B needs A's result, chain them with switchMap.
+<!-- visual:end -->
+
 Here are advanced Angular topics specifically focused on complex **API Scenarios** and data handling patterns used in enterprise applications.
 
 ---

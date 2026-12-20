@@ -2,6 +2,51 @@
 # Angular Full Set 1
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Layered Angular API architecture: components call services, services use HttpClient, and interceptors centrally add tokens, handle errors and refresh expired tokens.
+
+```mermaid
+sequenceDiagram
+    participant C as Component
+    participant S as Service
+    participant I as Interceptor
+    participant A as API
+    C->>S: getOrders()
+    S->>I: HTTP request
+    I->>A: Request plus Bearer token
+    A-->>I: 401 expired
+    I->>A: Refresh token, retry
+    A-->>C: Data
+```
+
+### Key points
+- **Layering**: components handle UI, services handle API calls.
+- **HttpClient**: returns cold Observables, typed with generics.
+- **Interceptor**: one place for headers, logging, loading and errors.
+- **Auth header**: clone the request (immutable) and add the token.
+- **Global error handling**: `catchError` maps status codes to user messages.
+- **Refresh token**: on 401, refresh once, then retry the failed request.
+- **async pipe**: use it in the component so cleanup is automatic.
+
+### Quick example
+```typescript
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  const token = inject(AuthService).token();
+  const authReq = token
+    ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } })
+    : req;
+  return next(authReq);
+};
+// provideHttpClient(withInterceptors([authInterceptor]))
+```
+
+> [!TIP]
+> Requests are immutable, so always `clone()` before changing them in an interceptor.
+<!-- visual:end -->
+
 This is a comprehensive guide to Angular architecture, covering core concepts, API integration, Interceptors, and security best practices with real-time examples.
 
 ---

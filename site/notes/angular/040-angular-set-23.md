@@ -2,6 +2,46 @@
 # Angular Set 23
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Advanced architecture topics: named router outlets, input mask directives, fixing SSR hydration mismatches, micro-frontends with Module Federation and SignalStore for state.
+
+```mermaid
+flowchart LR
+    A["Angular set 23"] --> B["Named outlets"]
+    A --> C["Input mask directive"]
+    A --> D["Hydration mismatch"]
+    A --> E["Module Federation"]
+    A --> F["SignalStore"]
+    E --> E1["Host loads remote at runtime"]
+    D --> D1["Server HTML must equal client DOM"]
+```
+
+### Key points
+- **Named outlets** render independent routes side by side, such as a main area and a chat panel.
+- **Mask directive** formats input (phone, card) via a `HostListener` on the input event.
+- **Hydration mismatch** happens when server-rendered HTML differs from what the client builds; avoid direct DOM access and browser-only values during render.
+- **Module Federation** lets a host app load separately deployed remotes at runtime.
+- **SignalStore** (NgRx) offers lightweight signal-based state with `withState`, `withComputed`, `withMethods`.
+
+### Quick example
+```typescript
+export const CounterStore = signalStore(
+  { providedIn: 'root' },
+  withState({ count: 0 }),
+  withMethods(store => ({
+    inc: () => patchState(store, { count: store.count() + 1 })
+  }))
+);
+// store.inc(); store.count() -> 1
+```
+
+> [!TIP]
+> For hydration errors, check for `window`, `Date.now()` or random values used during server render, and use `afterNextRender` for browser-only code.
+<!-- visual:end -->
+
 Here are more advanced Angular topics covering **Complex Routing**, **Input Masking**, **SSR Debugging**, **Micro-Frontends**, and **Modern State Management**.
 
 ---

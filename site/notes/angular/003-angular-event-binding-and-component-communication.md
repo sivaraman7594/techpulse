@@ -2,6 +2,50 @@
 # Angular Event Binding and Component Communication
 > From your notes · Angular · updated 4 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Event binding sends user actions from the view to the component, and @Input / @Output (or services) move data between components. Data goes down through inputs and events go up through outputs.
+
+```mermaid
+sequenceDiagram
+    participant P as Parent
+    participant C as Child
+    P->>C: [item]=value (Input)
+    C-->>P: (saved)=handler (Output emit)
+    P->>P: update state
+    P->>C: new Input value
+```
+
+### Key points
+- **Event binding**: `(click)="fn()"` is one-way, view to component.
+- **(click) vs (change)**: click fires on the action, change fires when a value is committed.
+- **$event**: carries the event payload; pass template values as arguments too.
+- **@Input**: parent passes data down to a child.
+- **@Output + EventEmitter**: child notifies the parent upward.
+- **Template reference variable**: `#ref` gives direct access to an element or child in the template.
+- **Shared service**: for unrelated components, use a service with a Subject or signal.
+
+### Quick example
+```typescript
+@Component({
+  selector: 'app-child',
+  standalone: true,
+  template: `<button (click)="saved.emit(item)">Save {{ item }}</button>`
+})
+export class ChildComponent {
+  @Input() item = '';
+  @Output() saved = new EventEmitter<string>();
+}
+// Parent: <app-child item="A" (saved)="onSaved($event)" />
+// Click -> onSaved('A')
+```
+
+> [!TIP]
+> Do not mutate an @Input from the child; emit an event and let the parent own the state.
+<!-- visual:end -->
+
 Here is a detailed explanation and real-time scenario examples for the **7 questions regarding Angular Event Binding and Component Communication**.
 
 ---

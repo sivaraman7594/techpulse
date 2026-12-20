@@ -2,6 +2,45 @@
 # Angular set 7
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Resilient and scalable app patterns: upload progress, conditional retry, offline request queuing, custom preloading and NgRx Effects to keep API logic out of components.
+
+```mermaid
+flowchart LR
+    A["User action"] --> B["Dispatch action"]
+    B --> C["Effect"]
+    C --> D["API call"]
+    D -->|"success"| E["Success action"]
+    D -->|"failure"| F["Failure action"]
+    E --> G["Reducer updates store"]
+    F --> G
+```
+
+### Key points
+- **Upload progress**: `reportProgress: true, observe: 'events'` emits `UploadProgress` events.
+- **Smart retry**: retry only transient errors (5xx, network), never 4xx.
+- **Offline queue**: store failed requests and replay when back online.
+- **Custom preloading**: a `PreloadingStrategy` decides which lazy routes to prefetch.
+- **NgRx Effects**: handle side effects like HTTP outside components and reducers.
+
+### Quick example
+```typescript
+this.http.get<Item[]>('/api/items').pipe(
+  retry({
+    count: 3,
+    delay: (err) => err.status >= 500 ? timer(1000) : throwError(() => err)
+  })
+).subscribe();
+// 5xx: retried up to 3 times; 4xx: fails immediately
+```
+
+> [!TIP]
+> Retrying non-idempotent requests like POST can create duplicates; limit retries to safe or idempotent calls.
+<!-- visual:end -->
+
 Here are advanced Angular topics with deep-dive explanations, focusing on complex API interactions, performance optimization, and architectural patterns.
 
 ---

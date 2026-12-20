@@ -2,6 +2,53 @@
 # Angular Set 15 - Basic vs advance
 > From your notes · Angular · updated 12 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Each topic is shown as a basic approach and its advanced upgrade: template forms to dynamic reactive forms, simple inputs to richer communication, default change detection to OnPush, plain HTTP to interceptors, nested subscribes to switchMap.
+
+```mermaid
+flowchart LR
+    subgraph Basic["Basic"]
+        B1["Template forms"]
+        B2["Nested subscribe"]
+        B3["Default change detection"]
+        B4["HTTP in each service"]
+    end
+    subgraph Advanced["Advanced"]
+        A1["Dynamic reactive forms"]
+        A2["switchMap chain"]
+        A3["OnPush"]
+        A4["Interceptors"]
+    end
+    B1 --> A1
+    B2 --> A2
+    B3 --> A3
+    B4 --> A4
+```
+
+### Key points
+- **Template-driven forms** are quick for simple cases; **reactive forms** scale and can be built dynamically.
+- **Component communication** goes from `@Input`/`@Output` up to shared services and signals.
+- **Custom structural directives** let you create your own `*directive` behaviour.
+- **OnPush** checks a component only when inputs change or an event or signal fires.
+- **Interceptors** add headers, handle errors and log in one place for every request.
+- **Nested subscribes** are an anti-pattern; flatten with `switchMap`.
+
+### Quick example
+```typescript
+// Basic: nested subscribe (hard to cancel, leaks)
+this.api.getUser().subscribe(u => this.api.getOrders(u.id).subscribe(o => this.orders = o));
+
+// Advanced: flat and cancellable
+this.orders$ = this.api.getUser().pipe(switchMap(u => this.api.getOrders(u.id)));
+```
+
+> [!TIP]
+> In interviews, state the basic way first, then explain why it breaks at scale and what you would use instead.
+<!-- visual:end -->
+
 Here is a comprehensive guide that takes core Angular concepts from **Basic** implementation to **Advanced** real-world patterns. This structure helps you understand not just *how* to write code, but *why* you should evolve your approach.
 
 ---
