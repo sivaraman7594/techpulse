@@ -69,15 +69,15 @@ sequenceDiagram
     participant B as Service Bus
     participant W as Worker (Function)
     participant K as Cosmos DB
-    C->>A: "POST /orders (JWT)"
-    A->>A: "Validate token, rate limit"
-    A->>O: "Forward with correlation id"
-    O->>S: "Insert order + outbox row (one transaction)"
-    O-->>A: "202 Accepted"
-    A-->>C: "202 Accepted"
-    O->>B: "Outbox relay publishes OrderPlaced"
-    B->>W: "Deliver OrderPlaced"
-    W->>K: "Write fulfilment document"
+    C->>A: POST /orders (JWT)
+    A->>A: Validate token, rate limit
+    A->>O: Forward with correlation id
+    O->>S: Insert order + outbox row (one transaction)
+    O-->>A: 202 Accepted
+    A-->>C: 202 Accepted
+    O->>B: Outbox relay publishes OrderPlaced
+    B->>W: Deliver OrderPlaced
+    W->>K: Write fulfilment document
 ```
 
 The API commits to SQL and an outbox row atomically, replies fast and lets asynchronous workers do the heavy lifting. Failures retry through Service Bus, with a dead-letter queue as the safety net.

@@ -124,12 +124,12 @@ sequenceDiagram
     participant Dom as Order (entity)
     participant Port as IOrderRepository (port)
     participant Sql as EfOrderRepository (adapter)
-    Ctl->>UC: "Handle(PlaceOrder)"
-    UC->>Dom: "Create(...)"
-    UC->>Port: "AddAsync(order)"
-    Port->>Sql: "implemented by"
-    Sql-->>UC: "saved"
-    UC-->>Ctl: "order id"
+    Ctl->>UC: Handle(PlaceOrder)
+    UC->>Dom: Create(...)
+    UC->>Port: AddAsync(order)
+    Port->>Sql: implemented by
+    Sql-->>UC: saved
+    UC-->>Ctl: order id
 ```
 
 ## Benefits
@@ -272,10 +272,10 @@ sequenceDiagram
     participant U as PlaceOrderHandler
     participant R as IOrderRepository
     participant P as IPaymentGateway
-    H->>U: "Handle(PlaceOrder)"
-    Q->>U: "Handle(PlaceOrder)"
-    U->>P: "ChargeAsync"
-    U->>R: "AddAsync"
+    H->>U: Handle(PlaceOrder)
+    Q->>U: Handle(PlaceOrder)
+    U->>P: ChargeAsync
+    U->>R: AddAsync
 ```
 Two different driving adapters call the same use case with the same command type. The core cannot tell which one called it, and that is the whole point.
 

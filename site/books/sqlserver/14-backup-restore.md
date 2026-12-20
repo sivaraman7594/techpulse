@@ -67,7 +67,7 @@ RESTORE DATABASE Shop WITH RECOVERY;
 ```mermaid
 sequenceDiagram
     participant DBA
-    participant SQL as "SQL Server"
+    participant SQL as SQL Server
     DBA->>SQL: RESTORE full WITH NORECOVERY
     DBA->>SQL: RESTORE latest differential WITH NORECOVERY
     DBA->>SQL: RESTORE logs in order, STOPAT time

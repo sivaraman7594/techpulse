@@ -66,14 +66,14 @@ def test_add(repo):
 
 ```mermaid
 sequenceDiagram
-    participant P as "pytest"
-    participant F as "Fixture"
-    participant T as "Test function"
-    P->>F: "run setup"
-    F-->>P: "yield value"
-    P->>T: "call test with value"
-    T-->>P: "pass or fail"
-    P->>F: "resume for teardown"
+    participant P as pytest
+    participant F as Fixture
+    participant T as Test function
+    P->>F: run setup
+    F-->>P: yield value
+    P->>T: call test with value
+    T-->>P: pass or fail
+    P->>F: resume for teardown
 ```
 
 Fixtures have **scopes**: `function` (default), `class`, `module`, `session`; widen the scope for expensive resources. Put shared fixtures in `tests/conftest.py` and pytest finds them automatically. Built-ins worth knowing: `tmp_path` (a temporary directory), `monkeypatch` (temporarily change attributes or environment variables), `capsys` (capture output) and `caplog` (capture log records).

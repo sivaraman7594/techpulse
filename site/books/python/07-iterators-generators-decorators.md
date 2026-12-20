@@ -28,16 +28,16 @@ while True:
 
 ```mermaid
 sequenceDiagram
-    participant For as "for loop"
+    participant For as for loop
     participant Iterable
     participant Iterator
-    For->>Iterable: "iter()"
-    Iterable-->>For: "iterator"
+    For->>Iterable: iter()
+    Iterable-->>For: iterator
     loop "until exhausted"
-        For->>Iterator: "next()"
-        Iterator-->>For: "value"
+        For->>Iterator: next()
+        Iterator-->>For: value
     end
-    Iterator-->>For: "raises StopIteration"
+    Iterator-->>For: raises StopIteration
 ```
 
 You can write an iterator as a class:
@@ -75,11 +75,11 @@ print(next(g), next(g), next(g))   # 3 2 1
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Created: "call generator function"
-    Created --> Suspended: "first next() runs to yield"
-    Suspended --> Suspended: "next() resumes to next yield"
-    Suspended --> Finished: "function returns"
-    Finished --> [*]: "StopIteration"
+    [*] --> Created: call generator function
+    Created --> Suspended: first next() runs to yield
+    Suspended --> Suspended: next() resumes to next yield
+    Suspended --> Finished: function returns
+    Finished --> [*]: StopIteration
 ```
 
 The main benefit is **memory efficiency**: values are produced one at a time, so you can handle streams larger than memory or even infinite ones.
@@ -269,14 +269,14 @@ print(inspect.getgeneratorstate(g))      # GEN_CLOSED
 sequenceDiagram
     participant C as Caller
     participant G as Generator
-    C->>G: "next(g) runs to first yield"
-    G-->>C: "yields None"
-    C->>G: "send(10)"
-    G-->>C: "yields 10.0"
-    C->>G: "throw(ValueError)"
-    G-->>C: "raises inside the generator at the yield"
-    C->>G: "close()"
-    G-->>C: "GeneratorExit, finally blocks run"
+    C->>G: next(g) runs to first yield
+    G-->>C: yields None
+    C->>G: send(10)
+    G-->>C: yields 10.0
+    C->>G: throw(ValueError)
+    G-->>C: raises inside the generator at the yield
+    C->>G: close()
+    G-->>C: GeneratorExit, finally blocks run
 ```
 
 `return value` inside a generator ends it and stores the value on the `StopIteration` that `yield from` unwraps:

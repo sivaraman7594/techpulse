@@ -262,13 +262,13 @@ sequenceDiagram
     participant W as Worker
     participant S as Scheduler
     participant R as Resource
-    W->>S: "RUNNING on CPU"
-    W->>R: "Needs page or lock"
-    R-->>W: "Not available"
-    W->>S: "SUSPENDED (resource wait)"
-    R->>S: "Resource ready"
-    S->>S: "RUNNABLE queue (signal wait)"
-    S->>W: "RUNNING again"
+    W->>S: RUNNING on CPU
+    W->>R: Needs page or lock
+    R-->>W: Not available
+    W->>S: SUSPENDED (resource wait)
+    R->>S: Resource ready
+    S->>S: RUNNABLE queue (signal wait)
+    S->>W: RUNNING again
 ```
 
 ### Extended Events: deadlock and spill examples

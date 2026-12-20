@@ -355,12 +355,12 @@ sequenceDiagram
     participant A as AuthMw
     participant R as RateLimitMw
     participant H as Endpoint
-    C->>A: "request"
-    A->>R: "next()"
-    R->>H: "next()"
-    H-->>R: "response"
-    R-->>A: "response"
-    A-->>C: "response"
+    C->>A: request
+    A->>R: next()
+    R->>H: next()
+    H-->>R: response
+    R-->>A: response
+    A-->>C: response
 ```
 A pipeline is symmetrical: each stage sees the request on the way in and the response on the way out, which is what makes timing, error handling and compression possible as middleware.
 

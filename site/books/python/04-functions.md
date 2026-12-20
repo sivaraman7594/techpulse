@@ -171,14 +171,14 @@ print(fib(80))
 ```mermaid
 sequenceDiagram
     participant Caller
-    participant Sorted as "sorted()"
-    participant Key as "key function"
-    Caller->>Sorted: "sorted(words, key=len)"
+    participant Sorted as sorted()
+    participant Key as key function
+    Caller->>Sorted: sorted(words, key=len)
     loop "each element"
-        Sorted->>Key: "len(word)"
-        Key-->>Sorted: "sort key"
+        Sorted->>Key: len(word)
+        Key-->>Sorted: sort key
     end
-    Sorted-->>Caller: "new sorted list"
+    Sorted-->>Caller: new sorted list
 ```
 
 ## Best practices

@@ -36,14 +36,14 @@ sequenceDiagram
     participant O as Orders
     participant I as Inventory
     participant P as Payments
-    O->>O: "Create order (Pending)"
-    O->>I: "ReserveStock"
-    I-->>O: "StockReserved"
-    O->>P: "ChargePayment"
-    P-->>O: "PaymentFailed"
-    O->>I: "ReleaseStock (compensation)"
-    I-->>O: "StockReleased"
-    O->>O: "Mark order Cancelled"
+    O->>O: Create order (Pending)
+    O->>I: ReserveStock
+    I-->>O: StockReserved
+    O->>P: ChargePayment
+    P-->>O: PaymentFailed
+    O->>I: ReleaseStock (compensation)
+    I-->>O: StockReleased
+    O->>O: Mark order Cancelled
 ```
 
 **Compensation is not rollback.** You cannot un-send an email or un-ship a parcel; compensation is a new business action (a refund, a cancellation notice). Some steps are **pivot** or non-compensatable, so order them last, after steps that can be undone. Compensations must be idempotent and retryable.
@@ -127,12 +127,12 @@ sequenceDiagram
     participant B as Broker
     participant C as Consumer
     participant D as Database
-    B->>C: "Message (id 9)"
-    C->>D: "Begin transaction"
-    C->>D: "Insert Inbox(id 9) - unique"
-    C->>D: "Apply business change"
-    C->>D: "Commit"
-    C-->>B: "Ack"
+    B->>C: Message (id 9)
+    C->>D: Begin transaction
+    C->>D: Insert Inbox(id 9) - unique
+    C->>D: Apply business change
+    C->>D: Commit
+    C-->>B: Ack
 ```
 
 Outbox on the sender plus inbox on the receiver gives reliable, effectively-once messaging between services without distributed transactions.

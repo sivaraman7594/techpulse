@@ -52,9 +52,9 @@ The simplest DR approach: jobs back up the log on the primary, copy files to the
 
 ```mermaid
 sequenceDiagram
-    participant P as "Primary"
-    participant Share as "Backup share"
-    participant S as "Secondary"
+    participant P as Primary
+    participant Share as Backup share
+    participant S as Secondary
     P->>Share: Log backup job (every N minutes)
     S->>Share: Copy job
     S->>S: Restore job (NORECOVERY)
@@ -120,13 +120,13 @@ sequenceDiagram
     participant C as Client
     participant P as Primary
     participant S as Secondary
-    C->>P: "COMMIT"
-    P->>P: "Harden log locally"
-    P->>S: "Send log block"
-    S->>S: "Harden log to disk"
-    S-->>P: "Ack hardened"
-    P-->>C: "Commit complete"
-    S->>S: "Redo applies to data pages (async)"
+    C->>P: COMMIT
+    P->>P: Harden log locally
+    P->>S: Send log block
+    S->>S: Harden log to disk
+    S-->>P: Ack hardened
+    P-->>C: Commit complete
+    S->>S: Redo applies to data pages (async)
 ```
 
 Redo is asynchronous even in synchronous mode: the secondary acknowledges when the log is hardened, not when it is replayed. So zero RPO does not mean the readable secondary is current. Three numbers matter:

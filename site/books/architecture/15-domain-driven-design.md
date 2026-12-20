@@ -150,11 +150,11 @@ sequenceDiagram
     participant R as Repository
     participant B as Event dispatcher
     participant H as Handlers
-    U->>O: "submit()"
-    O->>O: "Raise OrderSubmitted"
-    O->>R: "Save"
-    R->>B: "Publish after commit"
-    B->>H: "OrderSubmitted"
+    U->>O: submit()
+    O->>O: Raise OrderSubmitted
+    O->>R: Save
+    R->>B: Publish after commit
+    B->>H: OrderSubmitted
 ```
 
 ## Context mapping

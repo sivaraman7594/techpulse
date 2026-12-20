@@ -33,10 +33,10 @@ SQL Server uses **write-ahead logging (WAL)**: a log record describing a change 
 ```mermaid
 sequenceDiagram
     participant Client
-    participant Buffer as "Buffer pool"
-    participant LogBuf as "Log buffer"
-    participant LogFile as "Log file"
-    participant DataFile as "Data file"
+    participant Buffer as Buffer pool
+    participant LogBuf as Log buffer
+    participant LogFile as Log file
+    participant DataFile as Data file
     Client->>Buffer: UPDATE modifies page (dirty)
     Buffer->>LogBuf: Write log record
     Client->>LogBuf: COMMIT

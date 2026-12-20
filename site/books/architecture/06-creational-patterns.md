@@ -332,11 +332,11 @@ sequenceDiagram
     participant F as IHttpClientFactory
     participant P as HandlerPool
     participant C as HttpClient
-    H->>F: "CreateClient(github)"
-    F->>P: "get pooled handler for github"
-    P-->>F: "SocketsHttpHandler"
-    F-->>H: "new HttpClient wrapping handler"
-    H->>C: "GetAsync(url)"
+    H->>F: CreateClient(github)
+    F->>P: get pooled handler for github
+    P-->>F: SocketsHttpHandler
+    F-->>H: new HttpClient wrapping handler
+    H->>C: GetAsync(url)
 ```
 `IHttpClientFactory` is a good case study: it creates cheap `HttpClient` objects but reuses the expensive handler, fixing both socket exhaustion from `new HttpClient()` in a loop and stale DNS from a static one.
 

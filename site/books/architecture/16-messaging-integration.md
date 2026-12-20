@@ -107,15 +107,15 @@ sequenceDiagram
     participant B as Broker
     participant C as Consumer
     participant D as Database
-    B->>C: "Message 42"
-    C->>D: "Already processed 42?"
-    D-->>C: "No"
-    C->>D: "Apply change and record 42 (one transaction)"
-    C-->>B: "Ack"
-    B->>C: "Message 42 (redelivery)"
-    C->>D: "Already processed 42?"
-    D-->>C: "Yes"
-    C-->>B: "Ack (skip)"
+    B->>C: Message 42
+    C->>D: Already processed 42?
+    D-->>C: No
+    C->>D: Apply change and record 42 (one transaction)
+    C-->>B: Ack
+    B->>C: Message 42 (redelivery)
+    C->>D: Already processed 42?
+    D-->>C: Yes
+    C-->>B: Ack (skip)
 ```
 
 ## Other integration patterns

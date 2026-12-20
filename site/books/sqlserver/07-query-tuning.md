@@ -81,10 +81,10 @@ EXEC sys.sp_query_store_set_hints @query_id = 42, @query_hints = N'OPTION (MAXDO
 ```mermaid
 stateDiagram-v2
     [*] --> Normal
-    Normal --> Regressed: "New plan is slower"
-    Regressed --> Forced: "Force last good plan"
-    Forced --> Reviewed: "Fix root cause"
-    Reviewed --> Normal: "Unforce"
+    Normal --> Regressed: New plan is slower
+    Regressed --> Forced: Force last good plan
+    Forced --> Reviewed: Fix root cause
+    Reviewed --> Normal: Unforce
 ```
 
 ## Intelligent Query Processing (IQP)

@@ -255,11 +255,11 @@ sequenceDiagram
     participant S as OrderService
     participant G as IPaymentGateway
     participant X as StripeGateway
-    C->>S: "Checkout(order)"
-    S->>G: "Charge(total)"
-    G-->>X: "dispatch to implementation"
-    X-->>S: "PaymentResult"
-    S-->>C: "Confirmation"
+    C->>S: Checkout(order)
+    S->>G: Charge(total)
+    G-->>X: dispatch to implementation
+    X-->>S: PaymentResult
+    S-->>C: Confirmation
 ```
 
 ### Variations

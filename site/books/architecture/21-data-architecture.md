@@ -63,12 +63,12 @@ sequenceDiagram
     participant A as App
     participant C as Cache
     participant D as Database
-    A->>C: "GET product 7"
-    C-->>A: "miss"
-    A->>D: "SELECT product 7"
-    D-->>A: "row"
-    A->>C: "SET product 7 (TTL)"
-    A->>A: "return row"
+    A->>C: GET product 7
+    C-->>A: miss
+    A->>D: SELECT product 7
+    D-->>A: row
+    A->>C: SET product 7 (TTL)
+    A->>A: return row
 ```
 
 **Layers of caching:** browser, CDN (static and cacheable API responses), gateway, application in-memory (fastest, per instance), distributed cache (Redis, Azure Cache for Redis, shared), and database buffers.

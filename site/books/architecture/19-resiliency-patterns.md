@@ -66,10 +66,10 @@ def call_inventory(sku):
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open : "failure threshold reached"
-    Open --> HalfOpen : "break duration elapsed"
-    HalfOpen --> Closed : "trial calls succeed"
-    HalfOpen --> Open : "trial call fails"
+    Closed --> Open : failure threshold reached
+    Open --> HalfOpen : break duration elapsed
+    HalfOpen --> Closed : trial calls succeed
+    HalfOpen --> Open : trial call fails
 ```
 
 - **Closed:** calls flow normally; failures are counted over a sliding window.

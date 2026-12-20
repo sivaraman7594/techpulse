@@ -371,14 +371,14 @@ sequenceDiagram
     participant Ca as CachedRepo
     participant R as RetryingRepo
     participant S as SqlUserRepo
-    C->>Ca: "get(42)"
-    Ca->>R: "get(42) on miss"
-    R->>S: "get(42)"
-    S-->>R: "timeout"
-    R->>S: "get(42) retry"
-    S-->>R: "User"
-    R-->>Ca: "User"
-    Ca-->>C: "User (now cached)"
+    C->>Ca: get(42)
+    Ca->>R: get(42) on miss
+    R->>S: get(42)
+    S-->>R: timeout
+    R->>S: get(42) retry
+    S-->>R: User
+    R-->>Ca: User
+    Ca-->>C: User (now cached)
 ```
 
 ### Variations

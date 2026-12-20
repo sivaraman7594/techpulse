@@ -73,10 +73,10 @@ sequenceDiagram
     participant O as Order Service
     participant I as Inventory Service
     participant B as Message Bus
-    O->>I: "Reserve stock (sync, temporal coupling)"
-    I-->>O: "OK"
-    O->>B: "Publish OrderPlaced (async)"
-    B-->>I: "Deliver when ready"
+    O->>I: Reserve stock (sync, temporal coupling)
+    I-->>O: OK
+    O->>B: Publish OrderPlaced (async)
+    B-->>I: Deliver when ready
 ```
 
 The top call needs Inventory available at that moment. The bottom publish lets Inventory process later, but the event contract is still a coupling point.

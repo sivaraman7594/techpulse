@@ -60,11 +60,11 @@ sequenceDiagram
     participant S as Subject
     participant A as ObserverA
     participant B as ObserverB
-    A->>S: "subscribe"
-    B->>S: "subscribe"
-    S->>S: "state changes"
-    S-->>A: "notify(event)"
-    S-->>B: "notify(event)"
+    A->>S: subscribe
+    B->>S: subscribe
+    S->>S: state changes
+    S-->>A: notify(event)
+    S-->>B: notify(event)
 ```
 
 ```csharp
@@ -149,9 +149,9 @@ Abstract steps must be implemented; hooks are optional. The "Hollywood principle
 ```mermaid
 stateDiagram-v2
     [*] --> Draft
-    Draft --> InReview : "submit"
-    InReview --> Published : "approve"
-    InReview --> Draft : "reject"
+    Draft --> InReview : submit
+    InReview --> Published : approve
+    InReview --> Draft : reject
     Published --> [*]
 ```
 

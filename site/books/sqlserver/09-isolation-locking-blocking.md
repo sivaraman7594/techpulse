@@ -61,9 +61,9 @@ With RCSI and SNAPSHOT, writers store the previous committed version of the row 
 
 ```mermaid
 sequenceDiagram
-    participant W as "Writer (T1)"
-    participant V as "Version store"
-    participant R as "Reader (T2)"
+    participant W as Writer (T1)
+    participant V as Version store
+    participant R as Reader (T2)
     W->>W: UPDATE row (X lock)
     W->>V: Copy old committed version
     R->>V: SELECT reads old version

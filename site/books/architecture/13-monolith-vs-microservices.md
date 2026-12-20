@@ -90,12 +90,12 @@ sequenceDiagram
     participant O as Orders Service
     participant I as Inventory Service
     participant P as Payments Service
-    G->>O: "POST /orders"
-    O->>I: "Reserve items"
-    I-->>O: "Reserved"
-    O->>P: "Charge"
-    P-->>O: "Charged"
-    O-->>G: "201 Created"
+    G->>O: POST /orders
+    O->>I: Reserve items
+    I-->>O: Reserved
+    O->>P: Charge
+    P-->>O: Charged
+    O-->>G: 201 Created
 ```
 
 Every arrow above can fail independently, and a monolith would have done this with in-process calls inside one transaction.
@@ -218,14 +218,14 @@ sequenceDiagram
     participant F as Routing facade
     participant M as Monolith
     participant C as Catalog service
-    U->>F: "GET /catalog/items"
-    F->>C: "route to new service"
-    C-->>F: "items"
-    F-->>U: "items"
-    U->>F: "POST /orders"
-    F->>M: "route to monolith"
-    M-->>F: "201"
-    F-->>U: "201"
+    U->>F: GET /catalog/items
+    F->>C: route to new service
+    C-->>F: items
+    F-->>U: items
+    U->>F: POST /orders
+    F->>M: route to monolith
+    M-->>F: 201
+    F-->>U: 201
 ```
 
 ### Real-world usage

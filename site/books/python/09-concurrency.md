@@ -71,19 +71,19 @@ The `if __name__ == "__main__"` guard is mandatory on Windows and macOS, which s
 
 ```mermaid
 sequenceDiagram
-    participant Loop as "Event loop"
-    participant A as "Task A"
-    participant B as "Task B"
-    participant IO as "Network"
-    Loop->>A: "run until await"
-    A->>IO: "request data"
-    A-->>Loop: "suspended"
-    Loop->>B: "run until await"
-    B->>IO: "request data"
-    B-->>Loop: "suspended"
-    IO-->>Loop: "A response ready"
-    Loop->>A: "resume"
-    A-->>Loop: "finished"
+    participant EL as Event EL
+    participant A as Task A
+    participant B as Task B
+    participant IO as Network
+    EL->>A: run until await
+    A->>IO: request data
+    A-->>EL: suspended
+    EL->>B: run until await
+    B->>IO: request data
+    B-->>EL: suspended
+    IO-->>EL: A response ready
+    EL->>A: resume
+    A-->>EL: finished
 ```
 
 ### async and await
@@ -207,16 +207,16 @@ Single bytecode operations such as `list.append` or `dict[key] = value` are effe
 
 ```mermaid
 sequenceDiagram
-    participant T1 as "Thread 1"
-    participant G as "GIL"
-    participant T2 as "Thread 2"
-    T1->>G: "acquire"
-    T1->>T1: "run bytecode"
-    T1->>G: "release on blocking I/O"
-    T2->>G: "acquire"
-    T2->>T2: "run bytecode"
-    T1->>G: "I/O finished, request GIL"
-    G-->>T1: "granted when T2 releases or the switch interval expires"
+    participant T1 as Thread 1
+    participant G as GIL
+    participant T2 as Thread 2
+    T1->>G: acquire
+    T1->>T1: run bytecode
+    T1->>G: release on blocking I/O
+    T2->>G: acquire
+    T2->>T2: run bytecode
+    T1->>G: I/O finished, request GIL
+    G-->>T1: granted when T2 releases or the switch interval expires
 ```
 
 ### Reference table: threading and futures

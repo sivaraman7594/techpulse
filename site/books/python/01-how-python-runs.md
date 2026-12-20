@@ -105,11 +105,11 @@ print(gc.collect())      # collector finds the unreachable cycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Alive: "object created, count 1"
-    Alive --> Alive: "new reference, count + 1"
-    Alive --> Freed: "count reaches 0"
-    Alive --> Unreachable: "only cycle references remain"
-    Unreachable --> Freed: "cyclic GC runs"
+    [*] --> Alive: object created, count 1
+    Alive --> Alive: new reference, count + 1
+    Alive --> Freed: count reaches 0
+    Alive --> Unreachable: only cycle references remain
+    Unreachable --> Freed: cyclic GC runs
     Freed --> [*]
 ```
 

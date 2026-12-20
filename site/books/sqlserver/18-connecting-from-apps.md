@@ -9,7 +9,7 @@ A client driver opens a TCP connection, negotiates TLS, authenticates and create
 sequenceDiagram
     participant App
     participant Pool
-    participant Server as "SQL Server"
+    participant Server as SQL Server
     App->>Pool: Open (connection string)
     alt Idle connection available
         Pool-->>App: Reuse physical connection

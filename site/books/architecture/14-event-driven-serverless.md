@@ -38,11 +38,11 @@ sequenceDiagram
     participant B as Broker
     participant P as Payment
     participant S as Shipping
-    O->>B: "OrderPlaced"
-    B->>P: "OrderPlaced"
-    P->>B: "PaymentCompleted"
-    B->>S: "PaymentCompleted"
-    S->>B: "OrderShipped"
+    O->>B: OrderPlaced
+    B->>P: OrderPlaced
+    P->>B: PaymentCompleted
+    B->>S: PaymentCompleted
+    S->>B: OrderShipped
 ```
 
 ## Benefits and challenges
@@ -238,14 +238,14 @@ sequenceDiagram
     participant Q as Queue
     participant F as Function
     participant D as Dead-letter queue
-    P->>Q: "Send OrderPlaced"
-    Q->>F: "Deliver (count 1)"
-    F-->>Q: "Throws, lock released"
-    Q->>F: "Deliver (count 2)"
-    F-->>Q: "Throws again"
-    Q->>F: "Deliver (count 5)"
-    F-->>Q: "Throws again"
-    Q->>D: "Move after max delivery"
+    P->>Q: Send OrderPlaced
+    Q->>F: Deliver (count 1)
+    F-->>Q: Throws, lock released
+    Q->>F: Deliver (count 2)
+    F-->>Q: Throws again
+    Q->>F: Deliver (count 5)
+    F-->>Q: Throws again
+    Q->>D: Move after max delivery
 ```
 
 1. **Handler crashes after the DB write but before completing the message.** The lock expires, the message is redelivered, the PK insert conflicts, the duplicate is acknowledged. Net effect: exactly-once *effect* on at-least-once delivery.

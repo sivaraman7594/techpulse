@@ -67,11 +67,11 @@ SQLOS uses **cooperative scheduling**. Each logical CPU gets a scheduler. Work i
 ```mermaid
 stateDiagram-v2
     [*] --> RUNNABLE
-    RUNNABLE --> RUNNING: "CPU available"
-    RUNNING --> SUSPENDED: "Waits for a resource"
-    SUSPENDED --> RUNNABLE: "Resource ready"
-    RUNNING --> RUNNABLE: "Quantum expired"
-    RUNNING --> [*]: "Finished"
+    RUNNABLE --> RUNNING: CPU available
+    RUNNING --> SUSPENDED: Waits for a resource
+    SUSPENDED --> RUNNABLE: Resource ready
+    RUNNING --> RUNNABLE: Quantum expired
+    RUNNING --> [*]: Finished
 ```
 
 - **RUNNING**: executing on the CPU.

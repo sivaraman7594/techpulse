@@ -115,15 +115,15 @@ sequenceDiagram
     participant I as Inventory
     participant P as Payment provider
     participant T as Ticketing
-    F->>O: "Checkout (idempotency key)"
-    O->>I: "Confirm hold"
-    I-->>O: "Hold valid"
-    O->>P: "Create payment"
-    P-->>O: "PaymentCompleted (webhook)"
-    O->>I: "Mark seats sold"
-    O->>T: "Issue tickets"
-    T-->>O: "TicketsIssued"
-    O-->>F: "Order confirmed"
+    F->>O: Checkout (idempotency key)
+    O->>I: Confirm hold
+    I-->>O: Hold valid
+    O->>P: Create payment
+    P-->>O: PaymentCompleted (webhook)
+    O->>I: Mark seats sold
+    O->>T: Issue tickets
+    T-->>O: TicketsIssued
+    O-->>F: Order confirmed
 ```
 
 **Failures:** if payment fails or times out, release the holds (compensation); if payment succeeded but seat commit fails (hold expired), issue an automatic refund and notify the fan. Webhooks from the provider are verified by signature and processed idempotently using an inbox table. Orders publish `OrderConfirmed` through the **outbox** so the event is never lost (Chapter 18).

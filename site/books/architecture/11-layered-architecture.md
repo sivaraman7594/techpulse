@@ -90,12 +90,12 @@ sequenceDiagram
     participant S as OrderService
     participant R as Repository
     participant DB as Database
-    C->>S: "PlaceAsync(customer, items)"
-    S->>S: "Order.Create (domain rules)"
-    S->>R: "AddAsync(order)"
-    R->>DB: "INSERT"
-    DB-->>R: "ok"
-    S-->>C: "OrderDto"
+    C->>S: PlaceAsync(customer, items)
+    S->>S: Order.Create (domain rules)
+    S->>R: AddAsync(order)
+    R->>DB: INSERT
+    DB-->>R: ok
+    S-->>C: OrderDto
 ```
 
 ## Organising code: by layer or by feature

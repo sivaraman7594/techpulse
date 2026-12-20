@@ -47,14 +47,14 @@ sequenceDiagram
     participant SPA as Browser app
     participant IdP as Identity provider
     participant API as Orders API
-    U->>SPA: "Sign in"
-    SPA->>IdP: "Authorize request + PKCE challenge"
-    IdP->>U: "Authenticate (MFA)"
-    IdP-->>SPA: "Authorization code"
-    SPA->>IdP: "Exchange code + verifier"
-    IdP-->>SPA: "Access token (JWT), ID token"
-    SPA->>API: "Call with bearer token"
-    API->>API: "Validate signature, issuer, audience, expiry, scopes"
+    U->>SPA: Sign in
+    SPA->>IdP: Authorize request + PKCE challenge
+    IdP->>U: Authenticate (MFA)
+    IdP-->>SPA: Authorization code
+    SPA->>IdP: Exchange code + verifier
+    IdP-->>SPA: Access token (JWT), ID token
+    SPA->>API: Call with bearer token
+    API->>API: Validate signature, issuer, audience, expiry, scopes
 ```
 
 **Token handling:** validate signature, `iss`, `aud`, `exp` and scopes or roles on every request; keep access tokens short-lived (minutes) with refresh tokens protected and rotated; do not put sensitive data in JWTs because they are only signed, not encrypted; store tokens safely (prefer a BFF holding tokens server-side with an HTTP-only cookie for browser apps).

@@ -79,13 +79,13 @@ sequenceDiagram
     participant U as User
     participant A as API
     participant D as Database
-    U->>A: "POST /orders"
-    A->>D: "INSERT order"
-    D-->>A: "id"
+    U->>A: POST /orders
+    A->>D: INSERT order
+    D-->>A: id
     alt "stock available"
-        A-->>U: "201 Created"
+        A-->>U: 201 Created
     else "out of stock"
-        A-->>U: "409 Conflict"
+        A-->>U: 409 Conflict
     end
 ```
 
@@ -97,11 +97,11 @@ Tip: limit a sequence diagram to five or six participants. Beyond that, split in
 ```mermaid
 stateDiagram-v2
     [*] --> Created
-    Created --> Paid : "pay"
-    Paid --> Shipped : "ship"
-    Shipped --> Delivered : "deliver"
-    Created --> Cancelled : "cancel"
-    Paid --> Cancelled : "refund"
+    Created --> Paid : pay
+    Paid --> Shipped : ship
+    Shipped --> Delivered : deliver
+    Created --> Cancelled : cancel
+    Paid --> Cancelled : refund
     Delivered --> [*]
     Cancelled --> [*]
 ```
@@ -209,20 +209,20 @@ sequenceDiagram
     participant G as Gateway
     participant P as PaymentSvc
     participant O as OrderSvc
-    C->>G: "POST /checkout"
-    G->>P: "authorize(card, total)"
+    C->>G: POST /checkout
+    G->>P: authorize(card, total)
     alt "approved"
-        P-->>G: "authId"
-        G->>O: "create(order, authId)"
-        O-->>G: "orderId"
-        G-->>C: "201 Created"
+        P-->>G: authId
+        G->>O: create(order, authId)
+        O-->>G: orderId
+        G-->>C: 201 Created
     else "declined"
-        P-->>G: "declined"
-        G-->>C: "402 Payment Required"
+        P-->>G: declined
+        G-->>C: 402 Payment Required
     end
     opt "client retries with same key"
-        C->>G: "POST /checkout (Idempotency-Key)"
-        G-->>C: "200 original result"
+        C->>G: POST /checkout (Idempotency-Key)
+        G-->>C: 200 original result
     end
 ```
 
@@ -232,10 +232,10 @@ The `alt` makes the failure response visible; the `opt` records idempotency, whi
 ```mermaid
 stateDiagram-v2
     [*] --> Draft
-    Draft --> Submitted : "submit [has lines]"
-    Submitted --> Approved : "approve [manager]"
-    Submitted --> Rejected : "reject"
-    Rejected --> Draft : "revise"
+    Draft --> Submitted : submit [has lines]
+    Submitted --> Approved : approve [manager]
+    Submitted --> Rejected : reject
+    Rejected --> Draft : revise
     Approved --> [*]
 ```
 

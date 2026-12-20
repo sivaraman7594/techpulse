@@ -157,10 +157,10 @@ Serverless detail: `auto_pause_delay` is minutes, the minimum being 15 for Gener
 ```mermaid
 stateDiagram-v2
     [*] --> Online
-    Online --> Paused: "Idle for auto-pause delay"
-    Paused --> Resuming: "First connection attempt"
-    Resuming --> Online: "Compute allocated (tens of seconds)"
-    Online --> Online: "Scales between min and max vCores"
+    Online --> Paused: Idle for auto-pause delay
+    Paused --> Resuming: First connection attempt
+    Resuming --> Online: Compute allocated (tens of seconds)
+    Online --> Online: Scales between min and max vCores
 ```
 
 ### Elastic pool investigation

@@ -69,13 +69,13 @@ sequenceDiagram
     participant C as Command
     participant A as Aggregate
     participant S as Event store
-    C->>S: "Load events for Account 7"
-    S-->>A: "Opened, Deposited, Withdrawn"
-    A->>A: "Rebuild state by applying events"
-    C->>A: "Withdraw 30"
-    A->>A: "Check invariants"
-    A->>S: "Append Withdrawn(30), expected version 3"
-    S-->>C: "ok"
+    C->>S: Load events for Account 7
+    S-->>A: Opened, Deposited, Withdrawn
+    A->>A: Rebuild state by applying events
+    C->>A: Withdraw 30
+    A->>A: Check invariants
+    A->>S: Append Withdrawn(30), expected version 3
+    S-->>C: ok
 ```
 
 ```python

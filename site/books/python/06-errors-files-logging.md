@@ -80,15 +80,15 @@ with open("notes.txt", "w", encoding="utf-8") as f:
 
 ```mermaid
 sequenceDiagram
-    participant Code as "with block"
-    participant CM as "Context manager"
-    Code->>CM: "__enter__()"
-    CM-->>Code: "resource"
-    Code->>Code: "run body"
+    participant Code as with block
+    participant CM as Context manager
+    Code->>CM: __enter__()
+    CM-->>Code: resource
+    Code->>Code: run body
     alt "body raises"
-        Code->>CM: "__exit__(exc_type, exc, tb)"
+        Code->>CM: __exit__(exc_type, exc, tb)
     else "body completes"
-        Code->>CM: "__exit__(None, None, None)"
+        Code->>CM: __exit__(None, None, None)
     end
 ```
 

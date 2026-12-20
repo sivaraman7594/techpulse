@@ -123,13 +123,13 @@ The **data model** is the contract that makes your objects work with language sy
 
 ```mermaid
 sequenceDiagram
-    participant Code as "Your code"
-    participant Py as "Interpreter"
-    participant Obj as "Vector object"
-    Code->>Py: "v1 + v2"
-    Py->>Obj: "v1.__add__(v2)"
-    Obj-->>Py: "new Vector"
-    Py-->>Code: "result"
+    participant Code as Your code
+    participant Py as Interpreter
+    participant Obj as Vector object
+    Code->>Py: v1 + v2
+    Py->>Obj: v1.__add__(v2)
+    Obj-->>Py: new Vector
+    Py-->>Code: result
 ```
 
 A small example makes the idea concrete:

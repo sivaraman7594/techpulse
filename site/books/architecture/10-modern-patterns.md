@@ -59,10 +59,10 @@ sequenceDiagram
     participant H as Host
     participant C as Container
     participant S as OrderService
-    H->>C: "Resolve OrderService"
-    C->>C: "Build IOrderRepository, IClock"
-    C-->>S: "new OrderService(repo, clock)"
-    C-->>H: "instance"
+    H->>C: Resolve OrderService
+    C->>C: Build IOrderRepository, IClock
+    C-->>S: new OrderService(repo, clock)
+    C-->>H: instance
 ```
 
 **Trade-offs:** containers add magic and runtime failures when registrations are missing; validate the container at startup and in tests. Python code often skips containers and uses plain constructors or function arguments, which is perfectly fine.
@@ -321,13 +321,13 @@ sequenceDiagram
     participant S as OrderService
     participant U as UnitOfWork
     participant D as Database
-    R->>C: "begin scope"
-    C->>S: "construct with scoped UnitOfWork"
-    S->>U: "orders.get(id)"
-    U->>D: "SELECT"
-    S->>U: "commit()"
-    U->>D: "UPDATE inside one transaction"
-    R->>C: "end scope: dispose"
+    R->>C: begin scope
+    C->>S: construct with scoped UnitOfWork
+    S->>U: orders.get(id)
+    U->>D: SELECT
+    S->>U: commit()
+    U->>D: UPDATE inside one transaction
+    R->>C: end scope: dispose
 ```
 
 ### Real-world usage

@@ -276,9 +276,9 @@ Differences from the legacy form: `RAISERROR` with severity below 11 is only a m
 
 ```mermaid
 sequenceDiagram
-    participant A as "App"
-    participant P1 as "Outer proc"
-    participant P2 as "Inner proc"
+    participant A as App
+    participant P1 as Outer proc
+    participant P2 as Inner proc
     A->>P1: EXEC
     P1->>P2: EXEC inside TRY
     P2-->>P1: Error 547 raised

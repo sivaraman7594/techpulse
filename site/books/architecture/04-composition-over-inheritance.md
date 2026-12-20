@@ -96,10 +96,10 @@ sequenceDiagram
     participant N as Notifier
     participant P as Policy
     participant Ch as Channel
-    C->>N: "notify(user, msg)"
-    N->>P: "should_send_now(user)"
-    P-->>N: "true"
-    N->>Ch: "send(user, msg)"
+    C->>N: notify(user, msg)
+    N->>P: should_send_now(user)
+    P-->>N: true
+    N->>Ch: send(user, msg)
 ```
 
 ## When inheritance is still right

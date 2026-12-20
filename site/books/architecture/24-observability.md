@@ -81,13 +81,13 @@ sequenceDiagram
     participant O as Orders
     participant D as Database
     participant B as Service Bus
-    C->>G: "Request (trace id T1 created)"
-    G->>O: "span: orders.create (traceparent T1)"
-    O->>D: "span: SQL insert"
-    D-->>O: "ok"
-    O->>B: "span: publish OrderPlaced (T1 in message properties)"
-    O-->>G: "202"
-    G-->>C: "202"
+    C->>G: Request (trace id T1 created)
+    G->>O: span: orders.create (traceparent T1)
+    O->>D: span: SQL insert
+    D-->>O: ok
+    O->>B: span: publish OrderPlaced (T1 in message properties)
+    O-->>G: 202
+    G-->>C: 202
 ```
 
 **Context propagation:** the trace context travels in HTTP headers using the **W3C Trace Context** standard (`traceparent`, `tracestate`) and in message properties across queues, so asynchronous flows stay linked. Without propagation, traces break at every boundary.
