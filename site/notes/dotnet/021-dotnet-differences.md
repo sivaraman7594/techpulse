@@ -2,6 +2,60 @@
 # DOTNET differences
 > From your notes · differences · updated 10 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Twelve "difference between X and Y" questions across C#, .NET Core, DI, LINQ, ASP.NET Core and MVC. The most important idea: know the intent behind each pair, not just the syntax.
+
+```mermaid
+flowchart LR
+    A["Differences"] --> B["C# and OOP"]
+    A --> C["Runtime and Tasks"]
+    A --> D["DI lifetimes"]
+    A --> E["LINQ"]
+    A --> F["ASP.NET Core"]
+    A --> G["Memory"]
+    A --> H["MVC data passing"]
+    B --> B1["abstract vs interface"]
+    B --> B2["override vs new"]
+    D --> D1["Transient Scoped Singleton"]
+    E --> E1["IEnumerable vs IQueryable"]
+    F --> F1["Middleware vs Filters"]
+```
+
+### Key points
+- **Abstract class vs interface**: abstract class is an "is-a" base with state; an interface is a "can-do" contract with multiple inheritance.
+- **override vs new**: override keeps runtime polymorphism; new only hides the member, so the static type decides.
+- **.NET Framework vs .NET Core**: Framework is Windows-only and system-wide; Core is cross-platform, modular and side-by-side.
+- **Task vs Thread**: Task is a pooled, awaitable abstraction; Thread is a costly OS construct.
+- **Transient/Scoped/Singleton**: new every time / once per request / once per app; never inject Scoped into Singleton.
+- **IEnumerable vs IQueryable**: IEnumerable filters in memory; IQueryable translates the filter to SQL.
+- **Select vs SelectMany**: Select keeps nesting; SelectMany flattens.
+- **Middleware vs Filters**: middleware wraps every HTTP request; filters run inside the MVC pipeline.
+- **String vs StringBuilder**: immutable vs mutable buffer; use StringBuilder in loops.
+- **TempData vs ViewData/ViewBag**: TempData survives one redirect; the others live for one request.
+
+### Quick example
+```csharp
+Base b = new Derived();
+b.MethodA(); // Derived A (override: runtime type decides)
+b.MethodB(); // Base B (new: static type decides)
+
+public class Base {
+    public virtual void MethodA() => Console.WriteLine("Base A");
+    public void MethodB() => Console.WriteLine("Base B");
+}
+public class Derived : Base {
+    public override void MethodA() => Console.WriteLine("Derived A");
+    public new void MethodB() => Console.WriteLine("Derived B");
+}
+```
+
+> [!TIP]
+> When asked for a difference, state the intent first, then one real scenario, then the pitfall (for example the captive dependency with Scoped in Singleton).
+<!-- visual:end -->
+
 Here is a comprehensive list of advanced-level "Difference" questions covering .NET, .NET Core, OOP, ASP.NET, MVC, and LINQ. Each includes a detailed explanation, a real-time scenario, and sample code.
 
 ---

@@ -2,6 +2,66 @@
 # Set 3 - Testing, Security, DevOps, Advanced Architecture, and Observability.
 > From your notes · .net core scenarios · updated 18 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Scenarios 56 to 80: testing, advanced security, real-time and networking, DevOps and Docker, Azure integration, and optimization. Key idea: test at two levels, unit with mocks and integration with WebApplicationFactory.
+
+```mermaid
+flowchart LR
+    A["Set 3"] --> B["Testing"]
+    A --> C["Security and Identity"]
+    A --> D["Real-time and Networking"]
+    A --> E["DevOps and Docker"]
+    A --> F["Azure integration"]
+    A --> G["Architecture and optimization"]
+    B --> B1["Moq controller tests"]
+    B --> B2["WebApplicationFactory"]
+    B --> B3["Mock HttpClient handler"]
+    C --> C1["IP safelist middleware"]
+```
+
+```mermaid
+flowchart TD
+    T["Tests"] --> U["Unit test"]
+    T --> I["Integration test"]
+    U --> U1["Mock service with Moq"]
+    U --> U2["Fast and isolated"]
+    I --> I1["WebApplicationFactory boots app"]
+    I --> I2["Real pipeline and DI"]
+```
+
+### Key points
+- **Unit tests**: mock dependencies with Moq and assert the ActionResult type.
+- **Integration tests**: WebApplicationFactory hosts the whole app in memory.
+- **Mocking HttpClient**: replace the HttpMessageHandler, not the client.
+- **IP safelist**: middleware compares the remote IP to an allowed list.
+- **Real-time**: SignalR and networking scenarios for live updates.
+- **Docker and CI/CD**: containerize the app and automate build and deploy.
+- **Azure integration**: connect to cloud services with managed identity.
+- **Observability and optimization**: logging, metrics and tuning in production.
+
+### Quick example
+```csharp
+[Fact]
+public void GetProduct_ReturnsOk_WhenProductExists()
+{
+    var mockService = new Mock<IProductService>();
+    mockService.Setup(s => s.GetById(1)).Returns(new Product { Id = 1, Name = "Test" });
+    var controller = new ProductsController(mockService.Object);
+
+    var result = controller.Get(1);
+
+    var ok = Assert.IsType<OkObjectResult>(result);
+    Assert.Equal("Test", ((Product)ok.Value).Name); // passes
+}
+```
+
+> [!TIP]
+> Say which tests are fast and isolated (unit) and which prove wiring (integration); for IP filtering, mention reverse proxies and forwarded headers.
+<!-- visual:end -->
+
 Continuing from the previous section, here are detailed scenarios **56 through 80** covering Testing, Security, DevOps, Advanced Architecture, and Observability.
 
 ---

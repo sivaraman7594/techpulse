@@ -2,6 +2,44 @@
 # Full details
 > From your notes · API Calling · updated 30 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> This note covers building an ASP.NET Core Web API and then consuming it from MVC controllers or services. The main idea: expose resources with controllers and call them through IHttpClientFactory.
+
+```mermaid
+flowchart LR
+    C["Client or MVC app"] -->|"HTTP + JSON"| API["Web API controller"]
+    API --> SVC["Service layer"]
+    SVC --> DB["Data store"]
+    API -->|"ActionResult"| C
+```
+
+### Key points
+- **ApiController** attribute enables automatic model validation and binding inference.
+- **Route** attribute with [controller] maps URLs to controllers.
+- **HttpGet, HttpPost** and similar attributes map verbs to actions.
+- **ActionResult of T** lets you return either data or a status result.
+- **Ok and NotFound** produce 200 and 404 responses.
+- **Minimal APIs** are the lighter alternative to controllers.
+- **Consuming** an API from MVC is done with HttpClient from IHttpClientFactory.
+
+### Quick example
+```csharp
+var app = WebApplication.CreateBuilder(args).Build();
+var items = new List<string> { "Laptop", "Mouse" };
+app.MapGet("/api/items", () => items);
+app.MapGet("/api/items/{i:int}", (int i) =>
+    i < items.Count ? Results.Ok(items[i]) : Results.NotFound());
+app.Run();
+// GET /api/items/1 returns "Mouse"; /api/items/9 returns 404
+```
+
+> [!TIP]
+> Return proper status codes (201 for create, 404 for missing) rather than always 200.
+<!-- visual:end -->
+
 Here’s a clear, up-to-date guide (as of 2026) on **building** and **consuming** APIs in ASP.NET (focusing on ASP.NET MVC + ASP.NET Web API / ASP.NET Core patterns), including common ways to **call APIs** from MVC controllers or services.
 
 ### 1. Building a Web API (ASP.NET Core recommended in 2026)

@@ -2,6 +2,50 @@
 # Token in .Net
 > From your notes · Token · updated 12 Feb 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Tokens are signed, self-contained strings (usually JWTs) that carry claims, so an API can authenticate requests statelessly. The server issues and signs; the client sends; the API validates.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Auth server
+    participant A as API
+    C->>S: Login credentials
+    S-->>C: Signed JWT
+    C->>A: Authorization Bearer JWT
+    A->>A: Validate signature and expiry
+    A-->>C: 200 or 401
+```
+
+### Key points
+- **JWT** has three dot-separated parts: header, payload and signature.
+- **Claims** in the payload hold user ID, roles and expiry.
+- **Bearer token** is sent in the Authorization header.
+- **Issuance** creates and signs the token after login.
+- **Validation** checks signature, issuer, audience and lifetime.
+- **Refresh tokens** renew access without logging in again.
+- **JwtBearer package** validates tokens in ASP.NET Core.
+- **Other types** include SAML and OAuth tokens.
+
+### Quick example
+```csharp
+var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret)); // 32+ bytes
+var token = new JwtSecurityToken(
+    issuer: "myapp", audience: "myapi",
+    claims: new[] { new Claim(ClaimTypes.Name, "alice") },
+    expires: DateTime.UtcNow.AddMinutes(15),
+    signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
+var jwt = new JwtSecurityTokenHandler().WriteToken(token);
+// jwt looks like xxxxx.yyyyy.zzzzz
+```
+
+> [!TIP]
+> Keep the signing key in configuration or a vault, never in source code, and keep access tokens short-lived.
+<!-- visual:end -->
+
 ### Understanding Tokens in .NET Applications
 
 In .NET applications, "tokens" typically refer to security tokens used for authentication and authorization. These are compact, self-contained pieces of information that verify a user's identity and permissions without needing to query a database on every request. The most common type in modern .NET apps (especially ASP.NET Core) is JSON Web Tokens (JWT), which are widely used in APIs, web apps, and microservices for stateless authentication.

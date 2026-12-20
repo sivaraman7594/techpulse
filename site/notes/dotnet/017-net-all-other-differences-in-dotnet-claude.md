@@ -1,6 +1,49 @@
 <!-- part: Interview Q&A -->
 # .net- All other differences in dotnet (Claude)
-> From your notes · Claude · Claude · updated 4 Aug 2026
+> From your notes · Claude · updated 4 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A master A-to-Z reference of .NET differences in ten sections, from C# basics to testing. Use it as a topic map and drill the pairs that interviewers ask most.
+
+```mermaid
+flowchart LR
+    A["All .NET differences"] --> S1["C# fundamentals"]
+    A --> S2["OOP"]
+    A --> S3["Collections and LINQ"]
+    A --> S4["Async, threading, memory"]
+    A --> S5["ASP.NET Core"]
+    A --> S6["EF and data access"]
+    A --> S7["Security"]
+    A --> S8["Architecture"]
+    A --> S9["Testing"]
+```
+
+### Key points
+- **const** is compile-time; **readonly** is set at runtime in a constructor.
+- **Overloading** is compile-time; **overriding** is runtime polymorphism.
+- **String** is immutable; **StringBuilder** is mutable and better in loops.
+- **Deferred execution** means a LINQ query runs when enumerated.
+- **async/await** avoids blocking; **.Result and .Wait()** can deadlock.
+- **Dispose** is deterministic cleanup; **Finalize** runs at GC.
+- **Middleware** handles all requests; **filters** only MVC actions.
+- **AsNoTracking** speeds up read-only EF queries.
+- **JWT** is stateless; **session** is stateful.
+- **Hashing** is one-way; **encryption** is reversible.
+
+### Quick example
+```csharp
+var q = new[] { 1, 2, 3 }.Where(x => x > 1);   // not executed yet
+var list = q.ToList();                          // executes now
+Console.WriteLine(string.Join(",", list));
+// 2,3
+```
+
+> [!TIP]
+> Group your revision by section and practice explaining each pair out loud in under 30 seconds.
+<!-- visual:end -->
 
 ## .NET Complete Interview Guide — All Major Differences (A to Z)
 

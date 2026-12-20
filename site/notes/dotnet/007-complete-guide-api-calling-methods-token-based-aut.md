@@ -1,6 +1,48 @@
 <!-- part: Complete guides -->
 # Complete Guide — API Calling Methods & Token-Based Auth (.NET Core, Angular, Rea (Claude)
-> From your notes · Claude · Claude · updated 30 Jul 2026
+> From your notes · Claude · updated 30 Jul 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A full guide from REST and HTTP basics to calling APIs in .NET, Angular and React, ending with JWT login and authorization. The key idea: the client sends a signed token on each request and the API validates it.
+
+```mermaid
+flowchart LR
+    A["REST and HTTP basics"] --> B["Calling APIs"]
+    B --> B1[".NET HttpClient"]
+    B --> B2["Angular HttpClient"]
+    B --> B3["React fetch or axios"]
+    B --> C["JWT auth"]
+    C --> C1["Login returns token"]
+    C --> C2["Bearer header on calls"]
+    C --> C3["Server validates and authorizes"]
+```
+
+### Key points
+- **REST** uses stateless requests and resource URLs with standard verbs.
+- **Idempotent** verbs: GET, PUT, DELETE, HEAD, OPTIONS. POST is not.
+- **Status codes**: 2xx success, 4xx client error, 5xx server error.
+- **401** means not authenticated; **403** means authenticated but not allowed.
+- **JWT** is a signed token; the server verifies it without storing a session.
+- **Bearer header** carries the token: Authorization: Bearer token.
+- **Interceptors** in Angular and axios attach the token automatically.
+- **Roles and policies** control authorization after authentication succeeds.
+
+### Quick example
+```csharp
+var client = new HttpClient();
+client.DefaultRequestHeaders.Authorization =
+    new AuthenticationHeaderValue("Bearer", token);
+var res = await client.GetAsync("https://api.example.com/orders");
+Console.WriteLine((int)res.StatusCode);
+// 200 with a valid token, 401 without one
+```
+
+> [!TIP]
+> Be ready to explain 401 versus 403 precisely; it is one of the most common API interview questions.
+<!-- visual:end -->
 
 ## Complete Guide — API Calling Methods & Token-Based Auth (.NET Core, Angular, React)
 

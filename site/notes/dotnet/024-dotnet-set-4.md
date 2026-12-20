@@ -2,6 +2,62 @@
 # dotnet set 4
 > From your notes · differences · updated 10 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Twelve difference questions on equality and casting, concurrency, collections, EF Core, security and architecture. Key idea: compile-time vs runtime behavior, and shared state needing thread safety.
+
+```mermaid
+flowchart LR
+    A["Set 4"] --> B["C# mechanics"]
+    A --> C["Concurrency"]
+    A --> D["Collections"]
+    A --> E["EF Core"]
+    A --> F["Security"]
+    A --> G["Architecture"]
+    B --> B1["== vs Equals"]
+    B --> B2["is vs as"]
+    C --> C1["lock vs Mutex"]
+    C --> C2["Sleep vs Task.Delay"]
+    D --> D1["Dictionary vs ConcurrentDictionary"]
+    D --> D2["List vs HashSet"]
+    E --> E1["Add vs Attach"]
+    F --> F1["AuthN vs AuthZ"]
+    F --> F2["JWT vs Cookie"]
+    G --> G1["Tight vs Loose coupling"]
+```
+
+### Key points
+- **== vs Equals**: == is chosen at compile time by static type; Equals is virtual and resolved at runtime.
+- **is vs as**: is returns bool; as returns the cast object or null; prefer pattern matching with is.
+- **lock vs Mutex**: lock is in-process and fast; a named Mutex works across processes.
+- **Thread.Sleep vs Task.Delay**: Sleep blocks the thread; Delay frees it while waiting.
+- **ConcurrentDictionary**: thread-safe with atomic AddOrUpdate; a plain Dictionary is not.
+- **List vs HashSet**: list is ordered with duplicates; HashSet has unique items and O(1) lookup.
+- **Add vs Attach**: Add marks Added (INSERT); Attach marks Unchanged (existing row).
+- **StoreWins vs ClientWins**: StoreWins raises a concurrency exception so users refresh; ClientWins overwrites.
+- **AuthN vs AuthZ**: who you are (401) vs what you may do (403).
+- **JWT vs Cookie**: JWT is stateless and sent in a header; cookies are automatic and need CSRF protection.
+- **Layered vs Vertical Slice**: group by technical role vs group by feature.
+
+### Quick example
+```csharp
+string s1 = "test";
+string s2 = new string("test".ToCharArray());
+object o1 = s1, o2 = s2;
+
+Console.WriteLine(s1 == s2);      // True (string overloads ==)
+Console.WriteLine(o1 == o2);      // False (reference comparison)
+Console.WriteLine(o1.Equals(o2)); // True (runtime override)
+
+if (o1 is string text) Console.WriteLine(text.Length); // 4
+```
+
+> [!TIP]
+> For concurrency answers, name the scope: lock is per process, Mutex is per machine; also mention a lock needs a private readonly object.
+<!-- visual:end -->
+
 Here is the next set of advanced-level "Difference" questions, expanding into Concurrency, Collections, Security, and deeper C# mechanics.
 
 ---

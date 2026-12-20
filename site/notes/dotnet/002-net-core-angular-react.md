@@ -2,6 +2,53 @@
 # .Net Core, angular, React
 > From your notes · API Calling · updated 30 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> This note shows how to call a REST API from ASP.NET Core MVC, Angular and React. In .NET, always use IHttpClientFactory rather than creating HttpClient yourself.
+
+```mermaid
+flowchart LR
+    U["Browser or app"] --> A["Angular HttpClient"]
+    U --> R["React fetch or axios"]
+    U --> M["ASP.NET Core MVC"]
+    M --> F["IHttpClientFactory"]
+    F --> S["Typed service"]
+    A --> API["REST API"]
+    R --> API
+    S --> API
+```
+
+### Key points
+- **IHttpClientFactory** manages handler lifetime and avoids socket exhaustion and stale DNS.
+- **Named or typed clients** set BaseAddress and default headers once in Program.cs.
+- **GetFromJsonAsync** fetches and deserializes JSON in one call.
+- **Service layer** keeps API calling code out of controllers.
+- **Angular** uses HttpClient, which returns Observables.
+- **React** uses fetch or axios, usually inside useEffect or a data library.
+- **Errors** should be handled explicitly, for example with EnsureSuccessStatusCode or catch blocks.
+
+### Quick example
+```csharp
+builder.Services.AddHttpClient("Posts", c =>
+    c.BaseAddress = new Uri("https://jsonplaceholder.typicode.com/"));
+
+public class PostService(IHttpClientFactory factory)
+{
+    public async Task<List<PostDto>> GetAsync()
+    {
+        var client = factory.CreateClient("Posts");
+        return await client.GetFromJsonAsync<List<PostDto>>("posts") ?? new();
+    }
+}
+// Returns the list of posts as PostDto objects
+```
+
+> [!TIP]
+> Never write `new HttpClient()` per request. Interviewers expect you to mention IHttpClientFactory.
+<!-- visual:end -->
+
 Here are modern, practical examples of **calling a REST API** in the technologies you mentioned (as of .NET 8/9/10 era and recent Angular/React versions).
 
 I'll use a fictional **JSONPlaceholder** API for examples:  

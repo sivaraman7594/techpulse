@@ -2,6 +2,60 @@
 # 100 scenario .net webapi
 > From your notes · WebApi · updated 17 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> One hundred Web API scenarios in seven sections: middleware, DI lifetimes, performance and caching, filters and validation, security and versioning, advanced architecture, and testing. Key idea: pick the right pipeline stage for each cross-cutting concern.
+
+```mermaid
+flowchart LR
+    A["Web API scenarios"] --> S1["Middleware and pipeline"]
+    A --> S2["DI and lifecycles"]
+    A --> S3["Performance and caching"]
+    A --> S4["Filters and validation"]
+    A --> S5["Security and versioning"]
+    A --> S6["Architecture and patterns"]
+    A --> S7["Testing and docs"]
+```
+
+```mermaid
+flowchart TD
+    R["Request"] --> M["Middleware"]
+    M --> RT["Routing"]
+    RT --> AU["Auth"]
+    AU --> FI["Filters"]
+    FI --> MB["Model binding and validation"]
+    MB --> AC["Action or endpoint"]
+    AC --> RS["Response"]
+```
+
+### Key points
+- **Audit logging**: enable request buffering, then copy the response stream back.
+- **Global errors**: UseExceptionHandler and ProblemDetails instead of try-catch everywhere.
+- **Pipeline branching**: MapWhen and UseWhen apply logic to selected paths.
+- **DI lifetimes**: avoid captive dependencies such as Scoped inside Singleton.
+- **Caching**: in-memory, distributed, response and output caching by scenario.
+- **Filters**: action, exception and result filters for MVC-level concerns.
+- **Validation**: data annotations or FluentValidation with consistent 400 responses.
+- **Security**: authentication, CORS, rate limiting and versioning.
+- **Testing**: unit tests with mocks, integration tests with WebApplicationFactory.
+
+### Quick example
+```csharp
+app.UseExceptionHandler("/error");
+app.Map("/error", (HttpContext context) =>
+{
+    var ex = context.Features.Get<IExceptionHandlerFeature>()?.Error;
+    return Results.Problem(detail: ex?.Message, statusCode: 500);
+});
+// Any unhandled exception returns a ProblemDetails 500 JSON body
+```
+
+> [!TIP]
+> Order matters: place the exception handler first so it wraps everything, and do not leak raw exception messages in production responses.
+<!-- visual:end -->
+
 Here is a comprehensive collection of 100+ scenario-based questions and answers for **ASP.NET Core Web API**, covering architecture, performance, security, advanced data handling, and real-time implementation details.
 
 ---

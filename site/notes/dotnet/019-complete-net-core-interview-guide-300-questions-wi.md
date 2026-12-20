@@ -1,6 +1,51 @@
 <!-- part: Interview Q&A -->
 # Complete .NET Core Interview Guide: 300+ Questions with Detailed Explanations (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A 300-plus question .NET Core guide in fourteen topic areas plus reference tables. Use the map below to decide which area to revise first.
+
+```mermaid
+flowchart LR
+    G["300+ questions"] --> F["Fundamentals and C#"]
+    G --> W["Web API and middleware"]
+    G --> D["EF Core and DI"]
+    G --> S["Auth and configuration"]
+    G --> T["Testing and performance"]
+    G --> A["Microservices, cloud, scenarios"]
+```
+
+### Key points
+- **.NET Core and .NET 5+** are one unified, cross-platform, open-source line.
+- **Web API** questions cover routing, binding, validation and status codes.
+- **EF Core** covers tracking, loading strategies, migrations and performance.
+- **DI** covers lifetimes and the captive dependency problem.
+- **Middleware order** matters: authentication before authorization.
+- **Auth** covers JWT, policies and role-based access.
+- **Configuration and logging** use appsettings, environments and ILogger.
+- **Microservices** questions cover resilience, messaging and API gateways.
+- **Scenario questions** test trade-offs rather than definitions.
+
+### Quick example
+```csharp
+var app = WebApplication.CreateBuilder(args).Build();
+app.Use(async (ctx, next) =>
+{
+    Console.WriteLine("before");
+    await next();
+    Console.WriteLine("after");
+});
+app.MapGet("/", () => "hi");
+app.Run();
+// Each request prints: before, then after
+```
+
+> [!TIP]
+> For senior scenario questions, state trade-offs and a decision, not just a technology name.
+<!-- visual:end -->
 
 ## Complete .NET Core Interview Guide: 300+ Questions with Detailed Explanations
 

@@ -2,6 +2,61 @@
 # set 2 - Advanced EF Core, Performance, Architecture Patterns, and Azure Integrations.
 > From your notes · .net core scenarios · updated 18 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Scenarios 31 to 60: validation, advanced EF Core, performance tuning, Azure App Configuration and Key Vault, and architecture patterns. Key idea: validate early, query efficiently, and keep configuration and secrets outside code.
+
+```mermaid
+flowchart LR
+    A["Set 2"] --> B["Validation"]
+    A --> C["Advanced EF Core"]
+    A --> D["Performance"]
+    A --> E["App Config and Key Vault"]
+    A --> F["Architecture patterns"]
+    B --> B1["FluentValidation"]
+    B --> B2["ApiController 400"]
+    B --> B3["Custom binder"]
+    B --> B4["ProblemDetails"]
+```
+
+```mermaid
+flowchart TD
+    R["Request"] --> V["Model binding"]
+    V --> VA["Validation"]
+    VA -->|"invalid"| E["400 ProblemDetails"]
+    VA -->|"valid"| S["Service and EF Core"]
+    S --> O["200 OK"]
+```
+
+### Key points
+- **FluentValidation**: rules in a separate AbstractValidator class, registered with AddValidatorsFromAssembly.
+- **ApiController**: returns 400 automatically when the model state is invalid.
+- **Custom model binder**: clean or transform input (for example trimming) before binding.
+- **ProblemDetails**: consistent RFC 7807 error responses.
+- **EF Core advanced**: tracking control, query shaping and efficient loading.
+- **Performance**: AsNoTracking, pagination, caching and avoiding N+1 queries.
+- **Key Vault and App Configuration**: central settings and secrets with managed identity.
+- **Architecture patterns**: separation of concerns through patterns such as repository and CQRS.
+
+### Quick example
+```csharp
+public class ProductValidator : AbstractValidator<Product>
+{
+    public ProductValidator()
+    {
+        RuleFor(p => p.Name).NotEmpty().WithMessage("Name is required");
+        RuleFor(p => p.Price).GreaterThan(0).WithMessage("Price must be positive");
+    }
+}
+// Invalid product -> 400 with errors "Name is required", "Price must be positive"
+```
+
+> [!TIP]
+> Do not run async database checks inside heavy validators without thinking about cost; mention validating at the edge and enforcing constraints in the database too.
+<!-- visual:end -->
+
 Continuing from the previous section, here are detailed scenarios **31 through 60** covering Advanced EF Core, Performance, Architecture Patterns, and Azure Integrations.
 
 ---

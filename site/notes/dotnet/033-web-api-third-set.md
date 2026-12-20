@@ -2,6 +2,59 @@
 # Web api third set
 > From your notes · WebApi · updated 23 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Production-grade Web API topics: Repository with Unit of Work, CQRS, JWT with refresh tokens, ProblemDetails, OpenAPI, performance tips and testing. Key idea: keep controllers thin and push data access and logic into layers.
+
+```mermaid
+flowchart LR
+    C["Controller or endpoint"] --> S["Service or handler"]
+    S --> U["Unit of Work"]
+    U --> R["Repository"]
+    R --> D["DbContext"]
+    D --> DB["Database"]
+```
+
+```mermaid
+flowchart LR
+    A["Web API set 3"] --> A1["Repository and UoW"]
+    A --> A2["CQRS"]
+    A --> A3["JWT and refresh"]
+    A --> A4["ProblemDetails"]
+    A --> A5["OpenAPI"]
+    A --> A6["Performance"]
+    A --> A7["Testing"]
+```
+
+### Key points
+- **Repository**: hides EF Core behind an interface such as IRepository of T.
+- **Unit of Work**: groups repository changes into one SaveChangesAsync call.
+- **CQRS**: commands change state, queries read it, each with its own handler.
+- **JWT plus refresh token**: short-lived access token, rotated refresh token stored server side.
+- **ProblemDetails**: standard RFC 7807 error shape returned by default in modern .NET.
+- **OpenAPI**: built-in generation replaces Swashbuckle as the default.
+- **Performance**: caching, AsNoTracking, pagination and compiled or AOT-friendly endpoints.
+- **Testing**: xUnit unit tests plus WebApplicationFactory integration tests.
+
+### Quick example
+```csharp
+public interface IUnitOfWork : IDisposable
+{
+    ITodoRepository Todos { get; }
+    Task<int> SaveChangesAsync(CancellationToken ct = default);
+}
+
+// In a service
+await _uow.Todos.AddAsync(item);
+await _uow.SaveChangesAsync(); // one commit for all tracked changes
+```
+
+> [!TIP]
+> EF Core's DbContext already implements Unit of Work and repositories; be ready to justify the extra abstraction instead of adopting it by habit.
+<!-- visual:end -->
+
 Here are **even more detailed, production-grade aspects** of building a **Web API in ASP.NET Core** (focusing on .NET 9 / .NET 10 patterns as of 2026). I'll build directly on the previous Todo API example and cover advanced topics that are frequently asked in interviews, used in enterprise projects, and highlighted in recent best practices (2025–2026).
 
 Topics covered in depth:

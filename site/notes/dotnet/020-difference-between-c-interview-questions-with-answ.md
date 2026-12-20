@@ -2,6 +2,61 @@
 # difference between” C# interview questions with answer (Qwen)
 > From your notes · differences · Qwen · updated 7 Aug 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> 33 "difference between" C# interview questions with answers: ten LINQ pairs (First/Single, IEnumerable/IQueryable, deferred execution), ten language pairs (var/dynamic, ref/out, abstract/interface, override/new), collections, Task/Thread, Dispose/Finalizer and throw/throw ex. The key idea is knowing the exact behavior that separates each pair.
+
+```mermaid
+flowchart LR
+    Q["C# differences"] --> L["LINQ"]
+    Q --> C["Language"]
+    Q --> K["Collections"]
+    Q --> A["Async"]
+    Q --> R["Resources and errors"]
+    L --> L1["First vs Single"]
+    L --> L2["IEnumerable vs IQueryable"]
+    L --> L3["Deferred vs immediate"]
+    C --> C1["const vs readonly"]
+    C --> C2["abstract vs interface"]
+    C --> C3["override vs new"]
+    K --> K1["Array vs List"]
+    K --> K2["HashSet vs List"]
+    A --> A1["Task vs Thread"]
+    A --> A2["async void vs Task"]
+    R --> R1["Dispose vs Finalizer"]
+    R --> R2["throw vs throw ex"]
+```
+
+### Key points
+- **First vs Single**: First returns the first match; Single throws if there is not exactly one. OrDefault variants return default on empty.
+- **Cast vs OfType**: Cast throws on a bad item; OfType skips items of other types.
+- **Select vs SelectMany**: SelectMany flattens nested collections into one sequence.
+- **IEnumerable vs IQueryable**: IEnumerable filters in memory; IQueryable lets the provider translate to SQL.
+- **Deferred execution**: a query runs when enumerated; ToList, ToArray and Count run it immediately.
+- **const vs readonly**: const is compile-time; readonly can be set in a constructor.
+- **ref vs out**: ref must be initialized before the call; out must be assigned inside the method.
+- **override vs new**: override is polymorphic; new hides the base member, so a Base reference calls Base.
+- **Abstract class vs interface**: abstract class holds state and constructors; a class can implement many interfaces.
+- **Dispose vs Finalizer**: Dispose is deterministic; the finalizer runs at GC time. Use `throw;` not `throw ex;` to keep the stack trace.
+
+### Quick example
+```csharp
+var numbers = new List<int> { 1, 2, 3 };
+var lazy = numbers.Where(x => x > 1);            // deferred
+var snapshot = numbers.Where(x => x > 1).ToList(); // immediate
+numbers.Add(4);
+Console.WriteLine(string.Join(",", lazy));       // 2,3,4
+Console.WriteLine(string.Join(",", snapshot));   // 2,3
+Console.WriteLine(numbers.FirstOrDefault(x => x > 10)); // 0
+// numbers.Single(x => x > 1) would throw InvalidOperationException
+```
+
+> [!TIP]
+> Quote the exact behavior for empty and multiple results (First vs Single) and when a query actually executes; that detail separates strong LINQ answers.
+<!-- visual:end -->
+
 Sure — here are common **“difference between” C# interview questions with answers**, especially useful if you are preparing for C# / .NET interviews.
 
 ---

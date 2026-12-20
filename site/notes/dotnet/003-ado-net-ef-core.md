@@ -2,6 +2,51 @@
 # ADO.net & EF Core
 > From your notes · EF & ADO · updated 5 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> ADO.NET is the raw, fastest data access layer; EF Core and Dapper are built on top of it. Choose by trade-off: control and speed versus productivity.
+
+```mermaid
+flowchart TD
+    APP["Application code"] --> EF["EF Core (full ORM)"]
+    APP --> DP["Dapper (micro ORM)"]
+    APP --> ADO["ADO.NET (raw)"]
+    EF --> ADO
+    DP --> ADO
+    ADO --> DRV["Database driver"]
+    DRV --> DB["SQL Server"]
+```
+
+### Key points
+- **ADO.NET** gives maximum control and speed but needs manual mapping and more code.
+- **Parameters** (not string concatenation) prevent SQL injection in every layer.
+- **EF Core** maps entities to tables, tracks changes and generates SQL from LINQ.
+- **Change tracking** has a cost; use AsNoTracking for read-only queries.
+- **Dapper** maps query results to objects with little overhead.
+- **Migrations** in EF Core version the database schema alongside code.
+- **Hybrid approach** is common: EF Core for CRUD, raw SQL or Dapper for hot paths.
+
+### Quick example
+```csharp
+// ADO.NET with a parameter
+using var conn = new SqlConnection(cs);
+using var cmd = new SqlCommand("SELECT Email FROM Users WHERE Id = @Id", conn);
+cmd.Parameters.AddWithValue("@Id", 5);
+await conn.OpenAsync();
+var email = (string?)await cmd.ExecuteScalarAsync();
+
+// EF Core equivalent
+var email2 = await db.Users.AsNoTracking()
+    .Where(u => u.Id == 5).Select(u => u.Email).FirstOrDefaultAsync();
+// Both return the same email
+```
+
+> [!TIP]
+> Do not say one tool is always better. Explain the trade-off and name a scenario for each.
+<!-- visual:end -->
+
 Hello. As a Senior Software Architect, I often see developers treat data access as an afterthought. However, the choice between **ADO.NET**, **Entity Framework Core (EF Core)**, and other ORMs is a critical architectural decision that impacts performance, maintainability, and scalability.
 
 Here is a comprehensive breakdown of the .NET data access landscape, explained with real-world architectural context.

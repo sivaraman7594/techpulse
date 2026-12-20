@@ -2,6 +2,60 @@
 # Interview mix: second set
 > From your notes · Welcome! · updated 3 Feb 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Eight full-stack interview questions: DI lifetimes, MVC filters, React memoization, SQL self-join, Kestrel vs IIS, EF Core concurrency and controlled components. Key idea: match each tool to its lifetime or scope.
+
+```mermaid
+flowchart LR
+    A["Interview mix 2"] --> B["ASP.NET Core"]
+    A --> C["React"]
+    A --> D["Data"]
+    B --> B1["DI lifetimes"]
+    B --> B2["Filters order"]
+    B --> B3["Kestrel vs IIS"]
+    C --> C1["useMemo vs useCallback"]
+    C --> C2["React.memo"]
+    C --> C3["Controlled inputs"]
+    D --> D1["SQL self-join"]
+    D --> D2["EF concurrency"]
+```
+
+```mermaid
+flowchart LR
+    R["Request"] --> F1["Authorization"]
+    F1 --> F2["Resource"]
+    F2 --> F3["Action"]
+    F3 --> F4["Result"]
+    F3 -.-> F5["Exception"]
+```
+
+### Key points
+- **Transient/Scoped/Singleton**: new each time / per request / per app; DbContext is Scoped.
+- **Filter order**: Authorization, Resource, Action, Result, with Exception filters handling failures.
+- **useMemo**: caches a computed value; **useCallback** caches a function reference.
+- **React.memo**: shallow-compares props and skips re-render; pair it with useCallback for handlers.
+- **Self-join**: join Employee to itself on ManagerId and compare salaries.
+- **Kestrel**: the cross-platform default server; IIS is a Windows reverse proxy option.
+- **Optimistic concurrency**: a concurrency token (such as rowversion) makes a conflicting save throw DbUpdateConcurrencyException.
+- **Controlled vs uncontrolled**: state-driven value and onChange vs DOM-owned value read through a ref.
+
+### Quick example
+```sql
+-- Employees earning more than their manager
+SELECT e.Name AS Employee
+FROM Employee e
+INNER JOIN Employee m ON e.ManagerId = m.Id
+WHERE e.Salary > m.Salary;
+-- Result: one row per employee above their manager's salary
+```
+
+> [!TIP]
+> Mention the captive dependency rule: a Singleton must never hold a Scoped service such as DbContext.
+<!-- visual:end -->
+
 Here’s another set of **important interview-style questions and answers** covering **ASP.NET Core**, **MVC**, **React**, **SQL Server**, and related concepts (similar to what we’ve discussed before). These are commonly asked in .NET full-stack developer interviews in 2025–2026, especially for roles involving backend APIs + React frontend.
 
 I’ve formatted them as concise Q&A pairs with explanations, code snippets where helpful, and best-practice notes.

@@ -2,6 +2,54 @@
 # Interview mix: third set
 > From your notes · Welcome! · updated 3 Feb 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Fifty rapid-fire questions in four groups: ASP.NET Core, React, EF Core and SQL Server. Key idea: short, precise one-line answers with a code hint for each.
+
+```mermaid
+flowchart LR
+    A["Interview mix 3"] --> B["ASP.NET Core 1-15"]
+    A --> C["React 16-30"]
+    A --> D["EF Core 31-40"]
+    A --> E["SQL Server 41-50"]
+    B --> B1["Pipeline and Minimal APIs"]
+    B --> B2["Options and health checks"]
+    B --> B3["gRPC SignalR Blazor"]
+    C --> C1["Hooks and effects"]
+    C --> C2["Suspense and portals"]
+    C --> C3["Routing and forms"]
+    D --> D1["Tracking and DbContext"]
+    D --> D2["Soft delete"]
+```
+
+### Key points
+- **Request pipeline**: middleware order matters, for example exception handler, static files, routing, auth, endpoints.
+- **Minimal APIs**: MapGet and MapPost endpoints without controllers.
+- **IOptions family**: IOptions is fixed at startup, Snapshot is per request, Monitor reloads live.
+- **Rate limiting and output caching**: built-in middleware since .NET 7.
+- **Health checks**: AddHealthChecks plus MapHealthChecks for probes.
+- **useEffect cleanup**: return a function to clear timers or subscriptions.
+- **useState vs useReducer**: simple state vs complex transitions.
+- **Suspense with lazy**: code-split components with a fallback.
+- **DbContext**: Scoped per request; use AsNoTracking for read-only queries.
+- **Soft delete**: IsDeleted column plus a global query filter.
+
+### Quick example
+```csharp
+var app = WebApplication.CreateBuilder(args).Build();
+app.MapGet("/weather", () => new[] { "sunny", "rainy" });
+app.MapPost("/users", (User user) => Results.Created($"/users/{user.Id}", user));
+app.MapHealthChecks("/health");
+app.Run();
+// GET /weather -> ["sunny","rainy"]
+```
+
+> [!TIP]
+> For quick-fire rounds, answer in one sentence, then offer a detail such as the lifetime or pitfall; do not ramble.
+<!-- visual:end -->
+
 Here’s **another fresh set of 50 important interview-style questions and answers** focused on **ASP.NET Core**, **React**, **Entity Framework Core**, **SQL Server**, and related full-stack .NET topics. These are commonly asked in 2025–2026 interviews for mid-to-senior roles (backend, full-stack, .NET + React positions).
 
 I've kept them concise, practical, and with code snippets where useful. Topics are mixed to simulate real interview flow.

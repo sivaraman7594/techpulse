@@ -2,6 +2,45 @@
 # ajax
 > From your notes · API Calling · updated 30 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> AJAX lets a page talk to the server without a full reload. In MVC you can use jQuery $.ajax, jQuery shortcuts, native Fetch or Axios; Fetch is the modern default.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant J as JS (ajax or fetch)
+    participant C as MVC Controller
+    B->>J: User clicks button
+    J->>C: Async HTTP request
+    C-->>J: JSON or partial view
+    J-->>B: Update part of the DOM
+```
+
+### Key points
+- **$.ajax** is the most flexible jQuery option and common in legacy projects.
+- **$.get and $.post** are shorthand wrappers over $.ajax.
+- **Fetch API** is built into browsers and needs no library.
+- **Axios** is a Promise-based library with automatic JSON handling.
+- **JSON body** needs [FromBody] on the action parameter.
+- **Fetch quirk** does not reject on HTTP 404 or 500; check response.ok.
+- **Anti-forgery token** must be sent with POST requests in MVC.
+
+### Quick example
+```javascript
+const res = await fetch('/Home/GetProducts');
+if (!res.ok) throw new Error('HTTP ' + res.status);
+const products = await res.json();
+console.log(products.length);
+// logs the number of products returned
+```
+
+> [!TIP]
+> Remember that fetch only rejects on network failure. Always check response.ok.
+<!-- visual:end -->
+
 Here are the **main modern ways to make AJAX calls** in **ASP.NET MVC / ASP.NET Core MVC** applications (2025–2026 style), with full details, pros/cons, and practical code examples.
 
 We’ll cover four popular approaches used today:

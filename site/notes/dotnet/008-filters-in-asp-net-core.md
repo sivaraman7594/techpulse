@@ -2,6 +2,52 @@
 # Filters in ASP.NET Core
 > From your notes · filters in .net core · updated 10 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Filters run code at fixed stages of the MVC and Web API pipeline, to handle cross-cutting concerns like logging, security and caching without cluttering action code.
+
+```mermaid
+flowchart TD
+    R["Request"] --> A["Authorization filter"]
+    A --> RS["Resource filter"]
+    RS --> MB["Model binding"]
+    MB --> AF["Action filter"]
+    AF --> ACT["Controller action"]
+    ACT --> RF["Result filter"]
+    RF --> RES["Response"]
+    ACT -.->|"on error"| EF["Exception filter"]
+    EF --> RF
+```
+
+### Key points
+- **Authorization filters** run first and decide whether the request may continue.
+- **Resource filters** wrap model binding and are good for caching.
+- **Action filters** run before and after the action method.
+- **Exception filters** handle unhandled exceptions from actions and filters.
+- **Result filters** run before and after the result executes.
+- **Registration** can be per action, per controller or global.
+- **Dependency injection** works with ServiceFilter and TypeFilter.
+- **Filters versus middleware**: filters only see MVC context; middleware sees every request.
+
+### Quick example
+```csharp
+public class LogFilter : IActionFilter
+{
+    public void OnActionExecuting(ActionExecutingContext c) =>
+        Console.WriteLine("Before " + c.ActionDescriptor.DisplayName);
+    public void OnActionExecuted(ActionExecutedContext c) =>
+        Console.WriteLine("After");
+}
+// builder.Services.AddControllers(o => o.Filters.Add<LogFilter>());
+// Output per request: Before ...  then  After
+```
+
+> [!TIP]
+> Know the pipeline order and the difference between filters and middleware; interviewers often ask both together.
+<!-- visual:end -->
+
 Here is a comprehensive guide to **.NET Core Filters**. Think of this as sitting down for a coffee while I explain the "behind-the-scenes" machinery of how .NET handles web requests.
 
 ---

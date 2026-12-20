@@ -2,6 +2,62 @@
 # Webapi fifth set
 > From your notes · WebApi · updated 23 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> The newest Web API features from .NET 9 and 10: native OpenAPI, HybridCache, output caching, MapStaticAssets, Server-Sent Events and passkeys. Key idea: prefer the built-in features over older third-party setups.
+
+```mermaid
+flowchart LR
+    A["Fifth set"] --> B["Docs and API"]
+    A --> C["Caching"]
+    A --> D["Delivery"]
+    A --> E["Security"]
+    B --> B1["Native OpenAPI"]
+    C --> C1["HybridCache"]
+    C --> C2["Output caching"]
+    D --> D1["MapStaticAssets"]
+    D --> D2["Server-Sent Events"]
+    E --> E1["Passkeys WebAuthn"]
+```
+
+```mermaid
+flowchart TD
+    R["Request"] --> L1["L1 memory cache"]
+    L1 -->|"miss"| L2["L2 Redis"]
+    L2 -->|"miss"| F["Factory loads from DB"]
+    F --> L2
+    L2 --> L1
+    L1 --> O["Response"]
+```
+
+### Key points
+- **Native OpenAPI**: AddOpenApi and MapOpenApi replace bundled Swashbuckle.
+- **HybridCache**: combines in-memory and distributed layers with stampede protection.
+- **Output caching**: caches whole responses with policies and tags.
+- **MapStaticAssets**: optimized, fingerprinted static file delivery.
+- **Server-Sent Events**: one-way streaming from Minimal APIs.
+- **Passkeys**: passwordless sign-in through WebAuthn support in Identity.
+- **Scalar UI**: modern alternative to Swagger UI for the OpenAPI document.
+
+### Quick example
+```csharp
+builder.Services.AddOpenApi();
+builder.Services.AddHybridCache();
+
+app.MapOpenApi(); // serves /openapi/v1.json
+
+app.MapGet("/products/{id}", async (int id, HybridCache cache, AppDb db, CancellationToken ct) =>
+    await cache.GetOrCreateAsync($"product:{id}",
+        async token => await db.Products.FindAsync(new object[] { id }, token), cancellationToken: ct));
+// First call hits the DB; later calls are served from cache
+```
+
+> [!TIP]
+> Explain why HybridCache beats hand-rolled memory plus Redis: it prevents cache stampedes where many requests rebuild the same entry.
+<!-- visual:end -->
+
 Here are the **remaining major topics** in modern **ASP.NET Core Web API development** (2025–2026 era, .NET 9 / .NET 10 focus) that we haven't deeply covered yet.
 
 I'll explain each one with:

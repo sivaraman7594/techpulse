@@ -2,6 +2,54 @@
 # JWT vs Cookies in-depth
 > From your notes · Token · updated 10 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Cookies are stateful (the server stores a session and the browser sends the ID automatically). JWTs are stateless (the server stores nothing and verifies a signed token). Pick based on scalability, revocation and client type.
+
+```mermaid
+flowchart LR
+    subgraph CK["Cookie auth (stateful)"]
+        C1["Login"] --> C2["Server creates session"]
+        C2 --> C3["Set-Cookie session id"]
+        C3 --> C4["Browser auto-sends cookie"]
+        C4 --> C5["Server looks up session"]
+    end
+    subgraph JW["JWT auth (stateless)"]
+        J1["Login"] --> J2["Server signs token"]
+        J2 --> J3["Client stores token"]
+        J3 --> J4["Bearer header on calls"]
+        J4 --> J5["Server verifies signature"]
+    end
+```
+
+### Key points
+- **Cookie** auth stores session state on the server, so revocation is instant.
+- **JWT** auth keeps no server state, which scales well across servers and microservices.
+- **Cookie risk** is CSRF; use SameSite and anti-forgery tokens.
+- **JWT risk** is theft via XSS if stored in localStorage; revocation is hard.
+- **HttpOnly** cookies cannot be read by JavaScript.
+- **Short expiry plus refresh tokens** limit the damage of a stolen JWT.
+- **Best fit**: cookies for server-rendered web apps, JWT for APIs, mobile and SPAs.
+
+### Quick example
+```csharp
+// Cookie scheme
+builder.Services.AddAuthentication("Cookies").AddCookie(o =>
+{
+    o.Cookie.HttpOnly = true;
+    o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+});
+// JWT scheme
+builder.Services.AddAuthentication("Bearer").AddJwtBearer();
+// Cookie: browser sends it automatically. JWT: client sets the header.
+```
+
+> [!TIP]
+> Avoid saying one is more secure. Say each has different threats (CSRF versus XSS) and different mitigations.
+<!-- visual:end -->
+
 This is a comprehensive guide to understanding **Cookie Authentication** vs. **JWT (JSON Web Token) Authentication**. This is a critical architectural decision that affects scalability, security, and mobile compatibility.
 
 ---

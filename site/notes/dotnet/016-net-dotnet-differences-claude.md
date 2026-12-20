@@ -1,6 +1,50 @@
 <!-- part: Interview Q&A -->
 # .net - Dotnet differences (Claude)
-> From your notes · Claude · Claude · updated 4 Aug 2026
+> From your notes · Claude · updated 4 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Twenty classic ".X vs .Y" .NET interview differences, from stateless vs stateful to DI lifetimes. The strongest answers state the difference and give a one-line use case.
+
+```mermaid
+flowchart LR
+    M["Differences"] --> L["Language"]
+    M --> R["Runtime and async"]
+    M --> W["Web and data"]
+    L --> L1["Value vs reference type"]
+    L --> L2["Abstract class vs interface"]
+    L --> L3["Struct vs class"]
+    L --> L4["ref vs out vs in"]
+    R --> R1["Task vs Thread"]
+    R --> R2["Boxing vs unboxing"]
+    W --> W1["IEnumerable vs IQueryable"]
+    W --> W2["Transient vs Scoped vs Singleton"]
+    W --> W3["AuthN vs AuthZ"]
+```
+
+### Key points
+- **Stateless** servers keep no client data between requests, which scales easily.
+- **Value types** live inline or on the stack; **reference types** live on the heap.
+- **Abstract class** shares code and state; **interface** defines a contract.
+- **IEnumerable** filters in memory; **IQueryable** translates to SQL.
+- **Task and async/await** are preferred over raw threads.
+- **throw** preserves the stack trace; **throw ex** resets it.
+- **Transient** is new each time, **Scoped** per request, **Singleton** once.
+- **Authentication** proves who you are; **authorization** decides what you may do.
+
+### Quick example
+```csharp
+builder.Services.AddTransient<IA, A>();   // new instance every injection
+builder.Services.AddScoped<IB, B>();      // one per HTTP request
+builder.Services.AddSingleton<IC, C>();   // one for the app lifetime
+// Never inject a Scoped service into a Singleton
+```
+
+> [!TIP]
+> Always add "when would I use it" after the definition; that turns a memorized answer into an experienced one.
+<!-- visual:end -->
 
 ## .NET Interview Preparation — Key Concepts & Differences
 

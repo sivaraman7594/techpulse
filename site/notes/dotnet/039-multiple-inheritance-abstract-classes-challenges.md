@@ -2,6 +2,78 @@
 # Multiple Inheritance, Abstract Classes, Challenges
 > From your notes · OOPS · updated 5 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Why C# forbids multiple class inheritance (the Diamond Problem: ambiguity and duplicated state) and how a Multi-Function Printer is modeled with one abstract Device base plus IPrinter, IScanner and IFax interfaces. Advanced challenges are covered too: interface name collisions (explicit implementation) and code reuse (composition over inheritance).
+
+```mermaid
+classDiagram
+    class Device {
+        +string SerialNumber
+        +PowerOn()
+        +Initialize()
+    }
+    class IPrinter {
+        <<interface>>
+        +Print(content)
+    }
+    class IScanner {
+        <<interface>>
+        +Scan()
+    }
+    class IFax {
+        <<interface>>
+        +SendFax(number)
+    }
+    class MultiFunctionDevice
+    Device <|-- MultiFunctionDevice
+    IPrinter <|.. MultiFunctionDevice
+    IScanner <|.. MultiFunctionDevice
+    IFax <|.. MultiFunctionDevice
+```
+
+```mermaid
+flowchart TD
+    D["Device"] --> C["Camera"]
+    D --> P["Phone"]
+    C --> S["SmartPhone"]
+    P --> S
+    S -.-> Q["Which TurnOn? Two SerialNumbers?"]
+```
+
+### Key points
+- **Diamond problem**: SmartPhone inheriting Camera and Phone (both from Device) is ambiguous for TurnOn and duplicates SerialNumber.
+- **C# rule**: one base class, many interfaces, so there is no state ambiguity.
+- **Abstract base**: Device holds shared state and logic (SerialNumber, PowerOn) with an abstract Initialize.
+- **Interfaces**: IPrinter, IScanner and IFax describe capabilities; MultiFunctionDevice combines them and future combos just pick the ones they need.
+- **Name collision**: if IPrinter and IScanner both declare `Process()`, use explicit interface implementation (`void IPrinter.Process()`) and call through the interface type.
+- **Code reuse**: avoid copy-pasting Print into five machines; inject a LaserPrintEngine (composition over inheritance) and delegate to it.
+- **Template Method**: put the algorithm skeleton in an abstract base and override only the varying steps.
+- **Decoupling**: depend on interfaces like IDataRepository so you can swap in mocks for testing.
+
+### Quick example
+```csharp
+public interface IPrinter { void Process(); }
+public interface IScanner { void Process(); }
+
+public class SmartDevice : IPrinter, IScanner
+{
+    public void Process() => Console.WriteLine("Default processing");
+    void IPrinter.Process() => Console.WriteLine("Print job");
+    void IScanner.Process() => Console.WriteLine("Scan job");
+}
+// var d = new SmartDevice();
+// d.Process();             // Default processing
+// ((IPrinter)d).Process(); // Print job
+// ((IScanner)d).Process(); // Scan job
+```
+
+> [!TIP]
+> When asked about multiple inheritance, name the diamond problem first, then explain interfaces for capabilities, explicit implementation for collisions and composition for reuse.
+<!-- visual:end -->
+
 As a Senior Architect, I frequently encounter systems where the incorrect use of inheritance leads to "spaghetti code" or rigid architectures that cannot scale.
 
 To explain **Multiple Inheritance**, **Abstract Classes**, **Interfaces**, and the associated **Challenges**, let's look at the most famous architectural problem: **The Diamond Problem**.

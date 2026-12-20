@@ -2,6 +2,43 @@
 # ASP.NET vs Core vs MVC, DI and SQL answers (2026)
 > From your notes · Welcome! · updated 3 Feb 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Answers to a mixed interview set: ASP.NET vs Core vs MVC, dependency injection, SQL salary queries, SQL Server indexing, React fetch and memo, and ASP.NET Core middleware.
+
+```mermaid
+flowchart LR
+    N["Mixed set"] --> A["ASP.NET vs Core vs MVC"]
+    N --> B["Dependency injection"]
+    N --> C["SQL queries and indexing"]
+    N --> D["React fetch and memo"]
+    N --> E["Middleware pipeline"]
+```
+
+### Key points
+- **ASP.NET Core** is the modern, cross-platform, open-source rewrite and the default for new work.
+- **Classic ASP.NET and MVC 5** get security fixes only.
+- **Built-in DI** registers services with Transient, Scoped or Singleton lifetimes.
+- **Second highest salary** can use OFFSET FETCH, DENSE_RANK or a subquery.
+- **Index** speeds reads but slows writes and uses space.
+- **React.memo** skips re-rendering when props are unchanged; pair with useCallback.
+- **Middleware** forms a request pipeline where order matters.
+
+### Quick example
+```sql
+SELECT DISTINCT Salary
+FROM emp
+ORDER BY Salary DESC
+OFFSET 1 ROW FETCH NEXT 1 ROW ONLY;
+-- Returns the second highest distinct salary
+```
+
+> [!TIP]
+> For nth-highest salary, mention DENSE_RANK so ties are handled correctly.
+<!-- visual:end -->
+
 Here’s a clear, structured answer to all your questions (updated for 2026 context).
 
 ### 1. Difference between ASP.NET, ASP.NET Core, and ASP.NET MVC

@@ -2,6 +2,52 @@
 # Azure AD + GAD
 > From your notes · Token · updated 12 Feb 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Microsoft Entra ID (formerly Azure AD) issues JWT tokens over OAuth 2.0 and OpenID Connect. Access tokens authorize API calls, ID tokens prove who signed in, and refresh tokens get new ones.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant App as Client app
+    participant E as Entra ID
+    participant API as Protected API
+    U->>App: Sign in
+    App->>E: Authorization code request
+    E-->>App: Code
+    App->>E: Exchange code
+    E-->>App: ID, access and refresh tokens
+    App->>API: Bearer access token
+    API-->>App: Protected data
+```
+
+### Key points
+- **Access token** authorizes calls to an API; short-lived, and the client should treat it as opaque.
+- **ID token** tells the client who the user is (authentication, OIDC).
+- **Refresh token** obtains new access tokens without another sign-in.
+- **JWT structure** has header, payload and signature, signed with RS256.
+- **aud and iss** claims identify the intended API and the token issuer.
+- **scp and roles** claims carry delegated scopes and app roles.
+- **Authorization Code flow** is used for interactive apps; client credentials for daemons.
+- **Validation** checks signature, issuer, audience and expiry, for example with Microsoft.Identity.Web.
+
+### Quick example
+```csharp
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddMicrosoftIdentityWebApi(builder.Configuration.GetSection("AzureAd"));
+
+[Authorize]
+[HttpGet("me")]
+public IActionResult Me() => Ok(User.FindFirst("oid")?.Value);
+// Returns the caller's object ID when a valid token is sent
+```
+
+> [!TIP]
+> Never parse or rely on access tokens in the client. Only the API that is the audience should validate them.
+<!-- visual:end -->
+
 ### Azure AD (Microsoft Entra ID) Tokens: Comprehensive Overview
 
 Azure Active Directory (Azure AD), now rebranded as Microsoft Entra ID, is Microsoft's cloud-based identity and access management service. It provides authentication and authorization for applications, APIs, and users across cloud, hybrid, and on-premises environments. Tokens are central to this system, serving as secure, self-contained credentials that prove identity and grant access without repeated logins. They follow standards like OAuth 2.0 and OpenID Connect (OIDC), and are typically JSON Web Tokens (JWTs) containing claims (key-value pairs asserting user or app details).
@@ -9,9 +55,7 @@ Azure Active Directory (Azure AD), now rebranded as Microsoft Entra ID, is Micro
 Tokens enable scenarios like single sign-on (SSO), API security, and delegated access. There are three main types: access tokens (for authorization), ID tokens (for authentication), and refresh tokens (for token renewal). I'll cover each in depth, including structure, claims, acquisition, validation, security, and .NET integration with code samples. Note: While Azure AD is now Entra ID, documentation and APIs often still use "Azure AD" for compatibility.
 
 #### 1. Access Tokens
-Access tokens authorize a client (e.g., a web app or mobile app) to access protected resources like Microsoft Graph API or custom APIs on behalf of a user. They are short-lived (typically 60-90 minutes) to minimize risk if compromised. Access tokens are opaque to the client—treat them as black boxes and never parse them client-side.<grok:render card_id="2cd999" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">0</argument>
-</grok:render>
+Access tokens authorize a client (e.g., a web app or mobile app) to access protected resources like Microsoft Graph API or custom APIs on behalf of a user. They are short-lived (typically 60-90 minutes) to minimize risk if compromised. Access tokens are opaque to the client—treat them as black boxes and never parse them client-side.
 
 ##### Structure
 Access tokens are JWTs with three base64-encoded parts separated by dots: **Header** (algorithm and metadata), **Payload** (claims), and **Signature** (for integrity verification).
@@ -35,9 +79,7 @@ Claims are assertions about the token subject. Common ones include:
 - User info: `name`, `email`, `oid` (object ID).
 - v2.0-specific: `azp` (authorized party, client ID).
 
-Full claims vary by version; v2.0 omits some user profile claims for privacy.<grok:render card_id="17ffa3" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">2</argument>
-</grok:render>
+Full claims vary by version; v2.0 omits some user profile claims for privacy.
 
 ##### Acquiring Access Tokens
 Use OAuth 2.0 flows via endpoints like `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token`. Common flows:
@@ -70,9 +112,7 @@ In .NET, use `Microsoft.Identity.Web` for automatic validation.
 - Use CAE (Continuous Access Evaluation) for longer-lived tokens (up to 28 hours) in compliant scenarios.
 
 #### 2. ID Tokens
-ID tokens prove successful authentication and provide user profile info. They are sent in OIDC flows (e.g., alongside access tokens in hybrid flows). Unlike access tokens, they are for clients to consume directly.<grok:render card_id="e7c81c" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">1</argument>
-</grok:render>
+ID tokens prove successful authentication and provide user profile info. They are sent in OIDC flows (e.g., alongside access tokens in hybrid flows). Unlike access tokens, they are for clients to consume directly.
 
 ##### Structure
 JWT format, similar to access tokens. Versions: v1.0 and v2.0.
@@ -98,9 +138,7 @@ Requested via `/authorize` endpoint with `scope=openid`. Used for:
 Validation: Confidential clients (e.g., web servers) must validate; public clients (e.g., SPAs) should not.
 
 #### 3. Refresh Tokens
-Refresh tokens are long-lived (up to 90 days, but revocable) and used to obtain new access/ID tokens without re-authentication. They are encrypted and bound to the client/user.<grok:render card_id="33e615" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">1</argument>
-</grok:render>
+Refresh tokens are long-lived (up to 90 days, but revocable) and used to obtain new access/ID tokens without re-authentication. They are encrypted and bound to the client/user.
 
 ##### How They Work
 - Issued with access tokens in flows like auth code.
@@ -221,25 +259,17 @@ handler.ValidateToken("your-token", validationParameters, out var validatedToken
 For refresh tokens: Use the library to handle renewal silently.
 
 #### Global AD: Understanding "Global AD" in Azure Context
-Based on common terminology, "Global AD" likely refers to the **Global Administrator** role in Azure AD (Entra ID), a high-privilege built-in role for managing directory-wide features. This differs from on-premises Active Directory (AD DS), which Azure AD can hybrid-sync with via Microsoft Entra Connect.<grok:render card_id="bfebd1" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">10</argument>
-</grok:render>
+Based on common terminology, "Global AD" likely refers to the **Global Administrator** role in Azure AD (Entra ID), a high-privilege built-in role for managing directory-wide features. This differs from on-premises Active Directory (AD DS), which Azure AD can hybrid-sync with via Microsoft Entra Connect.
 
 ##### Global Administrator Role
-- **Permissions**: Full access to Entra ID admin features, including user/group management, app registrations, role assignments, and services like Microsoft 365, Exchange, SharePoint. Global Admins can elevate to manage Azure resources (e.g., via User Access Administrator).<grok:render card_id="1fc5cb" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">10</argument>
-</grok:render>
+- **Permissions**: Full access to Entra ID admin features, including user/group management, app registrations, role assignments, and services like Microsoft 365, Exchange, SharePoint. Global Admins can elevate to manage Azure resources (e.g., via User Access Administrator).
 - **vs. Owner Role**: Owner is an Azure RBAC role for resource management (e.g., VMs, storage). Global Admin is directory-level and can impact tokens by managing apps that issue/validate them.
 - **Best Practices**: Limit to 2-5 users; use separate admin accounts (not daily ones) to avoid compromise. Enable PIM (Privileged Identity Management) for just-in-time access.
 - **Relation to Tokens**: Global Admins can register apps (which get client IDs for token flows), configure consents, and revoke tokens/sessions. They don't directly handle token issuance but control the ecosystem.
 
 If "Global AD" means hybrid integration with on-premises AD:
-- Use **Microsoft Entra Connect** to sync users/groups/passwords between on-premises AD and Entra ID. This enables seamless token-based auth across environments (e.g., SSO to cloud apps using on-prem credentials).<grok:render card_id="1b86c5" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">11</argument>
-</grok:render>
+- Use **Microsoft Entra Connect** to sync users/groups/passwords between on-premises AD and Entra ID. This enables seamless token-based auth across environments (e.g., SSO to cloud apps using on-prem credentials).
 - Features: Password hash sync, pass-through auth, federation (e.g., with AD FS).
-- Global Nature: Entra ID is inherently global, replicated across 30+ datacenters for high availability.<grok:render card_id="cde90a" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">12</argument>
-</grok:render>
+- Global Nature: Entra ID is inherently global, replicated across 30+ datacenters for high availability.
 
 For troubleshooting: Use tools like jwt.ms to decode tokens (non-validating). If you meant something else by "global AD" (e.g., Azure AD B2C for global consumers), provide more details!

@@ -2,6 +2,79 @@
 # OOPS scenario-based approach
 > From your notes · OOPS · updated 5 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A scenario-based answer to four OOP distinctions (abstract class vs interface, overloading vs overriding) using a Smart Home Automation Hub with SmartLight and SecurityCamera devices and a DeviceManager. The key idea is to explain intent: abstract class for identity and shared state, interfaces for optional capabilities, overriding for runtime behavior, overloading for a friendly API.
+
+```mermaid
+classDiagram
+    class SmartDevice {
+        <<abstract>>
+        +int Id
+        +string Name
+        +Connect()
+        +TurnOn()
+        +Alert()
+    }
+    class IVoiceControllable {
+        <<interface>>
+        +HandleVoiceCommand(command)
+    }
+    class ISchedulable {
+        <<interface>>
+        +SetSchedule(start, end)
+    }
+    class SmartLight
+    class SecurityCamera
+    class DeviceManager {
+        +ConfigureDevice(device)
+        +ConfigureDevice(device, name)
+        +ConfigureDevice(device, settings)
+    }
+    SmartDevice <|-- SmartLight
+    SmartDevice <|-- SecurityCamera
+    ISchedulable <|.. SmartLight
+    IVoiceControllable <|.. SecurityCamera
+    DeviceManager ..> SmartDevice
+```
+
+### Key points
+- **Abstract class (is-a)**: defines identity, holds state (Id, Name, IsOnline) and shared logic like Connect; a class can inherit only one.
+- **Interface (can-do)**: a capability contract such as ISchedulable or IVoiceControllable; a class can implement many.
+- **Abstract vs virtual**: TurnOn is abstract (children must override); Alert is virtual with a default beep that SmartLight extends via `base.Alert()`.
+- **Overriding (runtime)**: the runtime picks the version from the object type; this acts like an implicit Strategy pattern.
+- **Overloading (compile time)**: three `ConfigureDevice` overloads (device; device and name; device and settings) give a clean API.
+- **Capability check**: `device is ISchedulable` lets the manager schedule only devices that support it.
+- **Polymorphism**: a `List<SmartDevice>` calls TurnOn on every device and the right behavior runs.
+- **Scenario answer**: a SmartSpeaker inherits SmartDevice and implements both IVoiceControllable and ISchedulable, which is multiple inheritance of behavior without the diamond problem.
+
+### Quick example
+```csharp
+public abstract class SmartDevice
+{
+    public string Name { get; set; } = "";
+    public abstract void TurnOn();
+    public virtual void Alert() => Console.WriteLine("Beep!");
+}
+public interface ISchedulable { void SetSchedule(DateTime s, DateTime e); }
+
+public class SmartLight : SmartDevice, ISchedulable
+{
+    public override void TurnOn() => Console.WriteLine($"{Name}: bright white");
+    public override void Alert() { base.Alert(); Console.WriteLine($"{Name}: flashing red"); }
+    public void SetSchedule(DateTime s, DateTime e) => Console.WriteLine("Scheduled");
+}
+// SmartDevice d = new SmartLight { Name = "Hall" };
+// d.TurnOn(); // Hall: bright white
+// d.Alert();  // Beep! then Hall: flashing red
+```
+
+> [!TIP]
+> Do not just recite syntax differences; explain intent (identity vs capability, runtime vs compile-time choice) and justify it with a scenario like this one.
+<!-- visual:end -->
+
 As a Senior Architect, I often see developers confuse these concepts because they focus on syntax rather than *intent*. Let's break down these four pillars with a rigorous, scenario-based approach that you would encounter in a large-scale enterprise system.
 
 ---

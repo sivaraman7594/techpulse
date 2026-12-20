@@ -2,11 +2,54 @@
 # Webapi details first
 > From your notes · WebApi · updated 22 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A step-by-step tutorial for building a controller-based ASP.NET Core Web API (a Todo CRUD API with an in-memory database), following the official Microsoft guide.
+
+```mermaid
+flowchart LR
+    A["dotnet new webapi"] --> B["Add model TodoItem"]
+    B --> C["Add DbContext"]
+    C --> D["Register in Program.cs"]
+    D --> E["Add controller"]
+    E --> F["Test with OpenAPI or http file"]
+```
+
+### Key points
+- **Template** created with dotnet new webapi and the use-controllers option.
+- **Model** is a plain class such as TodoItem.
+- **DbContext** exposes DbSet properties; the InMemory provider is for learning only.
+- **Program.cs** registers services with AddDbContext and AddControllers.
+- **Controller** maps GET, POST, PUT and DELETE to CRUD actions.
+- **CreatedAtAction** returns 201 with a Location header.
+- **DTOs** avoid exposing the entity directly.
+- **Production** needs a real database such as SQL Server or PostgreSQL.
+
+### Quick example
+```csharp
+[ApiController]
+[Route("api/[controller]")]
+public class TodoItemsController(TodoContext db) : ControllerBase
+{
+    [HttpGet("{id}")]
+    public async Task<ActionResult<TodoItem>> Get(long id)
+    {
+        var item = await db.TodoItems.FindAsync(id);
+        return item is null ? NotFound() : item;
+    }
+}
+// GET /api/todoitems/1 returns 200 with the item, or 404
+```
+
+> [!TIP]
+> Mention returning DTOs and correct status codes; exposing entities directly is a common mistake.
+<!-- visual:end -->
+
 ## Building a Web API in ASP.NET Core
 
-Based on the official Microsoft documentation for ASP.NET Core 10.0 (as of 2026), here's a comprehensive guide to creating a controller-based Web API. This tutorial covers the basics of building a RESTful API that interacts with a database, supporting CRUD operations (Create, Read, Update, Delete). I'll include all steps, prerequisites, code examples, and explanations. The example builds a simple "Todo" API using an in-memory database for simplicity.<grok:render card_id="b491d8" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">10</argument>
-</grok:render>
+Based on the official Microsoft documentation for ASP.NET Core 10.0 (as of 2026), here's a comprehensive guide to creating a controller-based Web API. This tutorial covers the basics of building a RESTful API that interacts with a database, supporting CRUD operations (Create, Read, Update, Delete). I'll include all steps, prerequisites, code examples, and explanations. The example builds a simple "Todo" API using an in-memory database for simplicity.
 
 This is ideal for beginners to intermediate developers. For production, replace the in-memory database with a persistent one like SQL Server or PostgreSQL.
 
@@ -360,6 +403,4 @@ This ensures clients can't set or see hidden fields like "Secret".
 | PUT /api/todoitems/{id} | Update item | JSON item | 204 No Content or 400/404 |
 | DELETE /api/todoitems/{id} | Delete item | None | 204 No Content or 404 |
 
-For more advanced topics like Minimal APIs, authentication, or deployment, refer to the official docs.<grok:render card_id="3f0ffc" card_type="citation_card" type="render_inline_citation">
-<argument name="citation_id">10</argument>
-</grok:render> If you need code for a specific feature (e.g., authentication), let me know!
+For more advanced topics like Minimal APIs, authentication, or deployment, refer to the official docs. If you need code for a specific feature (e.g., authentication), let me know!

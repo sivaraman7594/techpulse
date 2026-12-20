@@ -2,6 +2,63 @@
 # Interview Q&A webapi
 > From your notes · WebApi · updated 23 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A large ASP.NET Core Web API interview guide from fundamentals to senior topics: routing, Minimal APIs, DI, middleware, auth, validation, versioning, caching, testing, security, observability and cloud deployment. Key idea: know the request pipeline end to end.
+
+```mermaid
+flowchart TD
+    A["HTTP request"] --> B["Middleware pipeline"]
+    B --> C["Authentication and Authorization"]
+    C --> D["Routing"]
+    D --> E["Model binding and validation"]
+    E --> F["Controller or Minimal API"]
+    F --> G["Service and EF Core"]
+    G --> H["Result or ProblemDetails"]
+    H --> I["HTTP response"]
+```
+
+```mermaid
+flowchart LR
+    M["Web API topics"] --> M1["Basics and REST"]
+    M --> M2["Routing and Minimal APIs"]
+    M --> M3["DI and Middleware"]
+    M --> M4["Auth and Security"]
+    M --> M5["Validation and Errors"]
+    M --> M6["Versioning and Caching"]
+    M --> M7["Testing"]
+    M --> M8["Observability and Cloud"]
+```
+
+### Key points
+- **Controllers vs Minimal APIs**: controllers for filters and complex logic, Minimal for lightweight endpoints.
+- **Attribute routing**: preferred for APIs; constraints like id:int restrict parameters.
+- **DI lifetimes**: Transient, Scoped (DbContext) and Singleton.
+- **Use / Run / Map**: Use chains, Run terminates, Map branches by path.
+- **JWT**: signed token validated by JwtBearer; refresh tokens are stored and rotated.
+- **Role vs policy**: roles are simple; policies express custom requirements.
+- **ProblemDetails**: RFC 7807 standard error body.
+- **Model binding**: FromQuery, FromBody, FromHeader plus data annotations or FluentValidation.
+- **Status codes**: 200, 201, 204, 400, 401, 403, 404, 500.
+- **Versioning and caching**: Asp.Versioning package; response, output and distributed caching.
+
+### Quick example
+```csharp
+app.MapPost("/todos", async (TodoItem item, TodoContext db) =>
+{
+    db.TodoItems.Add(item);
+    await db.SaveChangesAsync();
+    return Results.Created($"/todos/{item.Id}", item);
+});
+// Response: 201 Created with a Location header
+```
+
+> [!TIP]
+> Always explain middleware order (exception handling, HTTPS, auth, endpoints) and return correct status codes; mixing up 401 and 403 is a common slip.
+<!-- visual:end -->
+
 ## ASP.NET Core Web API Interview Questions and Answers
 
 This guide covers **key interview questions** on ASP.NET Core Web API (focusing on .NET 9/10 as of 2026), organized by topic. Questions range from beginner to advanced, with explanations, best practices, and code examples (using a sample "Todo API"). I've drawn from official Microsoft docs, common industry patterns, and real-world scenarios. Practice in Visual Studio or VS Code to verify code.

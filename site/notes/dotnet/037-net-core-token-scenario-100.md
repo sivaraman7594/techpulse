@@ -2,6 +2,64 @@
 # .Net core Token scenario - 100
 > From your notes · Token · updated 17 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> One hundred token scenarios in eight sections: JWT generation, validation middleware, refresh tokens, authorization policies, attacks, microservices, SignalR and testing. Key idea: short-lived signed access tokens plus a controlled refresh lifecycle.
+
+```mermaid
+flowchart LR
+    A["Token scenarios"] --> S1["JWT generation"]
+    A --> S2["Validation middleware"]
+    A --> S3["Refresh tokens"]
+    A --> S4["Authorization policies"]
+    A --> S5["Security and attacks"]
+    A --> S6["Microservices"]
+    A --> S7["SignalR"]
+    A --> S8["Testing"]
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Issued
+    Issued --> Valid: signature and claims ok
+    Valid --> Expired: lifetime ends
+    Expired --> Refreshed: valid refresh token
+    Refreshed --> Valid: new access token
+    Expired --> LoggedOut: refresh invalid or revoked
+    LoggedOut --> [*]
+```
+
+### Key points
+- **Generation**: claims, SymmetricSecurityKey, SigningCredentials, then JwtSecurityToken.
+- **Secret storage**: environment variables or Key Vault in production, never hardcoded.
+- **Custom claims**: add UserId, Role and domain claims such as Department.
+- **Lifetime**: access tokens 15 to 30 minutes; refresh tokens days.
+- **Validation**: issuer, audience, lifetime and signing key checked by AddJwtBearer.
+- **Refresh flow**: exchange a refresh token for a new pair and rotate.
+- **Policies**: claims- and requirement-based authorization beyond roles.
+- **Attacks**: token theft, replay and algorithm confusion need short lifetimes, HTTPS and strict validation.
+- **Downstream calls**: forward or exchange tokens between microservices.
+- **SignalR**: pass tokens through the query string for WebSockets.
+
+### Quick example
+```csharp
+var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_config["Jwt:Key"]));
+var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+var token = new JwtSecurityToken(
+    issuer: _config["Jwt:Issuer"],
+    audience: _config["Jwt:Audience"],
+    claims: new[] { new Claim(ClaimTypes.Name, user.Username) },
+    expires: DateTime.UtcNow.AddMinutes(15),
+    signingCredentials: creds);
+return new JwtSecurityTokenHandler().WriteToken(token); // eyJhbGciOi...
+```
+
+> [!TIP]
+> Use UTC for expiry and keep the lifetime short; a JWT is signed, not encrypted, so never place secrets in its claims.
+<!-- visual:end -->
+
 Here is a comprehensive collection of 100 scenario-based questions and answers for handling tokens in **.NET Core (ASP.NET Core)**, covering generation, validation, advanced security, microservices architecture, and real-time failures.
 
 ---

@@ -2,6 +2,48 @@
 # SOLID In-depth detail
 > From your notes · OOPS · updated 11 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> SOLID is five design principles for maintainable object-oriented code. The common thread: depend on abstractions, keep classes focused, and extend behavior without editing tested code.
+
+```mermaid
+flowchart LR
+    S["SOLID"] --> SRP["SRP: one reason to change"]
+    S --> OCP["OCP: open to extend, closed to edit"]
+    S --> LSP["LSP: subtypes are substitutable"]
+    S --> ISP["ISP: small focused interfaces"]
+    S --> DIP["DIP: depend on abstractions"]
+```
+
+### Key points
+- **SRP** means a class does one job, such as separating Invoice, Calculator and Repository.
+- **OCP** means add new behavior by adding classes, not by editing existing ones.
+- **LSP** means a derived class must work wherever the base class is expected.
+- **ISP** means many small interfaces beat one fat interface.
+- **DIP** means high-level code depends on interfaces, not concrete classes.
+- **Dependency injection** is the usual way to apply DIP in ASP.NET Core.
+- **Benefit** is easier testing, change and reuse.
+
+### Quick example
+```csharp
+public interface IDiscount { decimal Apply(decimal amount); }
+public class NoDiscount : IDiscount { public decimal Apply(decimal a) => a; }
+public class TenPercent : IDiscount { public decimal Apply(decimal a) => a * 0.9m; }
+
+public class Checkout(IDiscount discount)   // DIP: depends on abstraction
+{
+    public decimal Total(decimal amount) => discount.Apply(amount);
+}
+Console.WriteLine(new Checkout(new TenPercent()).Total(100));
+// 90.0
+```
+
+> [!TIP]
+> Always pair each principle with a concrete violation and fix; interviewers want a story, not only the acronym.
+<!-- visual:end -->
+
 Here is a complete, detailed guide to the **SOLID Principles**. These principles are the foundation of writing maintainable, scalable, and robust software in Object-Oriented Programming (OOP).
 
 I will provide a detailed explanation, a real-world scenario, and sample code (in C#, but concepts apply to Java, Python, etc.) for each principle.

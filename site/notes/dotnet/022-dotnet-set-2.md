@@ -2,6 +2,61 @@
 # DOTNET SEt 2
 > From your notes · differences · updated 10 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Eleven difference questions on C# memory and language mechanics, ASP.NET Core results, EF loading, and design patterns. Key idea: resource cleanup and value vs reference semantics cause the most interview traps.
+
+```mermaid
+flowchart LR
+    A["Set 2"] --> B["C# and memory"]
+    A --> C["ASP.NET Core"]
+    A --> D["LINQ and EF"]
+    A --> E["Patterns and APIs"]
+    B --> B1["const vs readonly"]
+    B --> B2["class vs struct"]
+    B --> B3["Dispose vs Finalize"]
+    C --> C1["IActionResult vs ActionResult"]
+    C --> C2["throw vs throw ex"]
+    C --> C3["302 vs 301"]
+    D --> D1["Lazy vs Eager loading"]
+    D --> D2["First vs FirstOrDefault"]
+    E --> E1["Decorator vs Proxy"]
+    E --> E2["Factory vs Abstract Factory"]
+    E --> E3["REST vs GraphQL"]
+```
+
+### Key points
+- **const vs readonly**: const is a compile-time literal; readonly is set at runtime in the constructor.
+- **class vs struct**: class copies the reference, struct copies the value.
+- **Dispose vs Finalize**: Dispose is deterministic (using); the finalizer is a GC safety net.
+- **ActionResult of T**: lets you return either a result or a typed object and gives Swagger accurate types.
+- **throw vs throw ex**: plain throw keeps the stack trace; throw ex resets it.
+- **Redirect vs RedirectPermanent**: 302 temporary, 301 permanent with SEO transfer.
+- **Lazy vs Eager loading**: lazy causes N+1 queries; Include does one JOIN query.
+- **First vs FirstOrDefault**: First throws if empty; FirstOrDefault returns null or default.
+- **Decorator vs Proxy**: Decorator adds behavior; Proxy controls access.
+- **Factory vs Abstract Factory**: one product vs a family of matching products.
+
+### Quick example
+```csharp
+try { /* code that fails */ }
+catch (Exception ex)
+{
+    // throw;    // keeps the original stack trace (correct)
+    throw ex;    // resets the stack trace (wrong)
+}
+
+Point p1 = new Point { X = 10 };
+Point p2 = p1; p2.X = 20;
+Console.WriteLine(p1.X); // 10 (struct copy)
+```
+
+> [!TIP]
+> Always say "use throw; not throw ex" and mention the full Dispose pattern with GC.SuppressFinalize when asked about cleanup.
+<!-- visual:end -->
+
 Here is the next set of advanced-level "Difference" questions, focusing on deeper C# mechanics, architectural patterns, and web specifics.
 
 ---

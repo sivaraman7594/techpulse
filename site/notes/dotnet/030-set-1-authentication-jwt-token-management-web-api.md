@@ -2,6 +2,63 @@
 # Set 1 - Authentication, JWT & Token Management, Web API Core & Architecture, Azure Functions (Serverless),…
 > From your notes · .net core scenarios · updated 18 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Scenario set 1 covers JWT authentication and token handling, Web API architecture, Azure Functions, Blob Storage, App Service configuration and real-world cases. Key idea: issue a signed token at login, then validate it on every call.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API
+    participant D as Database
+    C->>A: POST login with credentials
+    A->>D: Verify user
+    D-->>A: User and role
+    A-->>C: JWT access token and refresh token
+    C->>A: GET with Authorization Bearer token
+    A->>A: Validate signature, issuer, expiry
+    A-->>C: 200 OK or 401 Unauthorized
+```
+
+```mermaid
+flowchart LR
+    S["Set 1"] --> S1["Auth and JWT"]
+    S --> S2["Web API core"]
+    S --> S3["Azure Functions"]
+    S --> S4["Blob Storage"]
+    S --> S5["App Service config"]
+    S --> S6["Real-world cases"]
+```
+
+### Key points
+- **Token generation**: SecurityTokenDescriptor with claims, expiry and signing credentials.
+- **Validation**: AddJwtBearer checks issuer, audience, lifetime and signing key.
+- **Middleware order**: UseAuthentication must come before UseAuthorization.
+- **Bearer header**: clients send Authorization: Bearer token.
+- **Claims**: read the caller from User.FindFirst in the controller.
+- **Roles**: [Authorize(Roles = "Admin")] restricts endpoints.
+- **Refresh tokens**: long-lived, stored server side and rotated to get new access tokens.
+- **Serverless and storage**: Azure Functions triggers and Blob Storage uploads for background work and files.
+
+### Quick example
+```csharp
+[HttpGet("profile")]
+[Authorize]
+public IActionResult GetProfile()
+{
+    var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+    var email = User.FindFirst(ClaimTypes.Email)?.Value;
+    return Ok(new { UserId = userId, Email = email });
+}
+// With a valid token: 200 {"userId":"42","email":"a@b.com"}; without: 401
+```
+
+> [!TIP]
+> Keep the signing key in a secret store such as Key Vault, keep access tokens short-lived, and do not put sensitive data in the payload because it is only encoded, not encrypted.
+<!-- visual:end -->
+
 Writing 80 detailed scenario-based questions with full code explanations in a single response is technically impossible due to length constraints. However, I have compiled a comprehensive list of **40+ Advanced Scenarios** covering all requested topics.
 
 I have grouped them logically. Each scenario includes the **Problem**, the **Solution/Explanation**, and the **Code Implementation**.

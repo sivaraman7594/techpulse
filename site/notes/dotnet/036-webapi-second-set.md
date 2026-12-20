@@ -2,6 +2,68 @@
 # Webapi second set
 > From your notes · WebApi · updated 22 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Making a Todo API production-ready: DTOs, validation, JWT with roles, versioning, pagination, global exception handling, rate limiting and health checks. Key idea: never expose entities; use DTOs and a consistent pipeline.
+
+```mermaid
+flowchart TD
+    A["Request"] --> B["Rate limiter"]
+    B --> C["Exception handler"]
+    C --> D["Authentication"]
+    D --> E["Authorization"]
+    E --> F["Endpoint with DTO validation"]
+    F --> G["Service and EF Core"]
+    G --> H["Mapped DTO response"]
+```
+
+```mermaid
+flowchart LR
+    T["Second set"] --> T1["DTOs and mapping"]
+    T --> T2["Validation"]
+    T --> T3["JWT and roles"]
+    T --> T4["Versioning"]
+    T --> T5["Pagination"]
+    T --> T6["Exceptions and rate limit"]
+    T --> T7["Health checks"]
+```
+
+### Key points
+- **DTOs**: prevent over-posting and hide fields such as internal notes.
+- **Mapping**: AutoMapper profiles convert entities to DTOs and back.
+- **Validation**: data annotations or FluentValidation on the input DTO.
+- **JWT plus roles**: authenticate then authorize endpoints.
+- **API versioning**: keep old clients working while evolving the API.
+- **Pagination**: page and size query parameters, with a cap on page size.
+- **Global exception middleware**: one place to turn errors into consistent responses.
+- **Rate limiting**: built-in middleware since .NET 7.
+- **Health checks**: expose liveness and readiness endpoints.
+
+### Quick example
+```csharp
+public class CreateTodoItemDto
+{
+    [Required, StringLength(200)] public string? Name { get; set; }
+    public bool IsComplete { get; set; }
+}
+
+// Endpoint
+app.MapPost("/api/todos", async (CreateTodoItemDto dto, TodoContext db) =>
+{
+    var item = new TodoItem { Name = dto.Name, IsComplete = dto.IsComplete };
+    db.TodoItems.Add(item);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/todos/{item.Id}", new TodoItemDto { Id = item.Id, Name = item.Name, IsComplete = item.IsComplete });
+});
+// SecretInternalNote is never exposed
+```
+
+> [!TIP]
+> Mention over-posting (mass assignment) when asked why DTOs matter; it shows a security mindset, not just clean code.
+<!-- visual:end -->
+
 Here are **more advanced and production-ready details** for building a **Web API in ASP.NET Core** (targeting .NET 9 / .NET 10 in 2026). I'll expand on the basic Todo API example from before with real-world enhancements that are commonly expected in interviews, enterprise projects, and production apps.
 
 We'll cover:

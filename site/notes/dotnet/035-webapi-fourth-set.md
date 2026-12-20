@@ -2,6 +2,65 @@
 # Webapi fourth set
 > From your notes · WebApi · updated 23 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Full JWT plus refresh token flow, Clean Architecture with MediatR, Minimal APIs, Docker deployment and testing with xUnit and TestContainers. Key idea: short-lived access tokens with rotating, hashed refresh tokens.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API
+    participant D as Database
+    C->>A: Login
+    A->>D: Store hashed refresh token
+    A-->>C: Access token and refresh cookie
+    C->>A: Request with expired access token
+    A-->>C: 401 Unauthorized
+    C->>A: Refresh using cookie
+    A->>D: Revoke old, save new token
+    A-->>C: New access token and new refresh token
+```
+
+```mermaid
+flowchart LR
+    P["Presentation: Minimal APIs"] --> AP["Application: MediatR"]
+    AP --> DO["Domain: entities"]
+    AP --> I["Infrastructure: EF Core"]
+    I --> DO
+```
+
+### Key points
+- **Access token**: lives 5 to 15 minutes.
+- **Refresh token**: lives days, rotated on every use and stored hashed.
+- **Cookie storage**: HttpOnly, Secure, SameSite Strict for the refresh token.
+- **Revocation**: database storage allows logout and reuse detection.
+- **Clean Architecture**: dependencies point inward toward the Domain.
+- **MediatR**: sends commands and queries to handlers.
+- **Minimal APIs**: endpoint groups replace controllers.
+- **Docker**: multi-stage build with a non-root runtime image.
+- **TestContainers**: integration tests against a real database in a container.
+
+### Quick example
+```dockerfile
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY . .
+RUN dotnet publish -c Release -o /app
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+WORKDIR /app
+COPY --from=build /app .
+USER app
+ENTRYPOINT ["dotnet", "MyApi.dll"]
+# Result: small runtime image, non-root user
+```
+
+> [!TIP]
+> Do not store refresh tokens in plain text or localStorage; mention rotation and reuse detection to show you understand token theft.
+<!-- visual:end -->
+
 Here are **detailed, production-ready implementations** for the topics you asked about — covering the full **JWT + Refresh Token flow**, **Clean Architecture**, **Minimal APIs** (instead of controllers), **Docker deployment**, and **unit/integration testing** with **xUnit + TestContainers**.
 
 These are based on current best practices (as of 2025–2026 for .NET 9 / .NET 10), including security recommendations, performance considerations, and real-world patterns.

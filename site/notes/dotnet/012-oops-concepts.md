@@ -2,6 +2,46 @@
 # OOPS Concepts
 > From your notes · OOPS · updated 5 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Despite its title, this note is an architect's guide to .NET data access: ADO.NET, ORMs, EF Core, how to choose between them, and a hybrid approach.
+
+```mermaid
+flowchart TD
+    Q["Choose data access"] --> A["ADO.NET: max speed and control"]
+    Q --> B["EF Core: productivity"]
+    Q --> C["Hybrid"]
+    C --> C1["EF Core for CRUD"]
+    C --> C2["Raw SQL or Dapper for hot paths"]
+    B --> D["ORM maps tables to classes"]
+```
+
+### Key points
+- **ADO.NET** is the raw layer all other tools sit on; fast but verbose.
+- **ORM** maps database rows to objects so you write less SQL plumbing.
+- **EF Core** adds LINQ, change tracking and migrations.
+- **Trade-off**: more abstraction means less control and some overhead.
+- **Hybrid** architecture uses each tool where it fits best.
+- **Parameterized queries** are required everywhere to stop SQL injection.
+- **Decision matrix** compares speed, productivity and maintainability.
+
+### Quick example
+```csharp
+// EF Core: read without tracking, then a raw SQL escape hatch
+var users = await db.Users.AsNoTracking().Where(u => u.IsActive).ToListAsync();
+
+var count = await db.Database
+    .SqlQuery<int>($"SELECT COUNT(*) AS Value FROM Users WHERE IsActive = 1")
+    .SingleAsync();
+// users: active users; count: number of active users
+```
+
+> [!TIP]
+> Give a balanced answer: EF Core for most work, raw SQL for measured performance bottlenecks.
+<!-- visual:end -->
+
 Hello. As a Senior Software Architect, I often see developers treat data access as an afterthought. However, the choice between **ADO.NET**, **Entity Framework Core (EF Core)**, and other ORMs is a critical architectural decision that impacts performance, maintainability, and scalability.
 
 Here is a comprehensive breakdown of the .NET data access landscape, explained with real-world architectural context.

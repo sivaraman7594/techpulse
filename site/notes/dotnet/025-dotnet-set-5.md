@@ -2,6 +2,61 @@
 # dotnet set 5
 > From your notes · differences · updated 10 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Ten difference questions on networking, delegates and expression trees, caching, DI vs service locator, testing and .NET memory internals. Key idea: HttpClientFactory and distributed caching solve real production problems.
+
+```mermaid
+flowchart LR
+    A["Set 5"] --> B["Networking"]
+    A --> C["C# types"]
+    A --> D["Caching"]
+    A --> E["Architecture and testing"]
+    A --> F["Internals"]
+    B --> B1["HttpClient vs HttpClientFactory"]
+    B --> B2["REST vs gRPC"]
+    C --> C1["Func vs Expression"]
+    C --> C2["Delegate vs Event"]
+    C --> C3["Tuple vs ValueTuple"]
+    D --> D1["IMemoryCache vs IDistributedCache"]
+    E --> E1["DI vs Service Locator"]
+    E --> E2["Unit vs Integration tests"]
+    F --> F1["Stack vs Heap"]
+    F --> F2["Managed vs Unmanaged"]
+```
+
+### Key points
+- **HttpClientFactory**: pools and recycles handlers, avoiding socket exhaustion and stale DNS.
+- **REST vs gRPC**: JSON over HTTP for public APIs; Protobuf over HTTP/2 for fast internal calls.
+- **Func vs Expression**: Func is runnable code; Expression is code as data that EF translates to SQL.
+- **Delegate vs Event**: events only allow += and -=, and only the owner can raise them.
+- **ValueTuple**: struct with named elements and no heap allocation; old Tuple is a class.
+- **IMemoryCache**: per server and fast; **IDistributedCache** (Redis) is shared across a web farm.
+- **DI vs Service Locator**: DI pushes dependencies in the constructor; locator pulls from a global container and hides them.
+- **Unit vs Integration**: isolated with mocks and fast vs real components and slower.
+- **Stack vs Heap**: stack holds frames and value types; heap holds objects managed by the GC.
+- **Managed vs Unmanaged**: CLR manages memory for managed code; unmanaged code (P/Invoke) must be freed manually.
+
+### Quick example
+```csharp
+// Program.cs
+builder.Services.AddHttpClient<IMyService, MyService>();
+
+public class MyService(HttpClient client) : IMyService
+{
+    public async Task<string> GetAsync() =>
+        await client.GetStringAsync("https://api.example.com"); // pooled handler, no socket exhaustion
+}
+
+Expression<Func<User, bool>> expr = u => u.Age > 18; // EF translates to WHERE Age > 18
+```
+
+> [!TIP]
+> Never wrap new HttpClient() in a using block per request; mention IHttpClientFactory or typed clients and Polly or resilience handlers for retries.
+<!-- visual:end -->
+
 Here is the final comprehensive set of advanced "Difference" questions, covering Networking, Low-level C#, Architecture, and Modern Design Patterns.
 
 ---

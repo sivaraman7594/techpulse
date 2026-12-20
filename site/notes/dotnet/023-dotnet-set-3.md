@@ -2,6 +2,57 @@
 # DOTNET set 3
 > From your notes · differences · updated 10 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Nine difference questions on modern C#, async, Span/Memory, generic variance, EF tracking, testing and architecture. Key idea: choose the construct that avoids hidden cost (copies, allocations, tracking, crashes).
+
+```mermaid
+flowchart LR
+    A["Set 3"] --> B["Modern C#"]
+    A --> C["Async and perf"]
+    A --> D["Generics"]
+    A --> E["EF Core"]
+    A --> F["Architecture"]
+    B --> B1["record vs class"]
+    B --> B2["ref out in"]
+    C --> C1["async void vs async Task"]
+    C --> C2["Span vs Memory"]
+    D --> D1["Covariance vs Contravariance"]
+    E --> E1["Tracking vs NoTracking"]
+    F --> F1["Mock vs Stub"]
+    F --> F2["Repository vs CQRS"]
+    F --> F3["System.Text.Json vs Newtonsoft"]
+```
+
+### Key points
+- **record vs class**: record gives value equality, with-expressions and generated ToString; class uses reference equality.
+- **ref / out / in**: ref reads and writes, out must be assigned, in is read-only by reference.
+- **async void**: only for event handlers; exceptions escape and can crash the process.
+- **Span vs Memory**: Span is stack-only; Memory can live on the heap and cross await.
+- **Covariance (out)**: output-only, lets IEnumerable of string act as IEnumerable of object.
+- **Contravariance (in)**: input-only, lets IComparer of object compare strings.
+- **AsNoTracking**: skips snapshots; use it for read-only queries.
+- **Mock vs Stub**: stub supplies canned data; mock verifies calls happened.
+- **Repository vs CQRS**: per-entity data abstraction vs separate read and write models.
+- **System.Text.Json**: faster and built in; Newtonsoft is more flexible for messy legacy JSON.
+
+### Quick example
+```csharp
+public record UserRecord(string Name);
+var r1 = new UserRecord("John");
+var r2 = new UserRecord("John");
+Console.WriteLine(r1 == r2);        // True (value equality)
+var r3 = r1 with { Name = "Doe" };  // non-destructive copy
+
+var dtos = _context.Users.AsNoTracking().Where(u => u.IsActive).ToList();
+```
+
+> [!TIP]
+> Never return async void from a normal method; say it is reserved for event handlers because the caller cannot await or catch its exception.
+<!-- visual:end -->
+
 Here is the next set of advanced-level "Difference" questions, focusing on modern C# features, high-performance memory management, asynchronous patterns, and architectural decisions.
 
 ---

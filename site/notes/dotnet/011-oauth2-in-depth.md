@@ -2,6 +2,58 @@
 # OAuth2 in-depth
 > From your notes · Token · updated 10 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> OAuth 2.0 is an authorization framework that lets an app get limited, expiring access to a user's data through tokens, without ever seeing the user's password.
+
+```mermaid
+sequenceDiagram
+    participant U as Resource owner
+    participant C as Client app
+    participant A as Authorization server
+    participant R as Resource server
+    C->>A: Redirect user with scopes
+    U->>A: Sign in and consent
+    A-->>C: Authorization code
+    C->>A: Code + client secret (+ PKCE)
+    A-->>C: Access token
+    C->>R: API call with access token
+    R-->>C: Protected data
+```
+
+### Key points
+- **Resource owner** is the user; **client** is the app; **authorization server** issues tokens; **resource server** hosts the API.
+- **Authorization Code flow** (with PKCE) is the standard for web, SPA and mobile apps.
+- **Client Credentials flow** is for machine-to-machine calls with no user.
+- **Scopes** define exactly what access is granted.
+- **Access token** is short-lived; a **refresh token** gets a new one.
+- **Implicit and password flows** are legacy and should be avoided in new apps.
+- **OpenID Connect** adds authentication (an ID token) on top of OAuth 2.0.
+
+### Quick example
+```csharp
+builder.Services.AddAuthentication(o =>
+{
+    o.DefaultScheme = "Cookies";
+    o.DefaultChallengeScheme = "oidc";
+})
+.AddCookie("Cookies")
+.AddOpenIdConnect("oidc", o =>
+{
+    o.Authority = "https://login.example.com";
+    o.ClientId = "web-app";
+    o.ResponseType = "code";   // Authorization Code flow
+    o.UsePkce = true;
+});
+// The user is redirected to sign in, then returns with a code
+```
+
+> [!TIP]
+> Remember that OAuth 2.0 is about authorization, not authentication. Authentication needs OpenID Connect.
+<!-- visual:end -->
+
 This is a comprehensive guide to **OAuth 2.0 (Open Authorization)**. While the previous answer explained how to handle tokens (JWT/Cookies), OAuth 2.0 explains **how to get those tokens** and how to grant limited access to your resources without sharing your password.
 
 ---

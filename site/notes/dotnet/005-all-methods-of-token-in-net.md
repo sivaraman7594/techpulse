@@ -2,6 +2,51 @@
 # All Methods of token in .Net
 > From your notes · Token · updated 8 Mar 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Tokens reach an ASP.NET Core app through the Authorization header, a cookie or the query string, then flow through the authentication middleware to build a ClaimsPrincipal.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as UseAuthentication
+    participant H as Auth handler
+    participant Z as UseAuthorization
+    participant E as Endpoint
+    C->>A: Request with token
+    A->>H: Extract and validate
+    H-->>A: ClaimsPrincipal
+    A->>Z: HttpContext.User set
+    Z->>E: Allowed
+    Z-->>C: 401 or 403 if denied
+```
+
+### Key points
+- **Authorization header** with Bearer is the standard for APIs and mobile apps.
+- **HttpOnly cookie** suits server-rendered apps; needs CSRF protection.
+- **Query string** is a rare exception, for example SignalR WebSockets.
+- **UseAuthentication** must come before UseAuthorization.
+- **JwtBearerHandler** validates signature, issuer, audience and lifetime.
+- **ClaimsPrincipal** becomes HttpContext.User for the endpoint.
+- **Anti-forgery tokens** are a different kind of token that defends against CSRF.
+
+### Quick example
+```csharp
+builder.Services.AddAuthentication("Bearer").AddJwtBearer();
+builder.Services.AddAuthorization();
+var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapGet("/me", (ClaimsPrincipal u) => u.Identity?.Name).RequireAuthorization();
+// No token: 401. Valid token: returns the user name
+```
+
+> [!TIP]
+> A common mistake is placing UseAuthorization before UseAuthentication, which makes every user anonymous.
+<!-- visual:end -->
+
 In the .NET ecosystem (specifically ASP.NET Core), "tokens" usually refer to **Authentication Tokens** (like JWT Bearer tokens) or **Anti-Forgery Tokens** (CSRF tokens). The lifecycle and method of passing these tokens depend heavily on the architecture (Monolithic vs. Microservices) and the client type (Web App, Mobile API, or Service-to-Service).
 
 Here is a complete breakdown of how tokens are passed through a .NET application, categorized by mechanism, code implementation, and flow.

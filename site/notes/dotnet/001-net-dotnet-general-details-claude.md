@@ -1,6 +1,64 @@
 <!-- part: Complete guides -->
 # .net - Dotnet general details (Claude)
-> From your notes · Claude · Claude · updated 4 Aug 2026
+> From your notes · Claude · updated 4 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A companion interview guide covering OOP, design patterns, Web API internals, microservices, Docker, Git and Agile. The core idea: know the four OOP pillars well, then show how they appear in real API design.
+
+```mermaid
+flowchart LR
+    A["Full-stack .NET interview"] --> B["OOP pillars"]
+    A --> C["Design patterns"]
+    A --> D["ASP.NET Core Web API"]
+    A --> E["Microservices"]
+    A --> F["Docker"]
+    A --> G["Git"]
+    A --> H["Agile and behavioral"]
+    B --> B1["Encapsulation"]
+    B --> B2["Abstraction"]
+    B --> B3["Inheritance"]
+    B --> B4["Polymorphism"]
+```
+
+### Key points
+- **Encapsulation** hides state behind members so business rules cannot be bypassed.
+- **Abstraction** exposes what something does, not how, usually through interfaces.
+- **Inheritance** reuses and extends base class behavior with virtual and override.
+- **Polymorphism** means one call, different behavior depending on the runtime type.
+- **Design patterns** are proven solutions such as Factory, Singleton, Repository and Strategy.
+- **Web API internals** cover the middleware pipeline, routing, filters and model binding.
+- **Microservices** split a system into small independently deployable services.
+- **Docker** packages an app and its dependencies into a portable container image.
+- **Git and Agile** questions test teamwork, branching and how you describe your projects.
+
+### Quick example
+```csharp
+public abstract class Shape { public abstract double Area(); }
+public class Circle : Shape
+{
+    private readonly double _r;
+    public Circle(double r) => _r = r;
+    public override double Area() => Math.PI * _r * _r;
+}
+public class Square : Shape
+{
+    private readonly double _s;
+    public Square(double s) => _s = s;
+    public override double Area() => _s * _s;
+}
+
+Shape[] shapes = { new Circle(1), new Square(2) };
+foreach (var s in shapes) Console.WriteLine(s.Area());
+// 3.14159...
+// 4
+```
+
+> [!TIP]
+> Do not just recite definitions of the pillars. Give a small real example (such as a payment processor interface) for each one.
+<!-- visual:end -->
 
 ## Complete Full-Stack .NET Developer Interview Guide — Everything Else Covered
 
