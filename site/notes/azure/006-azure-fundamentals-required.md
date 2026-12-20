@@ -2,6 +2,49 @@
 # Azure Fundamentals - Required
 > From your notes · Azure · updated 23 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A focused overview of eight Azure categories: AI, Analytics, Compute, Storage, Databases, Identity and Security, Integration, and Developer Tools and DevOps, with key services and features in each.
+
+```mermaid
+flowchart LR
+    A["Selected categories"] --> AI["AI + ML"]
+    A --> AN["Analytics"]
+    A --> CO["Compute"]
+    A --> ST["Storage"]
+    A --> DB["Databases"]
+    A --> ID["Identity + Security"]
+    A --> IN["Integration"]
+    A --> DV["DevOps tools"]
+    AI --> AI1["Azure ML / OpenAI / AI Services"]
+    AN --> AN1["Synapse / Databricks"]
+```
+
+### Key points
+- **Azure Machine Learning** - full ML lifecycle: AutoML, model catalog, MLOps.
+- **Azure AI Services** - prebuilt vision, speech, language and document APIs.
+- **Azure OpenAI** - GPT-style models with enterprise security.
+- **AI Search** - indexing plus semantic search over documents.
+- **Synapse** - unified warehouse and big data; **Databricks** - managed Spark.
+- **Compute** - VMs, App Service, Functions, containers.
+- **Storage and databases** - Blob, Files, Queues; SQL, Cosmos DB, PostgreSQL.
+- **Identity and Security** - Entra ID, Key Vault, Defender.
+- **Integration** - Service Bus, Event Grid, Logic Apps, API Management.
+
+### Quick example
+```bash
+# Create an Azure OpenAI resource (Cognitive Services account)
+az cognitiveservices account create -g rg-ai -n my-openai --kind OpenAI --sku S0 -l swedencentral
+az cognitiveservices account show -g rg-ai -n my-openai --query properties.endpoint -o tsv
+# https://my-openai.openai.azure.com/
+```
+
+> [!TIP]
+> Service names and branding change often (Cognitive Services became AI Services), so mention both old and new names in interviews.
+<!-- visual:end -->
+
 ## Detailed Guide to Selected Azure Categories and Services
 
 Hello Sivaraman! As you're preparing your document, here's a focused, comprehensive overview of the Azure categories you specified: Azure AI (including Machine Learning), Analytics, Compute, Storage, Databases, Identity and Security, Integration, and Developer Tools and DevOps. This is based on the most current information available as of January 2026, drawn from official Microsoft Azure documentation, product pages, and reliable sources.Each section includes a list of key services with brief descriptions, key features, and any notable updates or sub-services. For the latest pricing, availability, or hands-on details, refer to the Azure Portal or Microsoft Learn.

@@ -2,6 +2,50 @@
 # Azure for .NET Core Applications — Complete In-Depth Guide (Grok)
 > From your notes · Azure · Grok · updated 7 Aug 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> An end-to-end reference for running ASP.NET Core on Azure: hosting, data, identity, security, networking, messaging, monitoring, CI/CD and failure handling. The central idea is that the app runs on a managed host and reaches every other service through Managed Identity and the Azure SDK's TokenCredential.
+
+```mermaid
+flowchart TD
+    U["Users"] -->|"HTTPS"| FD["Front Door / App Gateway"]
+    FD --> H["App Service / Container Apps / AKS"]
+    H -->|"Managed Identity"| SQL["Azure SQL"]
+    H --> RED["Redis cache"]
+    H --> KV["Key Vault"]
+    H --> SB["Service Bus"]
+    H --> AI["Application Insights"]
+```
+
+### Key points
+- **Hosting choice** - App Service for web apps, Functions for events, Container Apps or AKS for containers.
+- **TokenCredential** - nearly every Azure SDK client accepts it, so one auth pattern covers all services.
+- **DefaultAzureCredential** - uses developer login locally and Managed Identity in Azure.
+- **Managed Identity** - removes connection-string secrets for SQL, Storage, Key Vault and Service Bus.
+- **Key Vault** - holds what cannot be avoided; load it into configuration at startup.
+- **Networking** - Private Endpoints and VNet integration keep traffic off the public internet.
+- **Messaging** - Service Bus for reliable commands, Event Grid for events.
+- **Monitoring** - Application Insights with OpenTelemetry for traces, metrics and logs.
+- **CI/CD** - GitHub Actions or Azure DevOps deploying with OIDC, not stored secrets.
+
+### Quick example
+```csharp
+using Azure.Identity;
+using Azure.Security.KeyVault.Secrets;
+
+var credential = new DefaultAzureCredential();
+var client = new SecretClient(new Uri("https://my-vault.vault.azure.net/"), credential);
+KeyVaultSecret secret = await client.GetSecretAsync("DbPassword");
+Console.WriteLine(secret.Name);
+// DbPassword
+```
+
+> [!TIP]
+> Reuse a single credential instance (register it as a singleton) because creating DefaultAzureCredential per request is slow and can cause token throttling.
+<!-- visual:end -->
+
 ## Azure for .NET Core Applications — Complete In-Depth Guide
 
 **End-to-End Reference covering Hosting, Connections, Data, Identity, Security, Networking, Messaging, Monitoring, CI/CD, Challenges, Resolutions, Scenarios and Alternatives**

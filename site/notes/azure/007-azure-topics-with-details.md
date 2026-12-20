@@ -2,6 +2,50 @@
 # Azure Topics with Details
 > From your notes · Azure · updated 23 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A guide to getting started with 2 to 4 representative services in each Azure category: AI, Analytics, Compute, Storage, Databases, Identity and Security, Integration, and DevOps. Each service has a step-by-step creation procedure (portal clicks) with prerequisites, and some are only general guidance.
+
+```mermaid
+flowchart LR
+    A["Azure categories"] --> AI["AI: Azure ML, OpenAI"]
+    A --> AN["Analytics: Synapse, Data Factory, Databricks"]
+    A --> CO["Compute: VM, App Service, AKS, Functions"]
+    A --> ST["Storage: Blob, Data Lake"]
+    A --> DB["Databases: SQL Database, Cosmos DB"]
+    A --> ID["Security: Entra ID, Key Vault, Defender"]
+    A --> IN["Integration: Logic Apps, API Management"]
+    A --> DV["DevOps: Azure DevOps, Visual Studio"]
+```
+
+### Key points
+- **Azure Machine Learning**: create a workspace with a unique name, subscription, resource group and region; a hub can supply these settings.
+- **Azure OpenAI**: upgrade the `openai` library, create a client with key and base URL, call `responses.create` with your deployment name, and keep keys in Key Vault.
+- **Synapse**: needs a Data Lake Storage Gen2 account and file system as primary storage; Data Factory V2 needs a globally unique name.
+- **Virtual Machines**: pick image, admin account and inbound ports (RDP 3389), then Review + create.
+- **App Service**: publish a .NET app from Visual Studio by creating a hosting plan and a unique app name.
+- **AKS**: Dev/Test preset, Free tier, and a node pool (Ubuntu, D2s_v5 size).
+- **Blob Storage**: create a container (lowercase name, private by default), then upload and download block blobs.
+- **Azure SQL Database**: single database with serverless General Purpose, firewall rule for your client IP, and the AdventureWorksLT sample.
+- **Cosmos DB**: NoSQL account, then a container in Data Explorer with a partition key and autoscale RU/s.
+- **Key Vault and Entra ID**: Key Vault stores secrets (Generate/Import); Entra ID tenants are created under Manage tenants.
+- **Logic Apps**: Consumption workflow with an RSS trigger and an email action; remember some procedures are general, so verify on Microsoft Learn.
+
+### Quick example
+```bash
+az group create -n rg-demo -l eastus
+az keyvault create -n kv-demo-12345 -g rg-demo
+az keyvault secret set --vault-name kv-demo-12345 -n DbPassword --value "S3cret!"
+az keyvault secret show --vault-name kv-demo-12345 -n DbPassword --query value -o tsv
+# S3cret!
+```
+
+> [!TIP]
+> Show you can turn each portal procedure into a CLI or Bicep step, and never hardcode keys: interviewers favor repeatable infrastructure and Key Vault over clicking and secrets in code.
+<!-- visual:end -->
+
 ## Detailed Guide to Selected Azure Categories and Services with Step-by-Step Procedures
 
 Hello Sivaraman! Building on the previous overview, this section expands each Azure category with **step-by-step procedures** for key services. These procedures are based on official Microsoft documentation (as of January 2026) and focus on getting started, such as creating resources, basic setup, and initial usage. For services where detailed steps weren't directly available from the sources, I've provided general guidance based on standard practices.

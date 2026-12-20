@@ -1,6 +1,54 @@
 <!-- part: Scenarios & challenges -->
 # AWS vs Azure for .NET Core: Complete Guide with Challenges and Solutions (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A side-by-side comparison of Azure and AWS for hosting .NET Core. Azure is tightly integrated with the Microsoft stack and Entra ID; AWS offers granular primitives and the broadest catalogue. Both can run .NET well, so the decision is ecosystem fit, team skills and cost.
+
+```mermaid
+flowchart LR
+    subgraph AZ["Azure"]
+        A1["App Service"]
+        A2["Azure SQL"]
+        A3["Service Bus"]
+        A4["Entra ID"]
+    end
+    subgraph AW["AWS"]
+        W1["Elastic Beanstalk / ECS"]
+        W2["RDS"]
+        W3["SQS and SNS"]
+        W4["IAM and Cognito"]
+    end
+    A1 ---|"equivalent"| W1
+    A2 ---|"equivalent"| W2
+    A3 ---|"equivalent"| W3
+    A4 ---|"equivalent"| W4
+```
+
+### Key points
+- **Integration** - Azure has first-class Visual Studio and .NET support.
+- **Philosophy** - Azure is managed and opinionated; AWS is granular and flexible.
+- **Identity** - Entra ID and Managed Identity versus IAM roles and Cognito.
+- **Hosting** - App Service versus Elastic Beanstalk, ECS or Lambda.
+- **Messaging** - Service Bus versus SQS and SNS.
+- **Learning curve** - gentler on Azure for Microsoft shops.
+- **Lock-in** - mitigate with containers, Terraform and OpenTelemetry.
+
+### Quick example
+```csharp
+// Same code shape, different SDK and credential model
+// Azure
+var blob = new BlobServiceClient(new Uri(url), new DefaultAzureCredential());
+// AWS (credentials come from the IAM role attached to the compute)
+var s3 = new Amazon.S3.AmazonS3Client(Amazon.RegionEndpoint.APSouth1);
+```
+
+> [!TIP]
+> Give a neutral answer with criteria (existing licences, team skills, services needed) instead of declaring one cloud better.
+<!-- visual:end -->
 
 ## AWS vs Azure for .NET Core: Complete Guide with Challenges and Solutions
 

@@ -1,6 +1,52 @@
 <!-- part: Query & coding banks -->
 # Linq - Linq all details (Claude)
-> From your notes · Claude · Claude · updated 4 Aug 2026
+> From your notes · Claude · updated 4 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A full LINQ guide: query vs method syntax, deferred execution, every standard operator category, null handling, IEnumerable vs IQueryable, PLINQ and pitfalls.
+
+```mermaid
+flowchart LR
+    A["LINQ"] --> B["Syntax"]
+    A --> C["Execution"]
+    A --> D["Operators"]
+    A --> E["Providers"]
+    B --> B1["Query syntax"]
+    B --> B2["Method syntax"]
+    C --> C1["Deferred"]
+    C --> C2["Immediate"]
+    D --> D1["Filter, project, order, group"]
+    D --> D2["Join, set, partition"]
+    D --> D3["Aggregate, quantify, element"]
+    E --> E1["Objects, EF, XML, PLINQ"]
+```
+
+### Key points
+- **Query vs method syntax** - same result; method syntax covers every operator.
+- **Deferred execution** - Where, Select, OrderBy run when enumerated.
+- **Immediate execution** - ToList, Count, Sum, First run right away.
+- **IEnumerable vs IQueryable** - in-memory delegates vs expression trees translated to SQL.
+- **First vs Single** - First takes the first match; Single throws if not exactly one.
+- **OrDefault variants** - return default instead of throwing.
+- **GroupBy** - yields groups with a Key; use Select to aggregate.
+- **SelectMany** - flattens nested collections.
+- **Pitfalls** - multiple enumeration, closures over changing variables, ToList too early.
+
+### Quick example
+```csharp
+var people = new[] { ("Asha", 30), ("Ravi", 25), ("Meena", 30) };
+var q = people.Where(p => p.Item2 >= 30).Select(p => p.Item1);  // not run yet
+foreach (var n in q) Console.WriteLine(n);
+// Asha
+// Meena
+```
+
+> [!TIP]
+> The classic question is deferred execution: show that changing the source after defining the query changes the result.
+<!-- visual:end -->
 
 ## Complete LINQ Guide — All Topics, Details & Sample Code
 

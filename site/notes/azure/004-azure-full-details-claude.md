@@ -1,6 +1,46 @@
 <!-- part: Complete guides -->
 # Azure full details (Claude)
-> From your notes · Claude · Claude · updated 27 Jul 2026
+> From your notes · Claude · updated 27 Jul 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A reference of all core Azure topics with configuration and .NET integration. Start from the basics (region, subscription, resource group, tenant, ARM) and the IaaS, PaaS, SaaS split, which decides how much you operate yourself.
+
+```mermaid
+flowchart LR
+    A["Azure Guide"] --> B["Fundamentals"]
+    A --> C["Compute"]
+    A --> D["Storage and Data"]
+    A --> E["Identity and Security"]
+    A --> F["Networking"]
+    A --> G["DevOps and Monitoring"]
+    C --> C1["VMs / App Service / Functions / AKS"]
+    D --> D1["Blob / SQL / Cosmos DB"]
+```
+
+### Key points
+- **Region** - physical location of data centers; choose near users and data.
+- **Subscription** - billing boundary that contains resource groups.
+- **Tenant (Entra ID)** - identity boundary for users and apps.
+- **ARM** - management layer behind every create, update and delete.
+- **IaaS** - you manage OS, runtime and app; highest control.
+- **PaaS** - you manage only the app; Azure runs OS and scaling.
+- **SaaS** - you just use the product, such as Microsoft 365.
+- **Default for .NET** - PaaS (App Service) unless you need OS-level control.
+
+### Quick example
+```bash
+az group create --name MyResourceGroup --location centralindia
+az appservice plan create -g MyResourceGroup -n MyPlan --sku B1
+az webapp create -g MyResourceGroup -p MyPlan -n my-unique-app-123 --runtime "dotnet:8"
+# Creates plan and web app; app is reachable at https://my-unique-app-123.azurewebsites.net
+```
+
+> [!TIP]
+> Web app names are globally unique (they become a DNS name), so a "name already in use" error is expected, not a bug.
+<!-- visual:end -->
 
 ## Complete Azure Guide — All Topics, Configuration & .NET Integration
 

@@ -1,6 +1,55 @@
 <!-- part: Query & coding banks -->
 # .NET Code Deep-Dive — Azure Functions (All Triggers) & How .NET Handles Every Ar (Claude)
-> From your notes · Claude · Claude · updated 9 Aug 2026
+> From your notes · Claude · updated 9 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> The code-level companion to the setup guide: how .NET implements Azure Functions with every trigger type and wires up each architecture. Use the isolated worker model, which is the current standard and the only option for .NET 8 and later.
+
+```mermaid
+flowchart LR
+    H["Functions host"] -->|"gRPC"| W["Isolated worker: your .NET code"]
+    HT["HTTP"] --> H
+    TM["Timer"] --> H
+    QU["Queue / Service Bus"] --> H
+    BL["Blob"] --> H
+    EH["Event Hubs / Event Grid"] --> H
+    CS["Cosmos DB"] --> H
+    W --> DI["DI, middleware, App Insights"]
+```
+
+### Key points
+- **Isolated worker** - separate process from the host, full control of dependencies and middleware.
+- **In-process** - legacy model reaching end of support in 2026; migrate.
+- **ConfigureFunctionsWebApplication** - enables ASP.NET Core integration.
+- **Triggers** - HTTP, Timer, Queue, Service Bus, Blob, Event Hubs, Event Grid, Cosmos DB.
+- **Bindings** - declarative input and output instead of manual SDK code.
+- **DI** - register services in Program.cs as in ASP.NET Core.
+- **Telemetry** - AddApplicationInsightsTelemetryWorkerService.
+- **Durable Functions** - orchestration for long workflows.
+
+### Quick example
+```csharp
+public class OrderFunctions(ILogger<OrderFunctions> log)
+{
+    [Function("ProcessOrder")]
+    public void Run([ServiceBusTrigger("orders", Connection = "ServiceBus")] string message)
+    {
+        log.LogInformation("Received {Message}", message);
+    }
+
+    [Function("Nightly")]
+    public void Timer([TimerTrigger("0 0 2 * * *")] TimerInfo timer)
+        => log.LogInformation("Nightly job at 02:00");
+}
+// Logs "Received ..." for each queue message and runs nightly
+```
+
+> [!TIP]
+> Use identity-based connections (ServiceBus__fullyQualifiedNamespace) instead of connection strings, and keep functions idempotent.
+<!-- visual:end -->
 
 ## .NET Code Deep-Dive — Azure Functions (All Triggers) & How .NET Handles Every Architecture Scenario
 

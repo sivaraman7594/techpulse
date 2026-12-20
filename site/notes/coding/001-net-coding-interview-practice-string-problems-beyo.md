@@ -2,6 +2,53 @@
 # .NET Coding Interview Practice — String Problems & Beyond (100+ More Problems) (Claude)
 > From your notes · Coding · Claude · updated 2 Aug 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> 100+ extra C# problems led by strings (the most asked topic), then arrays and numbers, recursion and backtracking, bit manipulation and practical tasks.
+
+```mermaid
+flowchart LR
+    A["Coding practice"] --> B["1 Strings"]
+    A --> C["2 Arrays and numbers"]
+    A --> D["3 Recursion and backtracking"]
+    A --> E["4 Bit manipulation"]
+    A --> F["5 Practical tasks"]
+    B --> B1["Checks"]
+    B --> B2["Reverse and palindrome"]
+    B --> B3["Substring and pattern"]
+    B --> B4["Transform and encode"]
+    B --> B5["Advanced algorithms"]
+```
+
+### Key points
+- **Palindrome** - two pointers from both ends, O(n).
+- **Frequency map** - Dictionary<char,int> solves anagram and duplicate problems.
+- **Sliding window** - longest substring without repeats in O(n).
+- **StringBuilder** - use it for repeated concatenation.
+- **Backtracking** - choose, recurse, undo; permutations and subsets.
+- **Bit tricks** - n & (n - 1) clears the lowest set bit; x ^ x = 0.
+- **Power of two** - n > 0 && (n & (n - 1)) == 0.
+- **Complexity** - state time and space after every solution.
+
+### Quick example
+```csharp
+static bool IsPalindrome(string s)
+{
+    int i = 0, j = s.Length - 1;
+    while (i < j)
+        if (s[i++] != s[j--]) return false;
+    return true;
+}
+Console.WriteLine(IsPalindrome("level"));  // True
+Console.WriteLine(IsPalindrome("hello"));  // False
+```
+
+> [!TIP]
+> Clarify case sensitivity, spaces and empty input before coding a string problem; those edge cases are where candidates lose points.
+<!-- visual:end -->
+
 ## .NET Coding Interview Practice — String Problems & Beyond (100+ More Problems)
 
 A dedicated extra practice set focused heavily on **strings** (the #1 most-asked coding topic in interviews), plus arrays, recursion/backtracking, and bit manipulation — all new problems, not duplicating your earlier massive coding bank.

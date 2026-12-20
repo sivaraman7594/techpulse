@@ -1,6 +1,51 @@
 <!-- part: Scenarios & challenges -->
 # Azure Challenges & Resolutions — Part 2 (Beyond Runtime Failures) (Claude)
-> From your notes · Claude · Claude · updated 8 Aug 2026
+> From your notes · Claude · updated 8 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Non-runtime Azure problems that hurt teams: security misconfiguration, cost, scaling, networking, CI/CD, data migration, compliance, distributed observability and containers. The common fix is least privilege, automation and guardrails before problems appear.
+
+```mermaid
+flowchart LR
+    P["Part 2 challenges"] --> S["Security"]
+    P --> C["Cost"]
+    P --> SC["Scaling"]
+    P --> N["Networking"]
+    P --> CI["CI/CD"]
+    P --> D["Data migration"]
+    P --> CO["Compliance"]
+    P --> O["Observability"]
+    P --> CT["Containers"]
+    S --> S1["Least privilege RBAC"]
+    S --> S2["No secrets in git"]
+```
+
+### Key points
+- **RBAC scope** - assign Contributor at resource group, not subscription.
+- **Custom roles** - grant only the actions needed.
+- **Secret leaks** - Managed Identity, Key Vault and push protection.
+- **Cost** - budgets, alerts, tags and right-sizing.
+- **Scaling** - autoscale rules plus load testing.
+- **Networking** - Private Endpoints and correct DNS.
+- **CI/CD** - OIDC auth, approvals, slot swaps.
+- **Compliance** - Azure Policy and audit logs.
+- **Observability** - correlation IDs across services.
+
+### Quick example
+```bash
+az role assignment create \
+  --assignee-object-id <principal-id> --assignee-principal-type ServicePrincipal \
+  --role "Website Contributor" \
+  --scope /subscriptions/<sub>/resourceGroups/rg-myapp-prod
+# Principal can manage web apps in this one resource group only
+```
+
+> [!TIP]
+> When asked about security hardening, start with scope: least privilege at the narrowest practical scope.
+<!-- visual:end -->
 
 ## Azure Challenges & Resolutions — Part 2 (Beyond Runtime Failures)
 

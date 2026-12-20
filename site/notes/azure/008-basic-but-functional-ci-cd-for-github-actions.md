@@ -2,6 +2,52 @@
 # basic but functional CI/CD for GitHub Actions
 > From your notes · CI/CD · updated 23 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A minimal GitHub Actions pipeline for .NET that builds, tests, publishes and deploys to Azure App Service on every push or pull request to main. One YAML file in .github/workflows is all that is needed.
+
+```mermaid
+flowchart LR
+    P["Push / PR to main"] --> CO["Checkout"]
+    CO --> SU["Setup .NET"]
+    SU --> RE["Restore"]
+    RE --> BU["Build"]
+    BU --> TE["Test"]
+    TE --> PU["Publish"]
+    PU --> DE["Deploy to App Service"]
+```
+
+### Key points
+- **Workflow file** - .github/workflows/dotnet-ci-cd.yml.
+- **Triggers** - push and pull_request on main.
+- **Runner** - GitHub-hosted ubuntu-latest VM.
+- **Steps** - restore, build, test, publish in order; a failure stops the rest.
+- **Publish profile** - simple deploy credential stored as a GitHub secret.
+- **Deploy** - azure/webapps-deploy action pushes the published folder.
+- **Better option** - OIDC login avoids long-lived publish profiles.
+
+### Quick example
+```yaml
+on:
+  push:
+    branches: [ "main" ]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "8.0.x" }
+      - run: dotnet test --configuration Release
+# Green check on the commit when tests pass
+```
+
+> [!TIP]
+> Mention that deploy should run only on main (not on PRs) and that publish profiles are being replaced by OIDC and federated credentials.
+<!-- visual:end -->
+
 Here is a clear, step-by-step process to set up a **basic but functional CI/CD pipeline** for a **.NET** application (e.g. .NET 6 / .NET 7 / .NET 8 Web API or MVC) using **GitHub Actions**.
 
 This follows the structure and style you showed — simple, explanatory, production-viable for many teams, and using versions that were common and stable around 2023–2025.

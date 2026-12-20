@@ -1,6 +1,50 @@
 <!-- part: Complete guides -->
 # Azure — Complete Guide With Full Explanations, Config & Interview Q&A (Claude)
-> From your notes · Claude · Claude · updated 4 Aug 2026
+> From your notes · Claude · updated 4 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A service-by-service Azure guide for .NET: what each service is, why it exists, how to configure it, plus interview Q&A. The core idea is that everything hangs off the Management Group, Subscription, Resource Group, Resource hierarchy, and that PaaS plus Managed Identity is the default choice.
+
+```mermaid
+flowchart TD
+    MG["Management Group"] --> SUB["Subscription"]
+    SUB --> RG["Resource Group"]
+    RG --> APP["App Service / Functions"]
+    RG --> DB["Azure SQL / Cosmos DB"]
+    RG --> ST["Storage"]
+    RG --> KV["Key Vault"]
+    APP -->|"Managed Identity"| DB
+    APP -->|"Managed Identity"| KV
+    APP -->|"Managed Identity"| ST
+```
+
+### Key points
+- **Hierarchy** - Management Group, Subscription, Resource Group, Resource; each level scopes policy, billing or lifecycle.
+- **Resource Group** - the cleanup and lifecycle boundary; delete the group and everything in it goes.
+- **Subscription** - billing and access boundary; use separate ones for Dev and Prod.
+- **IaaS vs PaaS** - default to PaaS (App Service) so Azure patches the OS and runtime.
+- **Functions** - serverless, event-driven, pay per execution.
+- **AKS vs Container Apps** - Container Apps for simple container workloads, AKS when you need full Kubernetes control.
+- **SQL vs Cosmos DB** - relational and transactional versus globally distributed NoSQL.
+- **Managed Identity** - removes secrets from code; the app authenticates as itself through Entra ID.
+- **Key Vault** - central, audited store for secrets, keys and certificates.
+
+### Quick example
+```bash
+# One resource group per environment keeps blast radius and RBAC clean
+az group create --name rg-shop-dev --location centralindia
+az group create --name rg-shop-prod --location centralindia
+az group list --query "[].name" -o tsv
+# rg-shop-dev
+# rg-shop-prod
+```
+
+> [!TIP]
+> When asked "Resource Group vs Subscription", answer in terms of purpose: Resource Group is the lifecycle boundary, Subscription is the billing and access boundary.
+<!-- visual:end -->
 
 ## Azure — Complete Guide With Full Explanations, Config & Interview Q&A
 

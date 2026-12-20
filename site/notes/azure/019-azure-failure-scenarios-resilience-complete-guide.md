@@ -1,6 +1,43 @@
 <!-- part: Scenarios & challenges -->
 # Azure Failure Scenarios & Resilience — Complete Guide (.NET Core + React/Angular (Claude)
-> From your notes · Claude · Claude · updated 8 Aug 2026
+> From your notes · Claude · updated 8 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Every major way a cloud app fails (transient network faults, cascading failures, database, messaging, deployment, monitoring) with the matching technique. Transient faults are normal in Azure, so retry with backoff and jitter, and protect callers with circuit breakers and timeouts.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Open: Failures exceed threshold
+    Open --> HalfOpen: Break duration elapsed
+    HalfOpen --> Closed: Probe succeeds
+    HalfOpen --> Open: Probe fails
+```
+
+### Key points
+- **Transient faults** - brief failures that succeed on retry; expected at cloud scale.
+- **Retry** - exponential backoff with jitter avoids retry storms.
+- **Circuit breaker** - stops hammering a failing dependency.
+- **Timeout** - bound every call so threads are not stuck.
+- **Bulkhead** - isolate resources so one dependency cannot exhaust all.
+- **Fallback** - degrade gracefully with cached or default data.
+- **Idempotency** - makes retries safe.
+- **Health checks and alerts** - detect failure early.
+- **Frontend** - show errors and retry in React or Angular.
+
+### Quick example
+```csharp
+builder.Services.AddHttpClient<IOrderApiClient, OrderApiClient>()
+    .AddStandardResilienceHandler();
+// Adds rate limiter, total timeout, retry (exponential, jitter), circuit breaker and attempt timeout
+```
+
+> [!TIP]
+> Distinguish transient errors (timeouts, 429, 503) from permanent ones (401, 400) and only retry the former.
+<!-- visual:end -->
 
 ## Azure Failure Scenarios & Resilience — Complete Guide (.NET Core + React/Angular)
 

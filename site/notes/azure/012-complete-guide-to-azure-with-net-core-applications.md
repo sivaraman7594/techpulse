@@ -1,6 +1,44 @@
 <!-- part: Complete guides -->
 # Complete Guide to Azure with .NET Core Applications (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A guide to hosting and running .NET Core apps on Azure, starting with the hosting options. Pick the host by how much control and container support you need; App Service is the default.
+
+```mermaid
+flowchart TD
+    N["Need to host .NET"] --> Q1{"Containers needed?"}
+    Q1 -->|"No"| Q2{"Event driven?"}
+    Q2 -->|"Yes"| FN["Azure Functions"]
+    Q2 -->|"No"| AS["App Service"]
+    Q1 -->|"Yes"| Q3{"Need full Kubernetes?"}
+    Q3 -->|"Yes"| AKS["AKS"]
+    Q3 -->|"No"| CA["Container Apps"]
+```
+
+### Key points
+- **App Service** - managed PaaS for web apps and APIs.
+- **App settings** - override appsettings.json and appear as environment variables.
+- **Hierarchical config** - use double underscore in env var names, for example My__Hierarchical__Key.
+- **Connection strings** - read via GetConnectionString.
+- **Functions** - serverless, event driven.
+- **Container Apps** - serverless containers with scale to zero.
+- **AKS** - full control and full operational cost.
+- **Slots** - staging slots enable zero-downtime swaps.
+
+### Quick example
+```bash
+az webapp config appsettings set -g MyRG -n my-app \
+  --settings "My__Hierarchical__Key=value" "ASPNETCORE_ENVIRONMENT=Production"
+# Reads in code as builder.Configuration["My:Hierarchical:Key"]
+```
+
+> [!TIP]
+> Know that colons in config keys become double underscores in environment variables on Linux App Service.
+<!-- visual:end -->
 
 Complete Guide to Azure with .NET Core Applications
 

@@ -1,6 +1,47 @@
 <!-- part: Query & coding banks -->
 # LINQ String Operations & General Programming Bank — 200+ Scenarios (Claude)
-> From your notes · Claude · Claude · updated 2 Aug 2026
+> From your notes · Claude · updated 2 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> 200+ LINQ scenarios in seven categories, covering characters, words, string lists, math, collection algorithms and text processing.
+
+```mermaid
+flowchart LR
+    A["LINQ string bank"] --> B["1 Character analysis"]
+    A --> C["2 Word processing"]
+    A --> D["3 String collections"]
+    A --> E["4 Number and math"]
+    A --> F["5 Collection algorithms"]
+    A --> G["6 Text scenarios"]
+    A --> H["7 Advanced techniques"]
+```
+
+### Key points
+- **Characters** - GroupBy(c => c) for frequency, Where(char.IsLetter) to filter.
+- **Words** - Split then GroupBy, OrderByDescending, Take.
+- **Case-insensitive** - use StringComparer.OrdinalIgnoreCase in Distinct and GroupBy.
+- **String collections** - OrderBy(s => s.Length), Contains, Any.
+- **Math** - Sum, Max, Aggregate over digits.
+- **Collections** - Zip, Chunk, Skip/Take paging.
+- **Text processing** - Regex plus LINQ for logs and CSV.
+- **Cheat sheet** - the LINQ string method table lists the common calls.
+
+### Quick example
+```csharp
+string text = "the cat and the dog and the bird";
+var top = text.Split(' ')
+              .GroupBy(w => w)
+              .OrderByDescending(g => g.Count())
+              .First();
+Console.WriteLine($"{top.Key}: {top.Count()}");  // the: 3
+```
+
+> [!TIP]
+> Specify the string comparison explicitly; culture-sensitive defaults are a common source of subtle bugs.
+<!-- visual:end -->
 
 ## LINQ String Operations & General Programming Bank — 200+ Scenarios
 

@@ -1,6 +1,49 @@
 <!-- part: Complete guides -->
 # Azure complete guide (Claude)
-> From your notes · Claude · Claude · updated 27 Jul 2026
+> From your notes · Claude · updated 27 Jul 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A second, deeper Azure reference covering how ARM works plus governance, hybrid, disaster recovery, integration, API Management, CDN, networking and the Well-Architected Framework. The key idea is that every Azure action, whether Portal, CLI or SDK, goes through the single ARM control plane.
+
+```mermaid
+sequenceDiagram
+    participant U as Portal / CLI / SDK
+    participant A as ARM API
+    participant E as Entra ID
+    participant R as RBAC
+    participant P as Resource Provider
+    U->>A: Request (JSON desired state)
+    A->>E: Authenticate caller
+    A->>R: Authorize action
+    A->>P: Validate and pass request
+    P-->>A: Create / update / delete result
+    A-->>U: Response
+```
+
+### Key points
+- **ARM** - single control plane; Portal, CLI, PowerShell and SDKs are just different front doors.
+- **Bicep and ARM templates** - can recreate anything done manually because they call the same API.
+- **Management Groups** - apply policy and RBAC across many subscriptions at once.
+- **Azure Policy** - enforces rules (allowed regions, required tags) on resources.
+- **RBAC** - role assignments at a scope that inherit downward.
+- **Disaster recovery** - plan with RPO and RTO targets and region pairs.
+- **Integration services** - Service Bus, Event Grid, Logic Apps for decoupling.
+- **API Management** - gateway for auth, throttling and versioning of APIs.
+- **Well-Architected Framework** - reliability, security, cost, operational excellence, performance.
+
+### Quick example
+```bash
+# See the REST call behind any CLI command
+az group show --name MyRG --debug 2>&1 | grep -i "request url"
+# Request URL: 'https://management.azure.com/subscriptions/<id>/resourcegroups/MyRG?api-version=...'
+```
+
+> [!TIP]
+> Say "everything goes through ARM" when explaining why IaC works and why RBAC and Policy apply uniformly to Portal and CLI actions.
+<!-- visual:end -->
 
 ## Azure Advanced & Complete Reference — Part 2 (Deeper & Additional Topics)
 

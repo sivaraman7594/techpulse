@@ -1,6 +1,48 @@
 <!-- part: Scenarios & challenges -->
 # Complete Azure challenges (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A broad guide to Azure services and their typical challenges for .NET: authentication, compute, data, messaging, storage, monitoring, networking, DevOps and scaling. For each area, know the main failure and its standard fix.
+
+```mermaid
+flowchart LR
+    T["Azure challenges"] --> A["Auth: 401 / 403"]
+    T --> B["Compute: cold start, memory"]
+    T --> C["Data: throttling, timeouts"]
+    T --> D["Messaging: poison messages"]
+    T --> E["Network: private DNS"]
+    T --> F["Scale: wrong tier"]
+    A --> A1["Fix RBAC scope and identity"]
+    D --> D1["Dead-letter queue"]
+```
+
+### Key points
+- **403 from Key Vault** - Managed Identity off or RBAC role missing.
+- **Cold start** - Always On, premium plans or pre-warmed instances.
+- **SQL transient errors** - enable EF Core retry on failure.
+- **Cosmos 429** - add RU or back off using the retry-after header.
+- **Poison messages** - dead-letter after max delivery count.
+- **Private endpoints** - require private DNS zones to resolve.
+- **Monitoring** - Application Insights with alerts.
+- **Autoscale** - metric rules and sensible min and max.
+
+### Quick example
+```csharp
+builder.Services.AddDbContext<AppDbContext>(o =>
+    o.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure(
+        maxRetryCount: 5,
+        maxRetryDelay: TimeSpan.FromSeconds(10),
+        errorNumbersToAdd: null)));
+// Transient SQL errors are retried automatically
+```
+
+> [!TIP]
+> When troubleshooting, state the order: identity, then permissions and scope, then network, then code.
+<!-- visual:end -->
 
 ## Complete Azure Guide for .NET Core Developers
 

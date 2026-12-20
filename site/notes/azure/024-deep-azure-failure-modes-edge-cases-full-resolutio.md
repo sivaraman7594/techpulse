@@ -2,6 +2,56 @@
 # Deep Azure Failure Modes, Edge Cases & Full Resolution Guide (Grok)
 > From your notes · Azure · Grok · updated 7 Aug 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Exactly what happens inside Azure when things go wrong (network loss, throttling, lock expiry, region failure, poison messages) and the code that handles it. In Service Bus a message is never lost because of a network drop; its lock expires, delivery count rises and it eventually dead-letters.
+
+```mermaid
+sequenceDiagram
+    participant C as Consumer
+    participant S as Service Bus
+    participant D as Dead-letter queue
+    S->>C: Deliver message with lock
+    Note over C: Network drops, cannot Complete
+    S->>S: Lock expires, DeliveryCount + 1
+    S->>C: Redeliver message
+    S->>D: Move when DeliveryCount reaches MaxDeliveryCount
+```
+
+### Key points
+- **Peek-lock** - message is locked, not deleted, while processed.
+- **Lock expiry** - message becomes visible again and DeliveryCount increments.
+- **MaxDeliveryCount** - default 10; then dead-lettered.
+- **Removal** - only by Complete, TTL expiry, or DLQ purge.
+- **Lock renewal** - the processor auto-renews for long work.
+- **Idempotent handlers** - required because redelivery happens.
+- **Throttling** - 429 or 503; honor retry-after and back off.
+- **Region failure** - needs geo-replication or failover design.
+- **Poison messages** - inspect and resubmit from the DLQ.
+
+### Quick example
+```csharp
+var processor = client.CreateProcessor("orders", new ServiceBusProcessorOptions
+{
+    MaxConcurrentCalls = 4,
+    MaxAutoLockRenewalDuration = TimeSpan.FromMinutes(5),
+    AutoCompleteMessages = false
+});
+processor.ProcessMessageAsync += async args =>
+{
+    await HandleAsync(args.Message);       // must be idempotent
+    await args.CompleteMessageAsync(args.Message);
+};
+processor.ProcessErrorAsync += args => { Console.WriteLine(args.Exception.Message); return Task.CompletedTask; };
+await processor.StartProcessingAsync();
+```
+
+> [!TIP]
+> Say that Service Bus is at-least-once, so exactly-once effect comes from idempotent processing, not from the broker.
+<!-- visual:end -->
+
 ## Deep Azure Failure Modes, Edge Cases & Full Resolution Guide  
 **.NET Core Focus — Exact Behaviour When Things Go Wrong**
 

@@ -1,6 +1,48 @@
 <!-- part: Query & coding banks -->
 # Complete Guide to Number & String Operations with LINQ (300+ Examples) (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> 300+ number and string examples solved with LINQ one-liners, from basics to interview problems and real-world data processing.
+
+```mermaid
+flowchart LR
+    A["LINQ number and string guide"] --> B["Number operations"]
+    A --> C["String operations"]
+    A --> D["Combined"]
+    A --> E["Interview problems"]
+    A --> F["Real-world scenarios"]
+    B --> B1["Filter, math, aggregate"]
+    C --> C1["Basic to complex"]
+    D --> D1["Conversion and formatting"]
+    E --> E1["Number, string, LINQ-specific"]
+```
+
+### Key points
+- **Where / Select** - filter and transform sequences.
+- **Aggregate** - Sum, Min, Max, Average; Aggregate for custom folds.
+- **GroupBy + Count** - character or word frequency.
+- **OrderBy / ThenBy** - multi-key sorting.
+- **Distinct / Except** - uniqueness and set difference.
+- **Deferred execution** - queries run when enumerated; call ToList to materialize.
+- **string.Concat / Join** - rebuild strings from query results.
+
+### Quick example
+```csharp
+int[] numbers = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+var evens = numbers.Where(n => n % 2 == 0);
+Console.WriteLine(string.Join(",", evens));            // 2,4,6,8,10
+string word = "banana";
+var freq = word.GroupBy(c => c).Select(g => $"{g.Key}:{g.Count()}");
+Console.WriteLine(string.Join(" ", freq));             // b:1 a:3 n:2
+```
+
+> [!TIP]
+> LINQ is short but can hide cost: avoid calling Count() or re-enumerating a deferred query inside loops.
+<!-- visual:end -->
 
 Complete Guide to Number & String Operations with LINQ (300+ Examples)
 

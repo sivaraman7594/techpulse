@@ -2,6 +2,53 @@
 # production-ready GitHub Actions CI/CD pipeline
 > From your notes · CI/CD · updated 23 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A production-grade GitHub Actions pipeline for .NET: restore caching, tests with coverage, artifact upload and deploy to App Service. Separate build from deploy so the exact tested artifact is what ships.
+
+```mermaid
+flowchart LR
+    T["Push / PR / manual"] --> B["Job: build and test"]
+    B --> COV["Coverage report"]
+    B --> ART["Upload artifact"]
+    ART --> D["Job: deploy"]
+    D --> ENV["Environment: production"]
+    ENV --> APP["Azure App Service"]
+```
+
+### Key points
+- **Triggers** - push and PR on main and develop, plus workflow_dispatch.
+- **NuGet caching** - speeds restore using the lock file or csproj hash.
+- **Tests and coverage** - fail fast before any deploy.
+- **Artifacts** - build once, deploy the same package everywhere.
+- **needs** - orders deploy after build.
+- **Environments** - add approvals and scoped secrets.
+- **OIDC** - azure/login with federated credentials replaces stored secrets.
+- **Concurrency** - prevents overlapping deploys.
+
+### Quick example
+```yaml
+permissions:
+  id-token: write
+  contents: read
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+steps:
+  - uses: azure/login@v2
+    with:
+      client-id: ${{ secrets.AZURE_CLIENT_ID }}
+      tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+      subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+# Login succeeds with a short-lived token, no client secret stored
+```
+
+> [!TIP]
+> Mention OIDC federated credentials and building once, deploying the same artifact to each environment.
+<!-- visual:end -->
+
 Here’s a **complete, production-ready GitHub Actions CI/CD pipeline** for a modern **.NET** application (typically .NET 6 / 8 / 9 / ASP.NET Core Web API or MVC project) as of 2026.
 
 This pipeline includes:

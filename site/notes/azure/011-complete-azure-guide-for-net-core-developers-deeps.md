@@ -1,6 +1,49 @@
 <!-- part: Complete guides -->
 # Complete Azure Guide for .NET Core Developers (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A .NET developer guide to Azure that starts with identity: Microsoft Entra ID app registrations, authentication flows and how apps get tokens. Choose the flow by who is calling whom (user, daemon, API chain, headless device).
+
+```mermaid
+flowchart TD
+    Q["Who is calling?"] --> W["User on web app"]
+    Q --> D["Service or daemon"]
+    Q --> API["API calling API"]
+    Q --> CLI["CLI / headless"]
+    W --> W1["Authorization Code"]
+    D --> D1["Client Credentials"]
+    API --> A1["On-behalf-of"]
+    CLI --> C1["Device Code"]
+```
+
+### Key points
+- **App registration** - creates the security principal for your app in Entra ID.
+- **Client ID and Tenant ID** - identify the app and directory.
+- **Client secret or certificate** - credential for confidential clients; prefer certificates or Managed Identity.
+- **Authorization Code** - web app sign-in via Microsoft.Identity.Web.
+- **Client Credentials** - app-to-app with no user.
+- **On-behalf-of** - API exchanges the user token to call a downstream API.
+- **Device Code** - for tools without a browser.
+- **Managed Identity** - best choice when running in Azure.
+
+### Quick example
+```csharp
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddMicrosoftIdentityWebApi(builder.Configuration.GetSection("AzureAd"));
+
+app.UseAuthentication();
+app.UseAuthorization();
+// Requests without a valid Entra ID bearer token get 401
+```
+
+> [!TIP]
+> Interviewers like the distinction: delegated permissions (user present) versus application permissions (client credentials, no user).
+<!-- visual:end -->
 
 Complete Azure Guide for .NET Core Developers
 

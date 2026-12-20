@@ -1,6 +1,62 @@
 <!-- part: Scenarios & challenges -->
 # Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
-> From your notes · Claude · Claude · updated 9 Aug 2026
+> From your notes · Claude · updated 9 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A setup order for .NET apps on Azure, starting from a baseline (resource group, Key Vault, App Service, identity, monitoring) and layering scenario services for microservices, events, real-time, serverless and hybrid. Always build the baseline first.
+
+```mermaid
+flowchart TD
+    B["Baseline"] --> RG["Resource Group"]
+    RG --> KV["Key Vault"]
+    KV --> AS["App Service"]
+    AS --> MI["Managed Identity"]
+    MI --> AI["Application Insights"]
+    AI --> SC["Add scenario services"]
+    SC --> M["Microservices"]
+    SC --> EV["Event-driven"]
+    SC --> RT["Real-time"]
+    SC --> SL["Serverless"]
+```
+
+### Key points
+- **Resource Group** - created first with a naming convention such as rg-app-env.
+- **Key Vault early** - secrets go in from day one.
+- **App Service** - Linux plan with a supported .NET runtime.
+- **Managed Identity** - grants the app access without credentials.
+- **Monitoring** - add Application Insights at the baseline.
+- **Microservices** - Container Apps or AKS plus API gateway.
+- **Event-driven** - Service Bus or Event Grid plus Functions.
+- **Real-time** - Azure SignalR Service.
+
+### Quick example
+```bicep
+param location string = resourceGroup().location
+
+resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
+  name: 'asp-myapp-prod'
+  location: location
+  kind: 'linux'
+  sku: { name: 'P1v3' }
+  properties: { reserved: true }
+}
+resource app 'Microsoft.Web/sites@2023-12-01' = {
+  name: 'app-myapp-prod'
+  location: location
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    serverFarmId: plan.id
+    siteConfig: { linuxFxVersion: 'DOTNETCORE|8.0' }
+  }
+}
+```
+
+> [!TIP]
+> Mention that you would codify the baseline in Bicep so every environment is identical.
+<!-- visual:end -->
 
 ## Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario
 

@@ -1,6 +1,55 @@
 <!-- part: Query & coding banks -->
 # MASSIVE LINQ Query Bank — 200+ Scenarios (Matches Your SQL Server Query Bank) (Claude)
-> From your notes · Claude · Claude · updated 1 Aug 2026
+> From your notes · Claude · updated 1 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> 200+ LINQ scenarios in fifteen categories that mirror the SQL Server query bank, so each SQL pattern has a LINQ equivalent.
+
+```mermaid
+flowchart LR
+    A["LINQ bank"] --> B["Shaping"]
+    A --> C["Combining"]
+    A --> D["Testing and slicing"]
+    A --> E["EF Core and business"]
+    B --> B1["Filter and project"]
+    B --> B2["Ordering"]
+    C --> C1["Join and GroupJoin"]
+    C --> C2["GroupBy and aggregates"]
+    C --> C3["Set operations"]
+    D --> D1["Any All Contains"]
+    D --> D2["Take Skip Chunk"]
+    D --> D3["First Single ElementAt"]
+    E --> E1["Include, AsNoTracking, async"]
+    E --> E2["Modification and scenarios"]
+```
+
+### Key points
+- **WHERE / SELECT** - Where and Select.
+- **INNER JOIN** - Join; **LEFT JOIN** - GroupJoin plus DefaultIfEmpty.
+- **GROUP BY / HAVING** - GroupBy then Where on the group.
+- **EXISTS / IN** - Any and Contains.
+- **UNION / INTERSECT / EXCEPT** - Union, Intersect, Except.
+- **OFFSET FETCH** - Skip and Take.
+- **ROW_NUMBER / RANK** - OrderBy then Select with index, or group and rank.
+- **EF Core** - AsNoTracking for reads, Include to avoid N+1, async methods.
+
+### Quick example
+```csharp
+var result = employees
+    .GroupBy(e => e.DeptId)
+    .Select(g => new { Dept = g.Key, Count = g.Count(), Avg = g.Average(e => e.Salary) })
+    .Where(x => x.Count > 1);
+// Dept=1, Count=3, Avg=88333.33
+// Dept=2, Count=2, Avg=70000
+// SQL: GROUP BY DeptId HAVING COUNT(*) > 1
+```
+
+> [!TIP]
+> When translating SQL to LINQ, name the clause you are replacing; and in EF Core avoid methods that cannot translate to SQL inside the query.
+<!-- visual:end -->
 
 ## MASSIVE LINQ Query Bank — 200+ Scenarios (Matches Your SQL Server Query Bank)
 

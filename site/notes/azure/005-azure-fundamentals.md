@@ -2,6 +2,48 @@
 # Azure Fundamentals
 > From your notes · Azure · updated 23 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A catalogue of Azure services grouped by category (AI, compute, storage, databases, networking, security, DevOps and more), with intro concepts like service models, subscriptions, resource groups and regions. Learn the categories first, then pick the right service inside each.
+
+```mermaid
+flowchart LR
+    AZ["Azure"] --> AI["AI + ML"]
+    AZ --> CMP["Compute"]
+    AZ --> STO["Storage"]
+    AZ --> DB["Databases"]
+    AZ --> NET["Networking"]
+    AZ --> SEC["Identity + Security"]
+    AZ --> INT["Integration"]
+    AZ --> DEV["DevOps"]
+    AZ --> ANA["Analytics"]
+```
+
+### Key points
+- **IaaS** - virtualized hardware such as VMs.
+- **PaaS** - managed platform such as App Service.
+- **SaaS** - complete product such as Microsoft 365.
+- **Subscription** - billing unit; **Resource Group** - logical container; **Region** - geography.
+- **Interfaces** - Portal, CLI, PowerShell and REST APIs all reach the same platform.
+- **Azure Arc** - extends Azure management to on-premises and other clouds.
+- **AI Services** - prebuilt vision, speech and language APIs; **Azure OpenAI** for generative models.
+- **Synapse and Databricks** - analytics and big data.
+
+### Quick example
+```bash
+# Explore what is available
+az account list-locations --query "[?metadata.regionType=='Physical'].name" -o tsv | head -5
+az provider list --query "[?registrationState=='Registered'].namespace" -o tsv | head -5
+# Microsoft.Compute
+# Microsoft.Storage ...
+```
+
+> [!TIP]
+> Be ready to place a service in its category and model (for example Azure Functions is serverless PaaS compute) instead of just listing names.
+<!-- visual:end -->
+
 ## Comprehensive Guide to Microsoft Azure: Services, Categories, and Key Topics
 
 Hello Sivaraman! As you're preparing a document on Microsoft Azure (often simply called Azure), this guide provides a structured, detailed overview based on the latest available information as of January 2026. Azure is Microsoft's cloud computing platform, offering over 200 services across Infrastructure as a Service (IaaS), Platform as a Service (PaaS), and Software as a Service (SaaS) models. It enables businesses to build, deploy, and manage applications globally with scalability, security, and hybrid capabilities.

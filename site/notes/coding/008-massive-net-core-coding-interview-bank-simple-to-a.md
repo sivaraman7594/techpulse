@@ -2,6 +2,60 @@
 # MASSIVE .NET Core Coding Interview Bank — Simple to Advanced (200+ Items) (Claude)
 > From your notes · Coding · Claude · updated 1 Aug 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A reviewed bank of 200 runnable .NET Core coding items in 15 categories (items 1 to 200): C# fundamentals, strings, OOP, collections, exceptions, delegates, async, file I/O, design patterns, Web APIs, calling APIs, EF Core, DI, unit testing and senior-level mini scenarios such as an LRU cache and rate limiter. Each fenced block is its own scope, and a final checklist lists what to rehearse.
+
+```mermaid
+flowchart LR
+    A["200-item coding bank"] --> B["Language 1-95"]
+    A --> C["IO and patterns 96-140"]
+    A --> D["Web and data 141-165"]
+    A --> E["Quality 166-200"]
+    B --> B1["Fundamentals, strings, OOP"]
+    B --> B2["Collections, exceptions, delegates"]
+    B --> B3["Async and multithreading"]
+    C --> C1["File IO and JSON"]
+    C --> C2["Design patterns"]
+    C --> C3["Building Web APIs"]
+    D --> D1["HttpClient and Polly"]
+    D --> D2["EF Core"]
+    E --> E1["DI patterns"]
+    E --> E2["xUnit and Moq"]
+    E --> E3["Mini scenarios"]
+```
+
+### Key points
+- **Fundamentals and strings (1-30)**: tuple swap, primes, GCD, pattern matching, records, valid parentheses, string compression.
+- **OOP (31-45)**: encapsulation, polymorphism, template method, indexers, IComparable, explicit interface members.
+- **Collections (46-60)**: generics, ConcurrentDictionary, PriorityQueue, `yield return`, `Span<T>`.
+- **Exceptions (61-70)**: catch specific types first, rethrow with `throw;`, filters, global middleware, retry with backoff.
+- **Delegates and events (71-80)**: Func and Action, closures, and unsubscribing to avoid leaks.
+- **Async (81-95)**: WhenAll, CancellationToken, SemaphoreSlim, Channel, the `.Result` deadlock and its fix, Interlocked.
+- **Design patterns (106-120)**: singleton, factory, builder, strategy, decorator, repository and unit of work, mediator.
+- **Web APIs (121-140)**: minimal API vs controllers, validation, PATCH, custom middleware, filters, versioning, rate limiting, health checks.
+- **EF Core and HttpClient (141-165)**: typed clients, Polly retry, query filters for soft delete, RowVersion concurrency, compiled queries.
+- **DI, testing and scenarios (166-200)**: lifetimes and the captive dependency, keyed services, Moq, WebApplicationFactory, LRU cache, circuit breaker, idempotency keys.
+
+### Quick example
+```csharp
+static async Task<string[]> FetchAllAsync(string[] urls, CancellationToken ct)
+{
+    using var client = new HttpClient();
+    var tasks = urls.Select(u => client.GetStringAsync(u, ct)); // start all calls
+    return await Task.WhenAll(tasks);                           // await together
+}
+// using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+// var pages = await FetchAllAsync(new[] { "https://example.com" }, cts.Token);
+// pages.Length -> 1
+```
+
+> [!TIP]
+> Avoid `.Result` and `.Wait()` on tasks because they can deadlock; say "async all the way" and pass a CancellationToken. Be ready to write an LRU cache or rate limiter live.
+<!-- visual:end -->
+
 ## MASSIVE .NET Core Coding Interview Bank — Simple to Advanced (200+ Items)
 ### (Manually reviewed and corrected — v2)
 

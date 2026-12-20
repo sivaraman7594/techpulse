@@ -2,6 +2,44 @@
 # Step by step for Azure CI/CD
 > From your notes · CI/CD · updated 23 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A topic-by-topic walkthrough of the Azure pieces behind a GitHub Actions deployment of a .NET app: App Service, resource group, credentials, secrets, slots and monitoring. Set up Azure first, then let the workflow deploy into it.
+
+```mermaid
+flowchart TD
+    A["Create Resource Group"] --> B["Create App Service Plan and Web App"]
+    B --> C["Configure deploy credentials"]
+    C --> D["Add GitHub secrets"]
+    D --> E["Workflow builds and deploys"]
+    E --> F["Staging slot"]
+    F -->|"Swap"| G["Production"]
+```
+
+### Key points
+- **App Service** - PaaS host for .NET with built-in runtime, slots, custom domains and TLS.
+- **Linux vs Windows** - Linux is usually cheaper and faster for ASP.NET Core.
+- **Runtime stack** - choose .NET 8 or newer LTS to match the project.
+- **Publish profile** - quick deploy credential kept as a GitHub secret.
+- **OIDC** - preferred modern alternative with no stored secret.
+- **Deployment slots** - deploy to staging, warm up, then swap.
+- **App settings** - configure environment values in Azure, not in the repo.
+
+### Quick example
+```bash
+az group create -n rg-demo -l centralindia
+az appservice plan create -g rg-demo -n plan-demo --is-linux --sku B1
+az webapp create -g rg-demo -p plan-demo -n my-dotnet-app-123 --runtime "DOTNETCORE:8.0"
+az webapp deployment slot create -g rg-demo -n my-dotnet-app-123 --slot staging
+# Slot URL: https://my-dotnet-app-123-staging.azurewebsites.net
+```
+
+> [!TIP]
+> Slots need Standard tier or higher; mention this when proposing zero-downtime swaps on a basic plan.
+<!-- visual:end -->
+
 ### Introduction to Azure Integration in .NET CI/CD Pipeline with GitHub Actions
 
 Hello Sivaraman! Setting up a CI/CD pipeline for a .NET application using GitHub Actions with Azure deployment involves several Azure-specific topics. Below, I'll cover **all key Azure-related details topic-wise**, in a **step-by-step approach**. Each topic includes explanations, steps, examples, and best practices (based on stable patterns from 2023–2025, but compatible with current .NET 8/9).

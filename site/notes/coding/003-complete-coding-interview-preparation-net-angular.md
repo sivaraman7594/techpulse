@@ -2,6 +2,52 @@
 # Complete Coding Interview Preparation — .NET, Angular & React (Low to High Level (Claude)
 > From your notes · Coding · Claude · updated 30 Jul 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A coding-round guide in three stacks (C#/.NET, Angular, React) ordered from warm-ups to advanced, plus a process for live coding.
+
+```mermaid
+flowchart LR
+    A["Coding interview prep"] --> B["C# and .NET"]
+    A --> C["Angular"]
+    A --> D["React"]
+    A --> E["Live coding process"]
+    B --> B1["Basics, arrays, strings"]
+    B --> B2["Data structures, sorting"]
+    B --> B3["LINQ, async, OOP design"]
+    C --> C1["Debounced search, pipes, directives"]
+    C --> C2["Reactive forms, data table"]
+    D --> D1["Custom hooks"]
+    D --> D2["Infinite scroll, modal, mini-Redux"]
+```
+
+### Key points
+- **FizzBuzz** - check divisible by 15 first.
+- **Data structures from scratch** - linked list, stack, queue, tree.
+- **Sorting/searching** - know binary search and one O(n log n) sort.
+- **Async problems** - Task.WhenAll, SemaphoreSlim, cancellation tokens.
+- **Debounce** - Angular uses RxJS debounceTime; React uses a useDebounce hook.
+- **Custom hooks** - useFetch must clean up or cancel on unmount.
+- **Process** - clarify, plan aloud, code, test with examples, discuss complexity.
+
+### Quick example
+```csharp
+for (int i = 1; i <= 15; i++)
+{
+    if (i % 15 == 0) Console.Write("FizzBuzz ");
+    else if (i % 3 == 0) Console.Write("Fizz ");
+    else if (i % 5 == 0) Console.Write("Buzz ");
+    else Console.Write(i + " ");
+}
+// 1 2 Fizz 4 Buzz Fizz 7 8 Fizz Buzz 11 Fizz 13 14 FizzBuzz
+```
+
+> [!TIP]
+> Think aloud and test your solution with a small example before saying you are done; process counts as much as code.
+<!-- visual:end -->
+
 ## Complete Coding Interview Preparation — .NET, Angular & React (Low to High Level)
 
 This is a hands-on CODING guide — real problems with full solutions, organized from fundamentals to advanced, across C#/.NET, Angular (TypeScript), and React (JavaScript/TypeScript).

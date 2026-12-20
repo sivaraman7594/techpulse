@@ -1,6 +1,50 @@
 <!-- part: Interview Q&A -->
 # Azure differences (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A topic map for .NET on Azure: identity, compute, data, messaging, storage, monitoring, networking, DevOps, scaling and common challenges, each with options compared. The recurring answer is to choose the service by workload shape, and authenticate with Managed Identity.
+
+```mermaid
+flowchart LR
+    G["Azure for .NET"] --> I["Identity"]
+    G --> C["Compute"]
+    G --> D["Data"]
+    G --> M["Messaging"]
+    G --> S["Storage"]
+    G --> O["Monitoring"]
+    G --> N["Networking"]
+    G --> V["DevOps"]
+    G --> P["Scaling"]
+```
+
+### Key points
+- **Identity** - Entra ID, Managed Identity, Microsoft.Identity.Web.
+- **Compute** - App Service, Functions, Container Apps, AKS.
+- **Data** - Azure SQL, Cosmos DB, Redis cache.
+- **Messaging** - Service Bus for commands, Event Grid for events, Event Hubs for streams.
+- **Storage** - Blob for files, Queues for simple work items.
+- **Observability** - Application Insights and Log Analytics.
+- **Network security** - VNet, Private Endpoints, NSGs.
+- **Scaling** - autoscale rules and the right plan tier.
+- **Challenges** - throttling, transient faults, cold starts, secret handling.
+
+### Quick example
+```csharp
+builder.Services.AddAzureClients(c =>
+{
+    c.AddBlobServiceClient(new Uri("https://mystore.blob.core.windows.net"));
+    c.UseCredential(new DefaultAzureCredential());
+});
+// Blob client authenticates through Managed Identity in Azure, developer login locally
+```
+
+> [!TIP]
+> Compare options with a reason (for example Service Bus versus Storage Queues: ordering, dead-lettering and transactions) rather than reciting features.
+<!-- visual:end -->
 
 ## Complete Azure Guide for .NET Core Developers
 

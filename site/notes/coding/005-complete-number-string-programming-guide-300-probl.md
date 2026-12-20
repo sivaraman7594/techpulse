@@ -1,6 +1,49 @@
 <!-- part: Query & coding banks -->
 # Complete Number & String Programming Guide — 300+ Problems With Output (C# + LIN (Claude)
-> From your notes · Claude · Claude · updated 13 Aug 2026
+> From your notes · Claude · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> 300+ number and string problems in eight parts, each shown with output, from number basics to mixed interview classics.
+
+```mermaid
+flowchart LR
+    A["300 problems"] --> B["1 Number basics"]
+    A --> C["2 Number arrays"]
+    A --> D["3 String basics"]
+    A --> E["4 String LINQ"]
+    A --> F["5 Advanced strings"]
+    A --> G["6 Real-world mixes"]
+    A --> H["7 Bit and math"]
+    A --> I["8 Interview classics"]
+```
+
+### Key points
+- **Digit tricks** - n % 10 gets the last digit, n / 10 drops it.
+- **Prime / GCD / factorial** - Euclid for GCD, sqrt bound for primes.
+- **Array algorithms** - second largest, rotate, missing number via sum or XOR.
+- **String basics** - reverse, vowels, case toggles.
+- **LINQ strings** - GroupBy for frequency, Distinct, OrderBy.
+- **Advanced** - sliding window, anagram groups.
+- **Bits** - n & 1 for odd, shifts for powers of two.
+- **Cheat sheet** - the LINQ method table near the end maps need to method.
+
+### Quick example
+```csharp
+static int DigitSum(int n)
+{
+    int sum = 0;
+    while (n > 0) { sum += n % 10; n /= 10; }
+    return sum;
+}
+Console.WriteLine(DigitSum(1234));  // 10
+```
+
+> [!TIP]
+> Always say what happens for 0, negatives and empty input; many classic problems fail on those.
+<!-- visual:end -->
 
 ## Complete Number & String Programming Guide — 300+ Problems With Output (C# + LINQ)
 

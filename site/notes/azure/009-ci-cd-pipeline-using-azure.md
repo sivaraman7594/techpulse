@@ -2,6 +2,49 @@
 # CI/CD pipeline using Azure
 > From your notes · CI/CD · updated 23 Jan 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> How to build a CI/CD pipeline with Azure DevOps Pipelines. Prefer YAML (pipeline as code, versioned with your source) over the Classic editor; CI builds and tests, CD releases through environments.
+
+```mermaid
+flowchart LR
+    C["Commit"] --> CI["CI: restore, build, test"]
+    CI --> A["Publish artifact"]
+    A --> DEV["Deploy Dev"]
+    DEV --> STG["Deploy Staging"]
+    STG -->|"Manual approval"| PRD["Deploy Production"]
+```
+
+### Key points
+- **Azure DevOps** - hosts repos, pipelines, boards and artifacts.
+- **YAML pipelines** - azure-pipelines.yml in the repo; reviewable and versioned.
+- **Classic editor** - visual, but not version-controlled with code.
+- **Trigger** - branch filter such as main.
+- **Pool** - agent image, for example ubuntu-latest.
+- **Stages, jobs, steps** - the hierarchy of a pipeline.
+- **Environments** - target for approvals and checks before production.
+- **Service connection** - how the pipeline authenticates to Azure.
+
+### Quick example
+```yaml
+trigger:
+- main
+pool:
+  vmImage: ubuntu-latest
+steps:
+- task: UseDotNet@2
+  inputs: { packageType: sdk, version: 8.x }
+- task: DotNetCoreCLI@2
+  inputs: { command: build, projects: "**/*.csproj" }
+# Build runs on each push to main
+```
+
+> [!TIP]
+> Know the stage, job, step hierarchy and that approvals attach to Environments, not to individual steps.
+<!-- visual:end -->
+
 Creating a CI/CD pipeline in Azure is typically done using **Azure DevOps Services**. There are two ways to do this: the modern **YAML approach** (Pipeline as Code) and the **Classic Editor** (Visual Drag-and-Drop).
 
 Microsoft recommends **YAML** because it allows you to version-control your pipeline logic alongside your source code.

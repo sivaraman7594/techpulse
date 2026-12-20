@@ -1,6 +1,46 @@
 <!-- part: Query & coding banks -->
 # Complete C# Number & String Operations Without LINQ (300+ Examples) (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> 300+ number and string examples written with plain loops, no LINQ. Shows the manual algorithm behind each operation.
+
+```mermaid
+flowchart LR
+    A["Without LINQ"] --> B["Number operations"]
+    A --> C["String operations"]
+    A --> D["Interview problems"]
+    B --> B1["Even odd prime"]
+    B --> B2["Sum, min, max, sorting"]
+    C --> C1["Reverse, count, replace"]
+    C --> C2["Palindrome, anagram"]
+    D --> D1["Real-world scenarios"]
+```
+
+### Key points
+- **foreach + List<T>** - replaces Where: loop, test, Add.
+- **Prime test** - check divisors up to the square root.
+- **Running min/max** - one pass with a tracked variable.
+- **Manual reverse** - loop backwards or swap with two indexes.
+- **Char counts** - int[26] or Dictionary for frequency.
+- **Trade-off** - more code than LINQ but no allocations from iterators and easier to debug.
+- **Interviews** - often forbid LINQ, so know these loops.
+
+### Quick example
+```csharp
+int[] numbers = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+List<int> evens = new List<int>();
+foreach (int n in numbers)
+    if (n % 2 == 0) evens.Add(n);
+Console.WriteLine(string.Join(",", evens));  // 2,4,6,8,10
+```
+
+> [!TIP]
+> When told "no LINQ", say what the LINQ one-liner would be first, then write the loop. It shows you know both.
+<!-- visual:end -->
 
 Complete C# Number & String Operations Without LINQ (300+ Examples)
 

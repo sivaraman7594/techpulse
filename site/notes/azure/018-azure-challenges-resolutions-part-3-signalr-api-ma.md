@@ -1,6 +1,49 @@
 <!-- part: Scenarios & challenges -->
 # Azure Challenges & Resolutions — Part 3 (SignalR, API Management & Remaining Iss (Claude)
-> From your notes · Claude · Claude · updated 8 Aug 2026
+> From your notes · Claude · updated 8 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> SignalR scale-out problems and API Management failure modes, plus local development and third-party integration issues. The key idea is that SignalR connections are stateful, so with several instances you need Azure SignalR Service or a Redis backplane.
+
+```mermaid
+flowchart TD
+    subgraph BAD["Without backplane"]
+        X1["Client A on Instance 1"]
+        X2["Instance 2 calls Clients.All"]
+        X2 -.->|"cannot reach"| X1
+    end
+    subgraph GOOD["With Azure SignalR Service"]
+        B1["Instance 1"] --> SR["Azure SignalR Service"]
+        B2["Instance 2"] --> SR
+        SR --> CA["Client A"]
+        SR --> CB["Client B"]
+    end
+```
+
+### Key points
+- **Stateful connections** - each client is tied to one server instance.
+- **Scale-out bug** - sends from another instance silently miss some clients.
+- **Azure SignalR Service** - hosts connections so your app stays stateless.
+- **Redis backplane** - publishes messages between instances but you still hold the sockets.
+- **Service preferred** - removes connection limits and Redis operations.
+- **API Management** - gateway issues include throttling, policy errors and backend timeouts.
+- **Local dev** - keep emulators and user secrets for local runs.
+
+### Quick example
+```csharp
+builder.Services.AddSignalR().AddAzureSignalR();   // reads Azure:SignalR:ConnectionString
+// or self-hosted with Redis backplane
+// builder.Services.AddSignalR().AddStackExchangeRedis(redisConnectionString);
+
+app.MapHub<ChatHub>("/chat");
+```
+
+> [!TIP]
+> With multiple instances on App Service, also mention that ARR affinity or WebSockets settings matter when not using Azure SignalR Service.
+<!-- visual:end -->
 
 ## Azure Challenges & Resolutions — Part 3 (SignalR, API Management & Remaining Issues)
 

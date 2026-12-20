@@ -1,6 +1,47 @@
 <!-- part: Scenarios & challenges -->
 # Complete Azure Challenges & Solutions Guide for .NET Developers (Deepseek)
-> From your notes · Deepseek · Deepseek · updated 13 Aug 2026
+> From your notes · Deepseek · updated 13 Aug 2026
+
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> Problem, root cause and solution write-ups for Azure challenges, starting with Managed Identity 403 errors against Key Vault. Most identity failures reduce to three checks: identity enabled, correct role, correct scope.
+
+```mermaid
+flowchart TD
+    E["403 from Key Vault"] --> Q1{"Managed Identity enabled?"}
+    Q1 -->|"No"| F1["Enable system or user identity"]
+    Q1 -->|"Yes"| Q2{"RBAC role assigned?"}
+    Q2 -->|"No"| F2["Assign Key Vault Secrets User"]
+    Q2 -->|"Yes"| Q3{"Correct scope and vault?"}
+    Q3 -->|"No"| F3["Fix scope or vault URI"]
+    Q3 -->|"Yes"| F4["Check firewall and network"]
+```
+
+### Key points
+- **Symptom first** - capture the exact status code and message.
+- **Enable identity** - App Service needs system-assigned or user-assigned identity turned on.
+- **Role assignment** - grant Key Vault Secrets User for reads.
+- **Scope** - assign on the vault, not an unrelated group.
+- **Propagation** - RBAC changes can take minutes to apply.
+- **Access model** - vault must use RBAC rather than legacy access policies, or match the model.
+- **Vault firewall** - may block the app's network.
+- **Prevention** - define identity and roles in Bicep.
+
+### Quick example
+```bash
+az webapp identity assign -g rg-app -n my-app --query principalId -o tsv
+az role assignment create --assignee-object-id <principalId> \
+  --assignee-principal-type ServicePrincipal \
+  --role "Key Vault Secrets User" \
+  --scope $(az keyvault show -n kv-myapp --query id -o tsv)
+# App can now read secrets with DefaultAzureCredential
+```
+
+> [!TIP]
+> Always say "I would verify identity, role and scope in that order" when debugging 403 errors.
+<!-- visual:end -->
 
 Complete Azure Challenges & Solutions Guide for .NET Developers
 

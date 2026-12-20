@@ -2,6 +2,46 @@
 # Complete Azure Problems, Failures & Resolution Guide (Grok)
 > From your notes · Azure · Grok · updated 7 Aug 2026
 
+<!-- visual:start -->
+## At a glance
+
+> [!KEY]
+> A troubleshooting catalogue of real production problems for ASP.NET Core with React or Angular on Azure. Each entry has symptom, root cause, resolution and prevention; the first step is always to read the logs.
+
+```mermaid
+flowchart TD
+    S["App fails after deploy"] --> L["Read logs: Log stream / App Insights"]
+    L --> Q{"HTTP 500.30?"}
+    Q -->|"Yes"| R1["Startup exception: config, DB, missing runtime"]
+    Q -->|"No"| R2["Check status code class"]
+    R1 --> F["Fix settings, redeploy"]
+    R2 --> F
+```
+
+### Key points
+- **500.30** - ASP.NET Core failed to start; usually bad config, missing connection string or runtime mismatch.
+- **Log stream** - fastest view of startup errors.
+- **App settings** - environment variables override appsettings.json.
+- **CORS** - SPA calls fail unless the API allows the SPA origin.
+- **Health check path** - failing probes cause restarts.
+- **Always On** - avoids idle unload on dedicated plans.
+- **SPA routing** - needs fallback to index.html.
+- **Prevention** - staging slots, health checks, alerts.
+
+### Quick example
+```kusto
+AppServiceConsoleLogs
+| where TimeGenerated > ago(1h)
+| where ResultDescription has_any ("Unhandled exception", "Application startup exception")
+| project TimeGenerated, ResultDescription
+| order by TimeGenerated desc
+// Returns the most recent startup failures
+```
+
+> [!TIP]
+> Show a method: logs, then configuration, then dependencies, then code; do not guess at fixes.
+<!-- visual:end -->
+
 ## Complete Azure Problems, Failures & Resolution Guide  
 **.NET Core + React + Angular — Every Major Challenge with Full Step-by-Step Fixes**
 
