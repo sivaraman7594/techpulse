@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Frontend Integration (React & Angular) With Clean Architecture, Microservices & (Claude)
+<!-- part: Frontend and Backend Integration -->
+# Frontend Integration with Clean Architecture — API Gateway, BFF & GraphQL (Claude)
 > From your notes · Claude · updated 6 Aug 2026
 
 <!-- visual:start -->
@@ -46,13 +46,13 @@ This is the direct companion to your **Clean Architecture / Microservices / EDA*
 
 ---
 
-# 1. The Core Problem This Guide Solves
+# Frontend Integration with Clean Architecture — API Gateway, BFF & GraphQL (Claude)
 
 Your architecture guide covers how .NET Core services are structured internally (Clean Architecture) and how they talk to EACH OTHER (Microservices + EDA). None of that changes what a BROWSER can do — a browser can only make HTTP calls and open WebSocket-like connections; it CANNOT subscribe to an Azure Service Bus topic or call a gRPC service directly. So the real question this guide answers is: **given a sophisticated, possibly-distributed .NET Core backend, what does the frontend actually connect to, and who bridges the gap?**
 
 ---
 
-# 2. Frontend + Clean Architecture Backend — The Simplest Case
+# Frontend Integration with Clean Architecture — API Gateway, BFF & GraphQL (Claude)
 
 **The key insight:** Clean Architecture is an INTERNAL structuring decision for the backend — it does NOT change what the frontend sees. Whether the API is built with Clean Architecture or a simple 3-tier structure, the frontend still just calls REST (or GraphQL/gRPC-Web) endpoints and gets JSON back. **The frontend should never know or care that the backend uses Clean Architecture.**
 
@@ -70,7 +70,7 @@ A: No — Clean Architecture is purely about how the backend organizes its inter
 
 ---
 
-# 3. Frontend + Microservices — Why You Need a Middle Layer
+# Frontend Integration with Clean Architecture — API Gateway, BFF & GraphQL (Claude)
 
 **The naive (and problematic) approach — calling every microservice directly from the frontend:**
 
@@ -155,7 +155,7 @@ query {
 
 ---
 
-# 4. Frontend + Event-Driven Backend — Bridging Server Events to the Browser
+# Frontend Integration with Clean Architecture — API Gateway, BFF & GraphQL (Claude)
 
 **The fundamental constraint to understand first:** Azure Service Bus, Event Grid, and Event Hub are backend-to-backend messaging technologies — a browser CANNOT connect to them directly (no browser SDK reasonably does this, and exposing message broker credentials to a browser would be a serious security problem anyway). So when your architecture guide's Order Service publishes an "OrderPlaced" event that Inventory Service reacts to, and you ALSO want the user's browser to see a live update ("Your order has shipped!") the instant something changes deep in your event-driven backend, you need something that BRIDGES server-side events to a browser-compatible real-time channel.
 
@@ -198,7 +198,7 @@ A: Persistent WebSocket connections are comparatively expensive to hold at scale
 
 ---
 
-# 5. Comparing the Implementation Approaches — Full Pros/Cons
+# Frontend Integration with Clean Architecture — API Gateway, BFF & GraphQL (Claude)
 
 | Approach | Pros | Cons | Best For |
 |---|---|---|---|
@@ -210,7 +210,7 @@ A: Persistent WebSocket connections are comparatively expensive to hold at scale
 
 ---
 
-# 6. Full Configuration Example — Angular/React Talking to a BFF Behind API Management, With Real-Time Updates
+# Frontend Integration with Clean Architecture — API Gateway, BFF & GraphQL (Claude)
 
 ```
 ┌──────────────┐       ┌─────────────────┐       ┌───────────────────┐
@@ -247,3 +247,321 @@ const API_BASE = import.meta.env.VITE_API_URL;   // points at the gateway/BFF, n
 ## Final Interview Framing
 
 The single most important idea to communicate in this area: **the frontend should be insulated from backend architectural complexity by a well-designed boundary (BFF/Gateway for data, a real-time gateway for events) — not by the frontend directly navigating that complexity itself.** When asked "how would you connect a React/Angular app to a microservices backend," resist the instinct to just say "call the APIs" — walk through WHY direct multi-service calls are a problem, and name the BFF pattern specifically, since that's the detail that signals real architectural understanding rather than surface-level API-calling knowledge.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains the gateway, the BFF and the SignalR bridge mostly in words and short snippets. These examples add the working pieces: a resilient BFF, a gateway config, a secured hub, and complete Angular and React clients.
+
+### Example 1 — A BFF that calls services in parallel and survives one failing
+The note's BFF waits for three calls. In production one downstream service will sometimes be down. The screen should still load with the data it can get.
+```csharp
+// Program.cs of the BFF
+builder.Services.AddHttpClient<IOrderClient, OrderClient>(c => c.BaseAddress = new Uri("http://order-service/"));
+builder.Services.AddHttpClient<IInventoryClient, InventoryClient>(c => c.BaseAddress = new Uri("http://inventory-service/"));
+builder.Services.AddHttpClient<IBillingClient, BillingClient>(c => c.BaseAddress = new Uri("http://billing-service/"));
+
+app.MapGet("/bff/order-detail/{id:int}", async (
+    int id, IOrderClient orders, IInventoryClient inventory, IBillingClient billing,
+    ILogger<Program> log, CancellationToken ct) =>
+{
+    // start all three calls at once
+    var orderTask   = orders.GetOrderAsync(id, ct);
+    var stockTask   = Optional(() => inventory.GetStockStatusAsync(id, ct), log, "inventory", ct);
+    var invoiceTask = Optional(() => billing.GetInvoiceAsync(id, ct), log, "billing", ct);
+
+    var order = await orderTask;                     // the order itself is required
+    if (order is null) return Results.NotFound();
+
+    return Results.Ok(new OrderDetailViewModel(order, await stockTask, await invoiceTask));
+});
+
+// Optional data: log the failure and return null instead of failing the whole screen
+static async Task<T?> Optional<T>(Func<Task<T?>> call, ILogger log, string name, CancellationToken ct) where T : class
+{
+    try { return await call(); }
+    catch (Exception ex) when (!ct.IsCancellationRequested)
+    {
+        log.LogWarning(ex, "{Service} unavailable, returning partial data", name);
+        return null;
+    }
+}
+
+public record OrderDto(int Id, string Status, decimal Total);
+public record StockStatusDto(bool Available, int Quantity);
+public record InvoiceDto(decimal Amount, bool Paid);
+public record OrderDetailViewModel(OrderDto Order, StockStatusDto? Stock, InvoiceDto? Invoice);
+```
+```json
+{
+  "order":   { "id": 5, "status": "Confirmed", "total": 250.0 },
+  "stock":   { "available": true, "quantity": 14 },
+  "invoice": null
+}
+```
+**Why it matters:** The first call takes as long as the slowest service, not the sum of all three. A billing outage shows "billing unavailable" instead of a blank page.
+
+### Example 2 — A gateway with YARP: one origin, central auth, central CORS
+The note says a gateway gives one URL, central auth and fewer CORS settings. With YARP, the open-source .NET reverse proxy, that is a few lines of config.
+```json
+{
+  "ReverseProxy": {
+    "Routes": {
+      "orders": {
+        "ClusterId": "orders",
+        "AuthorizationPolicy": "default",
+        "Match": { "Path": "/api/orders/{**catch-all}" }
+      },
+      "bff": {
+        "ClusterId": "bff",
+        "AuthorizationPolicy": "default",
+        "Match": { "Path": "/bff/{**catch-all}" }
+      }
+    },
+    "Clusters": {
+      "orders": { "Destinations": { "d1": { "Address": "http://order-service/" } } },
+      "bff":    { "Destinations": { "d1": { "Address": "http://bff-service/" } } }
+    }
+  }
+}
+```
+```csharp
+// Program.cs of the gateway
+builder.Services.AddAuthentication().AddJwtBearer(o =>
+    o.Authority = builder.Configuration["Auth:Authority"]);   // validate the token once, here
+builder.Services.AddAuthorization();
+builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
+    p.WithOrigins("https://app.myapp.com").AllowAnyHeader().AllowAnyMethod()));   // CORS in ONE place
+builder.Services.AddReverseProxy().LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"));
+
+var app = builder.Build();
+app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapReverseProxy();
+app.Run();
+```
+```text
+GET /api/orders/5            (no token)   -> 401 Unauthorized, never reaches order-service
+GET /api/orders/5  Bearer ok              -> 200, proxied to http://order-service/api/orders/5
+```
+**Why it matters:** Moving the order service to a new address means changing one config line. The frontend and its CORS setup are not touched.
+
+### Example 3 — A secured SignalR hub on Azure SignalR Service
+The note's frontend calls `JoinOrderGroup`, but the hub is shown empty. Here is the hub with the missing method, an ownership check, and the Azure SignalR Service setup.
+```csharp
+[Authorize]
+public class OrderStatusHub(IOrderAccess access) : Hub
+{
+    public async Task JoinOrderGroup(int orderId)
+    {
+        // never let a user listen to someone else's order
+        if (!await access.UserOwnsOrderAsync(Context.UserIdentifier!, orderId))
+            throw new HubException("Not your order");
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, $"order-{orderId}");
+    }
+
+    public Task LeaveOrderGroup(int orderId) =>
+        Groups.RemoveFromGroupAsync(Context.ConnectionId, $"order-{orderId}");
+}
+
+public interface IOrderAccess { Task<bool> UserOwnsOrderAsync(string userId, int orderId); }
+
+// Program.cs of the notification service
+builder.Services.AddSignalR().AddAzureSignalR();   // reads Azure:SignalR:ConnectionString
+builder.Services.AddAuthentication().AddJwtBearer(o =>
+{
+    o.Authority = builder.Configuration["Auth:Authority"];
+    // browsers cannot set headers on a WebSocket, so SignalR sends the token as ?access_token=
+    o.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = ctx =>
+        {
+            var token = ctx.Request.Query["access_token"];
+            if (!string.IsNullOrEmpty(token) && ctx.HttpContext.Request.Path.StartsWithSegments("/orderStatusHub"))
+                ctx.Token = token;
+            return Task.CompletedTask;
+        }
+    };
+});
+builder.Services.AddAuthorization();
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapHub<OrderStatusHub>("/orderStatusHub");
+app.Run();
+```
+```bash
+az signalr create --name myapp-signalr --resource-group rg-myapp --sku Standard_S1 --service-mode Default
+az signalr key list --name myapp-signalr --resource-group rg-myapp --query primaryConnectionString -o tsv
+dotnet user-secrets set "Azure:SignalR:ConnectionString" "<value from the previous command>"
+```
+> [!WARNING]
+> Without the ownership check, any logged-in user could join `order-5` and watch another customer's order status.
+
+**Why it matters:** The service code did not change when we moved connection handling to Azure SignalR Service. Only `.AddAzureSignalR()` and a connection string were added.
+
+### Example 4 — Angular: gateway interceptor, BFF call and live status with signals
+The note's Angular snippets are single lines. This is a standalone component that loads the BFF data, shows live updates, and has an interceptor that adds the token and a correlation id to gateway calls.
+```ts
+// gateway.interceptor.ts
+export const gatewayInterceptor: HttpInterceptorFn = (req, next) => {
+  if (!req.url.startsWith(environment.apiUrl)) return next(req);   // only talk "gateway" to the gateway
+  const token = inject(AuthService).accessToken();                  // your own auth service (MSAL, OIDC, ...)
+  return next(req.clone({
+    setHeaders: { Authorization: `Bearer ${token}`, 'X-Correlation-Id': crypto.randomUUID() },
+  }));
+};
+// app.config.ts: provideHttpClient(withInterceptors([gatewayInterceptor]))
+
+// order-realtime.service.ts
+@Injectable({ providedIn: 'root' })
+export class OrderRealtimeService {
+  private auth = inject(AuthService);
+
+  watch(orderId: number): Observable<string> {
+    return new Observable<string>(subscriber => {
+      const connection = new HubConnectionBuilder()
+        .withUrl(environment.realtimeHubUrl, { accessTokenFactory: () => this.auth.accessToken() })
+        .withAutomaticReconnect()
+        .build();
+
+      connection.on('OrderStatusChanged', (status: string) => subscriber.next(status));
+      connection.onreconnected(() => connection.invoke('JoinOrderGroup', orderId)); // groups are lost on reconnect
+      connection.start()
+        .then(() => connection.invoke('JoinOrderGroup', orderId))
+        .catch(err => subscriber.error(err));
+
+      return () => { void connection.stop(); };   // runs on unsubscribe
+    });
+  }
+}
+
+// order-detail.component.ts
+@Component({
+  selector: 'app-order-detail',
+  standalone: true,
+  imports: [CurrencyPipe],
+  template: `
+    @if (detail(); as d) {
+      <h2>Order {{ d.order.id }}: {{ liveStatus() ?? d.order.status }}</h2>
+      @if (d.invoice) {
+        <p>Invoice: {{ d.invoice.amount | currency }} ({{ d.invoice.paid ? 'paid' : 'unpaid' }})</p>
+      } @else {
+        <p>Billing information is temporarily unavailable.</p>
+      }
+    } @else {
+      <p>Loading...</p>
+    }
+  `,
+})
+export class OrderDetailComponent {
+  private http = inject(HttpClient);
+  private realtime = inject(OrderRealtimeService);
+
+  id = input.required<number>();   // bound from the route with withComponentInputBinding()
+
+  detail = toSignal(toObservable(this.id).pipe(
+    switchMap(id => this.http.get<OrderDetailViewModel>(`${environment.apiUrl}/bff/order-detail/${id}`))));
+
+  liveStatus = toSignal(toObservable(this.id).pipe(
+    switchMap(id => this.realtime.watch(id))));
+}
+```
+```text
+Screen at first load:   Order 5: Confirmed      Invoice: $250.00 (unpaid)
+After a Service Bus event reaches the hub:   Order 5: Shipped
+```
+**Why it matters:** The component knows two URLs and two message shapes. It does not know about Service Bus, Order service or Billing service.
+
+### Example 5 — React: the same screen with two small hooks
+For React, one hook loads data from the BFF and cancels stale requests. A second hook handles the SignalR connection for one order.
+```tsx
+import { useEffect, useState } from 'react';
+import { HubConnectionBuilder } from '@microsoft/signalr';
+
+const API_BASE = import.meta.env.VITE_API_URL;
+const HUB_URL = import.meta.env.VITE_REALTIME_URL;
+
+interface OrderDetail {
+  order: { id: number; status: string; total: number };
+  stock: { available: boolean; quantity: number } | null;
+  invoice: { amount: number; paid: boolean } | null;
+}
+
+function useOrderDetail(id: number) {
+  const [data, setData] = useState<OrderDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setData(null);
+    setError(null);
+
+    fetch(`${API_BASE}/bff/order-detail/${id}`, { signal: controller.signal })
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<OrderDetail>;
+      })
+      .then(setData)
+      .catch((e: Error) => { if (e.name !== 'AbortError') setError(e.message); });
+
+    return () => controller.abort();   // user navigated to another order
+  }, [id]);
+
+  return { data, error };
+}
+
+function useOrderStatus(orderId: number) {
+  const [status, setStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    const connection = new HubConnectionBuilder().withUrl(HUB_URL).withAutomaticReconnect().build();
+    connection.on('OrderStatusChanged', (s: string) => setStatus(s));
+    connection.onreconnected(() => connection.invoke('JoinOrderGroup', orderId));
+    connection.start()
+      .then(() => connection.invoke('JoinOrderGroup', orderId))
+      .catch(err => console.warn('SignalR start failed', err));
+
+    return () => { void connection.stop(); };
+  }, [orderId]);
+
+  return status;
+}
+
+export function OrderDetailPage({ id }: { id: number }) {
+  const { data, error } = useOrderDetail(id);
+  const liveStatus = useOrderStatus(id);
+
+  if (error) return <p role="alert">Could not load the order ({error}).</p>;
+  if (!data) return <p>Loading...</p>;
+
+  return (
+    <section>
+      <h2>Order {data.order.id}: {liveStatus ?? data.order.status}</h2>
+      {data.invoice
+        ? <p>Invoice: {data.invoice.amount.toFixed(2)} ({data.invoice.paid ? 'paid' : 'unpaid'})</p>
+        : <p>Billing information is temporarily unavailable.</p>}
+    </section>
+  );
+}
+```
+**Why it matters:** The cleanup functions matter. They stop stale requests and close the WebSocket, so switching orders does not leak connections or show old data.
+
+### Practice
+1. In Example 1, what does the client receive if the inventory service is down?
+   **Answer:** `200 OK` with `"stock": null`. The `Optional` helper logs a warning and returns `null`, and the order and invoice data are still returned.
+2. Implement `IOrderAccess` for an EF Core `Orders` table that has a `CustomerId` column.
+   **Answer:**
+   ```csharp
+   public class OrderAccess(AppDbContext db) : IOrderAccess
+   {
+       public Task<bool> UserOwnsOrderAsync(string userId, int orderId) =>
+           db.Orders.AnyAsync(o => o.Id == orderId && o.CustomerId == userId);
+   }
+   ```
+3. Why does the hub setup use `accessTokenFactory` and `?access_token=` instead of an `Authorization` header?
+   **Answer:** The browser WebSocket API cannot set custom headers. SignalR sends the token in the query string, and the server must read it in `OnMessageReceived`.
+<!-- examples:end -->

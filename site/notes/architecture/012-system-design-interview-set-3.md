@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# System Design Interview Set 3
+<!-- part: System Design Interviews -->
+# System Design Interview Set 3 — Uber, Amazon & Other Architect Scenarios
 > From your notes · System Design Interview · updated 24 Jan 2026
 
 <!-- visual:start -->
@@ -190,3 +190,253 @@ Here are four more architect-level system design interview questions, similar in
    - **Peak Handling:** Queue buffering; priority queues.
 
 These designs align with modern .NET practices and cloud-native principles. Let me know if you'd like deeper dives into any specific part (e.g., CQRS/Event Sourcing integration or deployment patterns)!
+
+<!-- examples:start -->
+## More examples & practice
+
+The note lists the building blocks of four big systems. These examples show the code and data behind five of those blocks: an adaptive-bitrate manifest, direct-to-Blob uploads, idempotent payments, webhook verification and nearest-driver selection.
+
+### Example 1 — Streaming: what adaptive bitrate really looks like, and a signed play URL
+The player does not download one big file. It downloads a small text manifest that lists the same video in several qualities, then picks one per segment depending on bandwidth. This is an HLS master playlist.
+```text
+#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS="avc1.4d401e,mp4a.40.2"
+360p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2"
+720p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2"
+1080p/index.m3u8
+```
+Your API never serves video bytes. It only checks the subscription and returns a short-lived signed CDN address.
+```csharp
+public record CdnOptions(string BaseUrl, string SigningKey);
+
+app.MapGet("/videos/{id:guid}/play", async (
+    Guid id, ClaimsPrincipal user, IEntitlementService entitlements, IOptions<CdnOptions> cdn) =>
+{
+    if (!await entitlements.CanWatchAsync(user.FindFirstValue("sub")!, id))
+        return Results.StatusCode(StatusCodes.Status402PaymentRequired);
+
+    long expires = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds();
+    string path = $"/videos/{id}/master.m3u8";
+
+    // Token format depends on your CDN; this shows the idea: HMAC over path + expiry
+    byte[] mac = HMACSHA256.HashData(
+        Encoding.UTF8.GetBytes(cdn.Value.SigningKey),
+        Encoding.UTF8.GetBytes($"{path}|{expires}"));
+    string sig = Convert.ToHexString(mac).ToLowerInvariant();
+
+    return Results.Ok(new { manifestUrl = $"{cdn.Value.BaseUrl}{path}?exp={expires}&sig={sig}" });
+}).RequireAuthorization();
+
+public interface IEntitlementService { Task<bool> CanWatchAsync(string userId, Guid videoId); }
+```
+```json
+{ "manifestUrl": "<cdn-base>/videos/0b6c.../master.m3u8?exp=1767225600&sig=9f2c41..." }
+```
+**Why it matters:** this is the "video bytes never pass through your API servers" tip in code. The API stays small and cheap, the CDN does the heavy lifting.
+
+### Example 2 — Photo sharing: upload straight to Blob Storage with a user delegation SAS
+Uploading a 20 MB photo through your API wastes its bandwidth and memory. The API hands the client a short-lived write-only link and the client uploads to Blob Storage directly. A blob-created event then starts the resize function.
+```csharp
+using Azure.Identity;
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
+using Azure.Storage.Sas;
+
+public sealed class UploadUrlService(IConfiguration config)
+{
+    private readonly BlobServiceClient _service = new(
+        new Uri($"https://{config["Storage:Account"]}.blob.core.windows.net"),
+        new DefaultAzureCredential());                 // managed identity in Azure, no account key
+
+    public async Task<Uri> CreateUploadUrlAsync(string userId, CancellationToken ct)
+    {
+        var start = DateTimeOffset.UtcNow.AddMinutes(-2);   // allow for clock skew
+        var expiry = DateTimeOffset.UtcNow.AddMinutes(10);
+        UserDelegationKey key = await _service.GetUserDelegationKeyAsync(start, expiry, ct);
+
+        var blob = _service.GetBlobContainerClient("uploads")
+                           .GetBlobClient($"{userId}/{Guid.NewGuid():N}.jpg");
+
+        var sas = new BlobSasBuilder
+        {
+            BlobContainerName = "uploads",
+            BlobName = blob.Name,
+            Resource = "b",
+            StartsOn = start,
+            ExpiresOn = expiry
+        };
+        sas.SetPermissions(BlobSasPermissions.Create | BlobSasPermissions.Write);
+
+        var uri = new BlobUriBuilder(blob.Uri)
+        {
+            Sas = sas.ToSasQueryParameters(key, _service.AccountName)
+        };
+        return uri.ToUri();
+    }
+}
+
+// app.MapPost("/media/upload-url", async (ClaimsPrincipal u, UploadUrlService svc, CancellationToken ct) =>
+//     Results.Ok(new { uploadUrl = await svc.CreateUploadUrlAsync(u.FindFirstValue("sub")!, ct) }));
+```
+```text
+Client: PUT <uploadUrl>   (headers: x-ms-blob-type: BlockBlob, Content-Type: image/jpeg)  -> 201 Created
+Blob Storage -> Event Grid -> Azure Function "Resize" -> thumbnails written to the "media" container
+```
+> [!IMPORTANT]
+> Keep the SAS short-lived and limited to one blob with create/write only. A long-lived container SAS leaked from a mobile app is a common security finding.
+
+### Example 3 — Payments: an idempotent charge endpoint
+The note says "Idempotency: unique request IDs + DB checks". If a mobile client times out and retries, the customer must not be charged twice. The key is saved first (unique primary key), then the charge runs.
+```csharp
+public class IdempotencyRecord
+{
+    public string Key { get; set; } = "";          // primary key
+    public string RequestHash { get; set; } = "";
+    public int StatusCode { get; set; }            // 0 = still in progress
+    public string ResponseBody { get; set; } = "";
+}
+public record ChargeRequest(string Token, long AmountMinor, string Currency);
+
+app.MapPost("/payments", async (
+    HttpContext http, ChargeRequest req, PaymentsDb db, IPaymentProcessor processor, CancellationToken ct) =>
+{
+    var key = http.Request.Headers["Idempotency-Key"].ToString();
+    if (string.IsNullOrWhiteSpace(key))
+        return Results.BadRequest(new { error = "Idempotency-Key header is required" });
+
+    var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(req)));
+
+    var existing = await db.Idempotency.FindAsync(new object[] { key }, ct);
+    if (existing is not null)
+    {
+        if (existing.RequestHash != hash)
+            return Results.UnprocessableEntity(new { error = "Key was used with a different request" });
+        if (existing.StatusCode == 0)
+            return Results.Conflict(new { error = "A request with this key is still in progress" });
+
+        http.Response.Headers["Idempotent-Replayed"] = "true";
+        return Results.Text(existing.ResponseBody, "application/json", Encoding.UTF8, existing.StatusCode);
+    }
+
+    var record = new IdempotencyRecord { Key = key, RequestHash = hash };
+    db.Idempotency.Add(record);
+    try { await db.SaveChangesAsync(ct); }              // unique key: only one concurrent request gets past here
+    catch (DbUpdateException) { return Results.Conflict(new { error = "A request with this key is still in progress" }); }
+
+    try
+    {
+        var payment = await processor.ChargeAsync(req, ct);
+        record.StatusCode = StatusCodes.Status201Created;
+        record.ResponseBody = JsonSerializer.Serialize(payment);
+        await db.SaveChangesAsync(ct);
+        return Results.Text(record.ResponseBody, "application/json", Encoding.UTF8, record.StatusCode);
+    }
+    catch
+    {
+        db.Idempotency.Remove(record);                  // let the client retry the same key after a failure
+        await db.SaveChangesAsync(CancellationToken.None);
+        throw;
+    }
+});
+```
+```text
+POST /payments  Idempotency-Key: 7a1f...   -> 201 Created   {"id":"pay_1","status":"succeeded"}
+POST /payments  Idempotency-Key: 7a1f...   -> 201 Created   {"id":"pay_1","status":"succeeded"}   Idempotent-Replayed: true
+POST /payments  Idempotency-Key: 7a1f...   (different amount) -> 422 Unprocessable Entity
+```
+**Why it matters:** the customer is charged once no matter how many times the client retries, which is exactly what Stripe-style APIs promise.
+
+### Example 4 — Payments: verify an inbound webhook signature
+The note says the webhook endpoint "verifies signature". Anyone can POST to a public URL, so you check an HMAC of the raw body and reject old timestamps (replay attacks). The scheme below mirrors the common `t=...,v1=...` header style.
+```csharp
+app.MapPost("/webhooks/psp", async (HttpRequest req, IOptions<WebhookOptions> opts, IPublishEndpoint bus) =>
+{
+    using var reader = new StreamReader(req.Body, Encoding.UTF8);
+    string body = await reader.ReadToEndAsync();           // must be the RAW body, not re-serialized JSON
+
+    // Header example: X-Signature: t=1767225600,v1=3f9a...
+    string? t = null, v1 = null;
+    foreach (var part in req.Headers["X-Signature"].ToString().Split(','))
+    {
+        var kv = part.Split('=', 2);
+        if (kv.Length != 2) continue;
+        if (kv[0] == "t") t = kv[1];
+        else if (kv[0] == "v1") v1 = kv[1];
+    }
+    if (t is null || v1 is null || !long.TryParse(t, out long timestamp))
+        return Results.BadRequest();
+
+    if (Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - timestamp) > 300)
+        return Results.BadRequest(new { error = "Timestamp too old" });
+
+    byte[] expected = HMACSHA256.HashData(
+        Encoding.UTF8.GetBytes(opts.Value.Secret),
+        Encoding.UTF8.GetBytes($"{t}.{body}"));
+
+    byte[] provided;
+    try { provided = Convert.FromHexString(v1); }
+    catch (FormatException) { return Results.BadRequest(); }
+
+    if (!CryptographicOperations.FixedTimeEquals(expected, provided))   // constant-time compare
+        return Results.Unauthorized();
+
+    await bus.Publish(new WebhookReceived(body));          // process asynchronously, answer fast
+    return Results.Ok();
+});
+
+public record WebhookOptions { public string Secret { get; init; } = ""; }
+public record WebhookReceived(string Body);
+```
+**Why it matters:** answer 200 quickly and process from the queue. If the handler is slow the sender retries, and you also need the idempotent handling from Example 3 for the duplicates.
+
+### Example 5 — Food delivery: choose the nearest driver and estimate the ETA
+The note says "ETA accuracy" and "driver matching". The core of it is a distance function. This is plain C# you can run as a console app.
+```csharp
+static double ToRad(double deg) => deg * Math.PI / 180.0;
+
+static double HaversineKm(double lat1, double lon1, double lat2, double lon2)
+{
+    const double EarthRadiusKm = 6371.0;
+    double dLat = ToRad(lat2 - lat1), dLon = ToRad(lon2 - lon1);
+    double a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
+               Math.Cos(ToRad(lat1)) * Math.Cos(ToRad(lat2)) * Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
+    return 2 * EarthRadiusKm * Math.Asin(Math.Sqrt(a));
+}
+
+var restaurant = (Lat: 12.9716, Lng: 77.5946);
+var drivers = new[]
+{
+    new Driver("D1", 12.9750, 77.6000),
+    new Driver("D2", 12.9600, 77.5800),
+    new Driver("D3", 12.9900, 77.6200),
+};
+
+const double AverageCityKmh = 25;
+foreach (var d in drivers.OrderBy(d => HaversineKm(restaurant.Lat, restaurant.Lng, d.Lat, d.Lng)))
+{
+    double km = HaversineKm(restaurant.Lat, restaurant.Lng, d.Lat, d.Lng);
+    Console.WriteLine($"{d.Id}: {km:F2} km, ETA {km / AverageCityKmh * 60:F1} min");
+}
+
+record Driver(string Id, double Lat, double Lng);   // types go after top-level statements
+```
+```text
+D1: 0.70 km, ETA 1.7 min
+D2: 2.04 km, ETA 4.9 min
+D3: 3.43 km, ETA 8.2 min
+```
+**Why it matters:** straight-line distance is only a first filter. In production, take the 5 nearest by straight line, then ask Azure Maps for real road ETAs for just those 5.
+
+### Practice
+1. Why does the master playlist in Example 1 list `BANDWIDTH` for each stream?
+   **Answer:** the player measures its download speed and switches to the highest stream whose bandwidth fits, then switches again if the network changes.
+2. In Example 3, what happens if the server crashes after the key is saved but before the charge finishes?
+   **Answer:** the record stays with `StatusCode = 0`, so retries get 409. Add a timestamp and a cleanup job (or treat records older than a few minutes as failed) so the client can retry.
+3. Change Example 5 to ignore drivers farther than 3 km.
+   **Answer:**
+   ```csharp
+   var nearby = drivers.Where(d => HaversineKm(restaurant.Lat, restaurant.Lng, d.Lat, d.Lng) <= 3.0);
+   ```
+<!-- examples:end -->

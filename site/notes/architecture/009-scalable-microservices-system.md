@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# scalable microservices system
+<!-- part: Microservices & Event-Driven Systems -->
+# Scalable Microservices with .NET Core & RabbitMQ — Resilient Event-Driven Design
 > From your notes · System Design Interview · updated 5 Mar 2026
 
 <!-- visual:start -->
@@ -303,3 +303,230 @@ public class InventoryConsumer : IConsumer<OrderCreated>
 6.  **Idempotency:** Design consumers to handle duplicate messages safely.
 
 This architecture ensures that even if your database crashes, RabbitMQ goes down, or your code throws bugs, your system will eventually reach a consistent state without losing data.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains exchanges, retries, the error queue, the outbox and idempotency in words, and MassTransit hides most of the plumbing. These examples show the raw RabbitMQ routing underneath, smarter retry rules, MassTransit's built-in outbox and inbox, and a consumer test.
+
+### Example 1 — Topic exchange routing with the plain RabbitMQ client
+A producer sends to an exchange, and each queue's binding decides what it receives. This uses the `RabbitMQ.Client` 7.x async API and shows who gets which message.
+```csharp
+using System.Text;
+using RabbitMQ.Client;
+
+var factory = new ConnectionFactory { HostName = "localhost" };
+await using var connection = await factory.CreateConnectionAsync();
+await using var channel = await connection.CreateChannelAsync();
+
+await channel.ExchangeDeclareAsync("orders", ExchangeType.Topic, durable: true);
+
+// One durable queue per consuming service, each with its own binding pattern
+foreach (var (queue, pattern) in new[]
+{
+    ("inventory", "order.*"),          // * = exactly one word
+    ("analytics", "#"),                // # = zero or more words, so everything
+    ("fraud",     "order.cancelled"),  // exact key
+})
+{
+    await channel.QueueDeclareAsync(queue, durable: true, exclusive: false, autoDelete: false);
+    await channel.QueueBindAsync(queue, "orders", pattern);
+}
+
+// The producer only knows the exchange and a routing key
+foreach (var key in new[] { "order.created", "order.cancelled", "order.created.eu" })
+{
+    var body = Encoding.UTF8.GetBytes($"{{\"key\":\"{key}\"}}");
+    await channel.BasicPublishAsync(exchange: "orders", routingKey: key, body: body);
+}
+```
+| Routing key | inventory (`order.*`) | analytics (`#`) | fraud (`order.cancelled`) |
+|---|---|---|---|
+| `order.created` | yes | yes | no |
+| `order.cancelled` | yes | yes | yes |
+| `order.created.eu` | no (three words) | yes | no |
+
+**Why it matters:** Adding the analytics service meant one new binding. The producer code did not change, which is the point made in "Why this matters?" in the note.
+
+### Example 2 — Retry only what a retry can fix, and react when a message gives up
+The note retries every exception three times. A message with `Quantity = -5` will never succeed, so waiting 21 seconds for it is wasted. MassTransit lets you skip retries for some exceptions and consume a `Fault<T>` message when retries run out.
+```csharp
+// Contracts as in the note: OrderCreated { OrderId, ProductCode, Quantity }
+
+public class InventoryConsumer : IConsumer<OrderCreated>
+{
+    public Task Consume(ConsumeContext<OrderCreated> context)
+    {
+        if (context.Message.Quantity <= 0)
+            throw new ArgumentOutOfRangeException(nameof(context.Message.Quantity), "Quantity must be positive");   // permanent
+
+        // ... database work that can throw TimeoutException or DbException (transient)
+        return Task.CompletedTask;
+    }
+}
+
+// Runs after all retries are exhausted (MassTransit publishes Fault<OrderCreated>)
+public class OrderCreatedFaultConsumer(ILogger<OrderCreatedFaultConsumer> log) : IConsumer<Fault<OrderCreated>>
+{
+    public Task Consume(ConsumeContext<Fault<OrderCreated>> context)
+    {
+        log.LogError("Order {OrderId} failed permanently: {Error}",
+            context.Message.Message.OrderId, context.Message.Exceptions.First().Message);
+        // e.g. mark the order as Failed, alert the on-call channel
+        return Task.CompletedTask;
+    }
+}
+
+// Program.cs (InventoryService)
+builder.Services.AddMassTransit(x =>
+{
+    x.AddConsumer<InventoryConsumer>();
+    x.AddConsumer<OrderCreatedFaultConsumer>();
+
+    x.UsingRabbitMq((context, cfg) =>
+    {
+        cfg.Host("localhost", "/", h => { h.Username("guest"); h.Password("guest"); });
+
+        cfg.ReceiveEndpoint("inventory-service-queue", e =>
+        {
+            e.UseMessageRetry(r =>
+            {
+                r.Ignore<ArgumentException>();      // validation problems go straight to the error queue
+                r.Intervals(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
+            });
+            e.ConfigureConsumer<InventoryConsumer>(context);
+        });
+
+        cfg.ConfigureEndpoints(context);            // creates the endpoint for the fault consumer
+    });
+});
+```
+```text
+Quantity = -5  -> ArgumentOutOfRangeException -> no retry -> inventory-service-queue_error (instantly)
+Database down  -> TimeoutException -> retry after 1 s, 5 s, 15 s -> then _error
+Both cases     -> fail: Order 9f2c... failed permanently: Quantity must be positive (Parameter 'Quantity')
+```
+**Why it matters:** Bad messages stop quickly and stop using worker time. Real transient errors still get their chances, and a Fault consumer tells the system when a message gives up.
+
+### Example 3 — The built-in EF Core outbox and inbox instead of hand-written tables
+The note shows `AddEntityFrameworkOutbox` for the producer and a manual `ProcessedOrders` check for the consumer. MassTransit can do both sides. On the consumer, the inbox remembers message ids, so a redelivered message is skipped before your code runs.
+```csharp
+// Order service: DbContext must contain the outbox tables
+public class OrdersDbContext(DbContextOptions<OrdersDbContext> options) : DbContext(options)
+{
+    public DbSet<Order> Orders => Set<Order>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddInboxStateEntity();
+        modelBuilder.AddOutboxMessageEntity();
+        modelBuilder.AddOutboxStateEntity();
+    }
+}
+
+// Program.cs (OrderService)
+builder.Services.AddMassTransit(x =>
+{
+    x.AddEntityFrameworkOutbox<OrdersDbContext>(o =>
+    {
+        o.UseSqlServer();
+        o.UseBusOutbox();                       // Publish() writes to the outbox table
+    });
+    x.UsingRabbitMq((context, cfg) => cfg.ConfigureEndpoints(context));
+});
+
+// Controller: the SAME order id is saved and published (the note's snippet used a new Guid for the event)
+[HttpPost]
+public async Task<IActionResult> CreateOrder(OrderDto dto, OrdersDbContext db, IPublishEndpoint publish)
+{
+    var order = new Order { Id = Guid.NewGuid(), ProductCode = dto.ProductCode, Quantity = dto.Quantity };
+    db.Orders.Add(order);
+
+    await publish.Publish<OrderCreated>(new { OrderId = order.Id, order.ProductCode, order.Quantity });
+
+    await db.SaveChangesAsync();                // order row + outbox row, one transaction
+    return Accepted(new { order.Id });
+}
+
+// Program.cs (InventoryService): the inbox on the receive endpoint gives idempotency
+x.AddEntityFrameworkOutbox<InventoryDbContext>(o =>
+{
+    o.UseSqlServer();
+    o.DuplicateDetectionWindow = TimeSpan.FromMinutes(30);   // how long message ids are remembered
+});
+x.UsingRabbitMq((context, cfg) =>
+{
+    cfg.ReceiveEndpoint("inventory-service-queue", e =>
+    {
+        e.UseEntityFrameworkOutbox<InventoryDbContext>(context);   // inbox + transactional consume
+        e.ConfigureConsumer<InventoryConsumer>(context);
+    });
+});
+```
+```text
+RabbitMQ down: the order is saved, the outbox row waits, the message is sent when RabbitMQ is back.
+Same message delivered twice: the second one is found in InboxState and the consumer does not run.
+```
+**Why it matters:** The "save then publish" gap and duplicate deliveries are handled by configuration, and the consumer's own database changes commit together with the inbox record.
+
+### Example 4 — Testing a consumer with the MassTransit test harness
+You can test consumers without RabbitMQ. The in-memory test harness runs the real consumer, so you can check the idempotency rule from the note.
+```csharp
+using MassTransit;
+using MassTransit.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+public class InventoryConsumerTests
+{
+    [Fact]
+    public async Task Same_order_delivered_twice_deducts_stock_once()
+    {
+        // Stock(ProductCode, Quantity), ProcessedOrder(Id) are the entities from the note's consumer
+        await using var provider = new ServiceCollection()
+            .AddDbContext<InventoryDbContext>(o => o.UseInMemoryDatabase(Guid.NewGuid().ToString()))
+            .AddMassTransitTestHarness(x => x.AddConsumer<InventoryConsumer>())
+            .BuildServiceProvider(true);
+
+        using (var scope = provider.CreateScope())
+        {
+            var seed = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
+            seed.Stock.Add(new Stock { ProductCode = "P-1", Quantity = 10 });
+            await seed.SaveChangesAsync();
+        }
+
+        var harness = provider.GetRequiredService<ITestHarness>();
+        await harness.Start();
+
+        var orderId = Guid.NewGuid();
+        await harness.Bus.Publish<OrderCreated>(new { OrderId = orderId, ProductCode = "P-1", Quantity = 3 });
+        await harness.Bus.Publish<OrderCreated>(new { OrderId = orderId, ProductCode = "P-1", Quantity = 3 });  // duplicate
+
+        var consumer = harness.GetConsumerHarness<InventoryConsumer>();
+        Assert.True(await consumer.Consumed.Any<OrderCreated>());
+        await Task.Delay(200);                       // let both messages finish
+
+        using var verify = provider.CreateScope();
+        var db = verify.ServiceProvider.GetRequiredService<InventoryDbContext>();
+        Assert.Equal(7, (await db.Stock.SingleAsync()).Quantity);     // 10 - 3, not 10 - 6
+        Assert.Equal(1, await db.ProcessedOrders.CountAsync());
+    }
+}
+```
+```text
+Passed!  - Failed: 0, Passed: 1, Skipped: 0, Total: 1
+```
+> [!NOTE]
+> The simple `AnyAsync` check in the note can still let two parallel copies through. In production put a unique key on `ProcessedOrders.Id` or use the inbox from Example 3.
+
+**Why it matters:** The "consumer must be idempotent" rule becomes an automatic test instead of a hope.
+
+### Practice
+1. A new Email service should receive only `order.created` messages. Which binding do you add?
+   **Answer:** `await channel.QueueDeclareAsync("email", durable: true, exclusive: false, autoDelete: false); await channel.QueueBindAsync("email", "orders", "order.created");` No producer change is needed.
+2. In Example 2, which of these errors are retried: `TimeoutException`, `ArgumentNullException`, `InvalidOperationException`?
+   **Answer:** `TimeoutException` and `InvalidOperationException` are retried. `ArgumentNullException` derives from `ArgumentException`, so `r.Ignore<ArgumentException>()` skips retries.
+3. Why is a fanout exchange a poor fit when the inventory service wants only `order.created` and the fraud service wants only `order.cancelled`?
+   **Answer:** Fanout sends every message to every bound queue and ignores routing keys, so each service would have to discard what it does not need. A topic or direct exchange routes by key.
+<!-- examples:end -->

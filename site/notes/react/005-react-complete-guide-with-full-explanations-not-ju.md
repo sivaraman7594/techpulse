@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# React — Complete Guide With Full Explanations (Not Just Syntax) (Claude)
+<!-- part: Fundamentals & Complete Guides -->
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 > From your notes · Claude · updated 2 Aug 2026
 
 <!-- visual:start -->
@@ -53,7 +53,7 @@ Same structure as your Angular explanations guide: **what it is → why it exist
 
 ---
 
-# 1. What React Actually Is, and Why It Exists
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **What it is:** React is a JavaScript library (deliberately NOT a full framework) for building user interfaces out of components — small, reusable pieces of UI that manage their own data and rendering logic.
 
@@ -63,7 +63,7 @@ Same structure as your Angular explanations guide: **what it is → why it exist
 
 ---
 
-# 2. JSX — Why React Mixes HTML-Like Syntax Into JavaScript
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **What it is:** JSX lets you write what looks like HTML directly inside JavaScript/TypeScript files.
 
@@ -82,7 +82,7 @@ function Greeting() {
 
 ---
 
-# 3. Components — Functional vs Class, and Why Functional Won
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **What it is:** A component is a JavaScript function (or, historically, a class) that returns JSX describing what to render.
 
@@ -98,7 +98,7 @@ function Employee({ name, age }) { return <p>{name} is {age}</p>; }   // functio
 
 ---
 
-# 4. Props — Why They're Read-Only
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **What it is:** Props are how a parent component passes data into a child.
 
@@ -111,7 +111,7 @@ function Employee({ name, age }) { return <p>{name} - {age}</p>; }
 
 ---
 
-# 5. State (`useState`) — Why It Exists Separately From Regular Variables
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **The problem:** If you just used a plain JavaScript variable (`let count = 0`) inside a component function and changed it, React would have NO WAY of knowing the value changed — because a component function just returns JSX once per call; changing a plain variable doesn't trigger React to re-run that function and re-render the UI.
 
@@ -132,7 +132,7 @@ setEmployees(prev => [...prev, newEmployee]);   // new array reference - React d
 
 ---
 
-# 6. Lifting State Up — Why "Shared State" in React Means Moving It to a Common Parent
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **The problem:** Two sibling components (say, a search filter and a results list) both need access to the same piece of data (the current search term). Since React only has parent→child props flow, siblings have no direct way to talk to each other.
 
@@ -152,7 +152,7 @@ function Parent() {
 
 ---
 
-# 7. Hooks — Why They Have Strict Rules
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 ## 7.1 `useEffect` — Why "Side Effects" Need Their Own Hook
 
@@ -229,7 +229,7 @@ if (condition) { const [value, setValue] = useState(0); }
 
 ---
 
-# 8. Custom Hooks — Why They're "Just Functions That Call Other Hooks"
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **The problem they solve:** Two completely unrelated components might both need "fetch data, track loading/error state" logic. Before hooks, sharing this kind of stateful logic required awkward patterns (Section 17). Custom hooks let you extract that logic into a plain function that internally uses `useState`/`useEffect`, and any component can call it to get the same reusable behavior — genuinely just a naming convention plus the Rules of Hooks, not a separate feature.
 
@@ -246,7 +246,7 @@ function useFetch(url) {
 
 ---
 
-# 9. Controlled vs Uncontrolled Forms — Why Both Exist
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **Controlled** — React state is the single source of truth for an input's value; the DOM input just reflects whatever React tells it to show.
 
@@ -267,7 +267,7 @@ const emailRef = useRef();
 
 ---
 
-# 10. The Virtual DOM & Reconciliation — Why React Doesn't Touch the Real DOM Directly on Every Change
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **The problem:** Directly manipulating the real browser DOM is comparatively slow — every change can trigger the browser to recalculate layout, styles, and repaint. If React naively tore down and rebuilt the ENTIRE DOM tree every time ANY piece of state changed, apps would be sluggish.
 
@@ -281,7 +281,7 @@ const emailRef = useRef();
 
 ---
 
-# 11. `React.memo` — Why It Exists on Top of the Virtual DOM Diffing
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **The problem:** Reconciliation (Section 10) is fast, but it's not FREE — React still has to re-run a component's function and diff its output, even if that component's props haven't actually changed, whenever its PARENT re-renders (by default, a re-render cascades to all children).
 
@@ -295,7 +295,7 @@ const EmployeeCard = React.memo(function EmployeeCard({ name }) { return <p>{nam
 
 ---
 
-# 12. Context API vs Redux/Zustand — Why Dedicated State Libraries Still Exist
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **Why Context alone isn't enough for large apps (recap with more depth):** As covered in 7.2, Context re-renders ALL consumers on any change to the context value, with no built-in way to subscribe to just a slice of it. For state that's large, changes frequently, and is read in many places (a common shape for real apps' global state), this becomes a genuine performance bottleneck.
 
@@ -305,7 +305,7 @@ const EmployeeCard = React.memo(function EmployeeCard({ name }) { return <p>{nam
 
 ---
 
-# 13. Data Fetching: Plain `fetch`/`useEffect` vs React Query — Why a Dedicated Library Exists
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **The problem with manually fetching in `useEffect`:** It seems simple at first, but doing it CORRECTLY requires handling: loading state, error state, race conditions (Section 7.1-adjacent — if the URL/params change while a request is in flight, you need to ignore the stale response when it arrives), caching (avoiding re-fetching data you already have), and re-fetching when the window regains focus or the network reconnects. Reimplementing all of this by hand, in every component that fetches data, is a huge amount of repetitive, easy-to-get-subtly-wrong boilerplate.
 
@@ -317,7 +317,7 @@ const { data, isLoading, error } = useQuery({ queryKey: ['employees'], queryFn: 
 
 ---
 
-# 14. Error Boundaries — Why They MUST Be Class Components
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **The problem:** By default, if a component throws an error during rendering, React unmounts the ENTIRE component tree (to avoid showing a corrupted/partial UI) — meaning one small bug in a minor widget can white-screen your entire app.
 
@@ -337,7 +337,7 @@ class ErrorBoundary extends React.Component {
 
 ---
 
-# 15. Portals — Why They Exist Despite Breaking the Normal Component Tree Visual Nesting
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **The problem:** A modal/tooltip logically "belongs" to the component that triggers it (in terms of React's data flow and event bubbling), but VISUALLY, it needs to render on top of everything else in the page — and if it's nested deep inside a parent with `overflow: hidden` or a specific `z-index` stacking context, normal DOM nesting means the modal gets visually clipped or hidden behind other elements, no matter how high you set its own z-index.
 
@@ -349,7 +349,7 @@ createPortal(<div className="modal">{children}</div>, document.getElementById('m
 
 ---
 
-# 16. React 18/19: Automatic Batching & `useTransition` — Why Rendering Priority Became a Concern
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **The problem `useTransition` addresses:** Some state updates are urgent (typing into an input needs to feel instant), while others are less urgent but expensive (re-filtering a huge list based on that input). If both happen in the same event, and the expensive one blocks rendering, the input itself can feel laggy — because React (by default) treats all updates as equally urgent and processes them in order, potentially delaying the visual feedback for typing behind the expensive re-render.
 
@@ -367,7 +367,7 @@ function handleChange(e) {
 
 ---
 
-# 17. HOCs & Render Props — Why They're Now Considered "Legacy" Patterns
+# React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)
 
 **The problem they originally solved:** Before hooks existed, class components had NO way to extract and reuse stateful logic (like "track window size" or "fetch data") across unrelated components, other than inheritance (which doesn't compose well for multiple concerns) or these two patterns:
 
@@ -389,3 +389,237 @@ function withLoading(Component) {
 ## Final Note on How to Use This for Interviews
 
 Same advice as the Angular guide: for any "explain X in React" question, structure your answer as **what it is → the specific problem it solves (with a concrete "without this, you'd have to..." example) → a short code snippet → the most common pitfall**. This is what separates a memorized-sounding answer from one that demonstrates real understanding — and it's exactly why questions like "why does `key` matter in lists" or "why do you need `useCallback` with `React.memo`" are asked so often: they're testing whether you understand the underlying mechanism, not just whether you've seen the syntax before.
+
+<!-- examples:start -->
+## More examples & practice
+
+This guide explains the "why" behind each React feature in words. These examples let you see the problem happen first (stale state, a skipped re-render, a race condition, a wasted render) and then see the fix.
+
+### Example 1 — Stale closure: three clicks that only count once
+The guide says `setCount(count + 1)` can use a stale value. Here is a button that tries to add 3 in one click, written both ways.
+```tsx
+import { useState } from "react";
+
+export function Counter() {
+  const [count, setCount] = useState(0);
+
+  function addThreeBroken() {
+    // All three calls read the SAME `count` captured by this render
+    setCount(count + 1);
+    setCount(count + 1);
+    setCount(count + 1);
+  }
+
+  function addThreeFixed() {
+    // Each updater receives the latest queued state
+    setCount(prev => prev + 1);
+    setCount(prev => prev + 1);
+    setCount(prev => prev + 1);
+  }
+
+  return (
+    <>
+      <p>Count: {count}</p>
+      <button onClick={addThreeBroken}>+3 (broken)</button>
+      <button onClick={addThreeFixed}>+3 (fixed)</button>
+    </>
+  );
+}
+```
+```text
+Start:                 Count: 0
+Click "+3 (broken)":   Count: 1
+Click "+3 (fixed)":    Count: 4
+```
+**Why it matters:** the handler is a closure over one render's values. Use the updater form whenever the next value depends on the previous one.
+
+### Example 2 — Mutating state in place: the UI that never updates
+A to-do list where `push` changes the old array and then passes the same array back to `setTodos`. React sees the same reference and may skip the re-render.
+```tsx
+import { useState } from "react";
+
+type Todo = { id: number; text: string; done: boolean };
+
+export function Todos() {
+  const [todos, setTodos] = useState<Todo[]>([{ id: 1, text: "Learn hooks", done: false }]);
+
+  // BUG: same array reference, React may bail out
+  function addBroken(text: string) {
+    todos.push({ id: Date.now(), text, done: false });
+    setTodos(todos);
+  }
+
+  // OK: new array for add, new object for toggle, filter for remove
+  const add = (text: string) =>
+    setTodos(prev => [...prev, { id: Date.now(), text, done: false }]);
+
+  const toggle = (id: number) =>
+    setTodos(prev => prev.map(t => (t.id === id ? { ...t, done: !t.done } : t)));
+
+  const remove = (id: number) =>
+    setTodos(prev => prev.filter(t => t.id !== id));
+
+  return (
+    <>
+      <ul>
+        {todos.map(t => (
+          <li key={t.id}>
+            <label>
+              <input type="checkbox" checked={t.done} onChange={() => toggle(t.id)} />
+              {t.text}
+            </label>
+            <button onClick={() => remove(t.id)}>x</button>
+          </li>
+        ))}
+      </ul>
+      <button onClick={() => add("New task")}>Add</button>
+    </>
+  );
+}
+```
+> [!TIP]
+> Remember the three "immutable" tools: spread to add, `map` to change one item, `filter` to remove one item.
+
+**Why it matters:** the guide calls this the most common beginner bug. The fix is never to touch the old value.
+
+### Example 3 — useEffect race condition: old response overwrites a new one
+A profile page loads a user by `id`. If the user clicks from user 1 to user 2 quickly and request 1 finishes last, the page shows the wrong person.
+```tsx
+import { useEffect, useState } from "react";
+
+type User = { id: number; name: string };
+
+export function UserProfile({ id }: { id: number }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setUser(null);
+    setError(null);
+
+    fetch(`/api/users/${id}`, { signal: controller.signal })
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<User>;
+      })
+      .then(setUser)
+      .catch(err => {
+        if (err.name !== "AbortError") setError(err.message);
+      });
+
+    // Cleanup runs before the next effect (id changed) and on unmount
+    return () => controller.abort();
+  }, [id]);
+
+  if (error) return <p role="alert">Failed: {error}</p>;
+  if (!user) return <p>Loading...</p>;
+  return <h2>{user.name}</h2>;
+}
+```
+**Why it matters:** this is the "race condition" the guide lists as a reason to use React Query. The cleanup function is what makes a hand-written effect safe.
+
+### Example 4 — React.memo only works when props are stable
+The guide says `React.memo` needs `useCallback` on the parent. This demo logs renders so you can see the difference.
+```tsx
+import { memo, useCallback, useState } from "react";
+
+const Row = memo(function Row({ label, onSelect }: { label: string; onSelect: (l: string) => void }) {
+  console.log("render Row", label);
+  return <button onClick={() => onSelect(label)}>{label}</button>;
+});
+
+export function Menu() {
+  const [typed, setTyped] = useState("");
+  const [picked, setPicked] = useState("");
+
+  // New function every render: Row re-renders on every keystroke
+  const onSelectUnstable = (l: string) => setPicked(l);
+
+  // Same function every render: Row is skipped while typing
+  const onSelect = useCallback((l: string) => setPicked(l), []);
+
+  return (
+    <>
+      <input value={typed} onChange={e => setTyped(e.target.value)} />
+      <p>Picked: {picked}</p>
+      <Row label="Home" onSelect={onSelect} />
+      {/* swap onSelect for onSelectUnstable to see the extra logs */}
+    </>
+  );
+}
+```
+```text
+Type "abc" with onSelect (stable):
+render Row Home        <- only the first render
+
+Type "abc" with onSelectUnstable:
+render Row Home
+render Row Home
+render Row Home
+render Row Home
+```
+**Why it matters:** `memo` plus an unstable prop gives you the cost of memoizing and none of the benefit.
+
+### Example 5 — Error boundary with a reset button (and what it cannot catch)
+The guide says boundaries must be classes and only catch render errors. This version logs the error, offers "Try again", and shows the event-handler case that needs `try/catch`.
+```tsx
+import { Component, ErrorInfo, ReactNode, useState } from "react";
+
+type Props = { children: ReactNode };
+type State = { error: Error | null };
+
+export class ErrorBoundary extends Component<Props, State> {
+  state: State = { error: null };
+
+  static getDerivedStateFromError(error: Error): State {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Boundary caught:", error.message, info.componentStack);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div role="alert">
+          <h2>Something went wrong.</h2>
+          <button onClick={() => this.setState({ error: null })}>Try again</button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function Widget({ crashOnRender }: { crashOnRender: boolean }) {
+  const [msg, setMsg] = useState("");
+  if (crashOnRender) throw new Error("render failed"); // caught by the boundary
+
+  function onClick() {
+    try {
+      JSON.parse("{ not json");            // thrown in an event handler:
+    } catch (e) {                          // the boundary will NOT see this
+      setMsg((e as Error).message);
+    }
+  }
+  return <button onClick={onClick}>{msg || "Parse bad JSON"}</button>;
+}
+
+export const App = () => (
+  <ErrorBoundary>
+    <Widget crashOnRender={false} />
+  </ErrorBoundary>
+);
+```
+**Why it matters:** wrap risky sections separately so one broken widget does not blank the whole page.
+
+### Practice
+1. A component calls `setCount(count + 1)` inside a `setTimeout` of 1 second, and the user clicks the button 3 times within that second. What does count become, and how do you make it 3?
+   **Answer:** It becomes 1, because each timeout callback captured `count` as 0. Use `setCount(prev => prev + 1)` and it becomes 3.
+2. Write the immutable update that sets `done: true` for the todo with `id === 2` in `todos`.
+   **Answer:** `setTodos(prev => prev.map(t => (t.id === 2 ? { ...t, done: true } : t)));`
+3. A `useEffect` adds `window.addEventListener("resize", handler)`. What must you add so it does not leak?
+   **Answer:** Return a cleanup: `return () => window.removeEventListener("resize", handler);`
+<!-- examples:end -->

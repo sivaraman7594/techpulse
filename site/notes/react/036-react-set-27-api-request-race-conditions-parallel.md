@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 27 - API Request Race Conditions, Parallel Data Fetching, Secure File Downloads, Focus Management…
+<!-- part: Sets 23–30 — UI Infrastructure, Browser APIs & PWA -->
+# React Interview Set 27 — Race Conditions, Parallel Fetching & Token Refresh
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -364,3 +364,275 @@ api.interceptors.response.use(
   }
 );
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note describes the fixes in words and short snippets. These examples give complete versions you can paste into a project: a debounced and cancelled search, a resilient parallel dashboard, an authenticated download, a focus trap hook and the same search with TanStack Query.
+
+### Example 1 — Debounce plus AbortController for a search box
+The note's "ignore flag" stops stale results from rendering, but the old requests still run on the server. Aborting cancels them, and debouncing avoids sending one request per keystroke.
+```tsx
+import { useEffect, useState } from "react";
+
+type Result = { id: number; title: string };
+
+function useDebounced<T>(value: T, delay = 300): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(id);
+  }, [value, delay]);
+  return debounced;
+}
+
+export function Search() {
+  const [query, setQuery] = useState("");
+  const debounced = useDebounced(query.trim());
+  const [results, setResults] = useState<Result[]>([]);
+  const [state, setState] = useState<"idle" | "loading" | "error">("idle");
+
+  useEffect(() => {
+    if (!debounced) { setResults([]); setState("idle"); return; }
+
+    const ctrl = new AbortController();
+    setState("loading");
+
+    fetch(`/api/search?q=${encodeURIComponent(debounced)}`, { signal: ctrl.signal })
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);   // fetch does not reject on 404/500
+        return r.json() as Promise<Result[]>;
+      })
+      .then((data) => { setResults(data); setState("idle"); })
+      .catch((e) => {
+        if (e instanceof DOMException && e.name === "AbortError") return; // expected
+        setState("error");
+      });
+
+    return () => ctrl.abort();   // a new query cancels the old request
+  }, [debounced]);
+
+  return (
+    <>
+      <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search..." />
+      {state === "loading" && <p>Searching...</p>}
+      {state === "error" && <p role="alert">Search failed.</p>}
+      <ul>{results.map((r) => <li key={r.id}>{r.title}</li>)}</ul>
+    </>
+  );
+}
+```
+```text
+Typing "r", "re", "rea", "reac", "react" within 300 ms of each other
+-> one request: GET /api/search?q=react
+Typing "react" then quickly "reactive"
+-> the "react" request is cancelled in the browser, only "reactive" updates the list
+```
+**Why it matters:** the AbortError is an expected outcome, not a failure, so it must not show an error message.
+
+### Example 2 — A parallel dashboard where one failure does not break the page
+The note uses `Promise.allSettled` and replaces failures with `null`, which hides why a section is empty. A typed result keeps the error message. It also checks `res.ok` and cancels on unmount.
+```tsx
+import { useEffect, useState } from "react";
+
+async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new Error(`${url} returned ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
+type Section<T> = { status: "ok"; value: T } | { status: "error"; message: string };
+
+const toSection = <T,>(r: PromiseSettledResult<T>): Section<T> =>
+  r.status === "fulfilled"
+    ? { status: "ok", value: r.value }
+    : { status: "error", message: r.reason instanceof Error ? r.reason.message : "Unknown error" };
+
+type Data = {
+  user: Section<{ name: string }>;
+  notifs: Section<{ id: number; text: string }[]>;
+  stats: Section<{ visits: number }>;
+};
+
+export function Dashboard() {
+  const [data, setData] = useState<Data | null>(null);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    Promise.allSettled([
+      getJson<{ name: string }>("/api/user", ctrl.signal),
+      getJson<{ id: number; text: string }[]>("/api/notifs", ctrl.signal),
+      getJson<{ visits: number }>("/api/stats", ctrl.signal),
+    ]).then(([user, notifs, stats]) => {
+      if (ctrl.signal.aborted) return;
+      setData({ user: toSection(user), notifs: toSection(notifs), stats: toSection(stats) });
+    });
+    return () => ctrl.abort();
+  }, []);
+
+  if (!data) return <p>Loading...</p>;
+  return (
+    <div>
+      <h1>{data.user.status === "ok" ? `Hi ${data.user.value.name}` : "Hi"}</h1>
+      {data.stats.status === "ok"
+        ? <p>Visits: {data.stats.value.visits}</p>
+        : <p role="alert">Stats unavailable: {data.stats.message}</p>}
+      <p>Notifications: {data.notifs.status === "ok" ? data.notifs.value.length : "n/a"}</p>
+    </div>
+  );
+}
+```
+```text
+/api/stats returns 500:
+Hi Ada
+Stats unavailable: /api/stats returned 500
+Notifications: 3
+```
+**Why it matters:** the three calls run together (total time is the slowest one), and a broken widget shows its own message instead of taking down the page.
+
+### Example 3 — Authenticated download that uses the server's file name
+The note hardcodes `report.pdf`. The server usually sends the real name in the `Content-Disposition` header. This function reads it, checks for errors and revokes the object URL safely.
+```ts
+export async function downloadFile(url: string, token: string, fallbackName = "download") {
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`Download failed (${res.status})`);
+
+  // e.g. attachment; filename="report-2026-03.pdf"
+  const disposition = res.headers.get("Content-Disposition") ?? "";
+  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+  const filename = match ? decodeURIComponent(match[1]) : fallbackName;
+
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 0);   // free the memory after the click
+}
+```
+```text
+HTTP/1.1 200 OK
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="report-2026-03.pdf"
+Access-Control-Expose-Headers: Content-Disposition
+```
+> [!WARNING]
+> If your API is on another origin, the browser hides `Content-Disposition` from JavaScript unless the server sends `Access-Control-Expose-Headers: Content-Disposition`. Without it, the code falls back to `fallbackName`.
+
+**Why it matters:** a plain `<a href>` cannot send the Authorization header. Fetching a Blob can, and the object URL is only a local pointer that must be revoked.
+
+### Example 4 — A focus trap hook with focus restore
+The note only names `focus-trap-react`. Here is a small hook that shows exactly what a trap does: it moves focus in, loops Tab and Shift+Tab, and returns focus to the opener.
+```tsx
+import { useEffect, useRef, type ReactNode } from "react";
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+export function useFocusTrap<T extends HTMLElement>(active: boolean) {
+  const ref = useRef<T>(null);
+
+  useEffect(() => {
+    const container = ref.current;
+    if (!active || !container) return;
+
+    const previous = document.activeElement as HTMLElement | null;
+    const items = () => Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE));
+    (items()[0] ?? container).focus();                     // move focus into the dialog
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const list = items();
+      if (list.length === 0) { e.preventDefault(); return; }
+      const first = list[0];
+      const last = list[list.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();                                      // Shift+Tab on first -> last
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();                                     // Tab on last -> first
+      }
+    };
+
+    container.addEventListener("keydown", onKeyDown);
+    return () => {
+      container.removeEventListener("keydown", onKeyDown);
+      previous?.focus();                                   // give focus back to the opener
+    };
+  }, [active]);
+
+  return ref;
+}
+
+export function Dialog({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
+  const ref = useFocusTrap<HTMLDivElement>(open);
+  if (!open) return null;
+  return (
+    <div className="overlay">
+      <div ref={ref} role="dialog" aria-modal="true" tabIndex={-1}>
+        {children}
+        <button onClick={onClose}>Close</button>
+      </div>
+    </div>
+  );
+}
+```
+**Why it matters:** without the loop, a keyboard user can Tab out of the modal into the page behind it, and a screen-reader user may not notice.
+
+### Example 5 — The same search with TanStack Query (races handled for you)
+Hand-written abort logic is easy to get wrong. TanStack Query v5 passes an `AbortSignal` to the query function, caches by key and ignores stale responses.
+```tsx
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+
+type Result = { id: number; title: string };
+
+async function searchApi(q: string, signal: AbortSignal): Promise<Result[]> {
+  const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+export function Search() {
+  const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
+
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced(query.trim()), 300);
+    return () => clearTimeout(id);
+  }, [query]);
+
+  const { data = [], isFetching, isError } = useQuery({
+    queryKey: ["search", debounced],
+    queryFn: ({ signal }) => searchApi(debounced, signal),   // cancelled when the key changes
+    enabled: debounced.length > 0,
+    placeholderData: keepPreviousData,                       // no flicker between keys
+    staleTime: 30_000,                                       // typing "react" again is instant
+  });
+
+  return (
+    <>
+      <input value={query} onChange={(e) => setQuery(e.target.value)} />
+      {isFetching && <p>Searching...</p>}
+      {isError && <p role="alert">Search failed.</p>}
+      <ul>{data.map((r) => <li key={r.id}>{r.title}</li>)}</ul>
+    </>
+  );
+}
+```
+**Why it matters:** the key `["search", debounced]` makes each term its own cache entry, so a late response can only fill its own entry, never the one on screen.
+
+### Practice
+1. In Example 1, what happens if you remove `encodeURIComponent` and the user types `a&b=1`?
+   **Answer:** The URL becomes `/api/search?q=a&b=1`, so the server sees two parameters (`q=a` and `b=1`) instead of the search text `a&b=1`. Encoding turns `&` into `%26`.
+2. Change Example 2 to use `Promise.all` and say what the user sees when `/api/stats` fails.
+   **Answer:** `Promise.all` rejects as soon as one call fails, so you need a `.catch` that sets one error state, and the whole dashboard shows an error instead of the user and notifications.
+3. Why is the `fetch` error check `if (!res.ok) throw ...` needed in every example?
+   **Answer:** `fetch` only rejects on network failures. A 401, 404 or 500 response still resolves, so without the check the code would try to parse an error page as data.
+<!-- examples:end -->

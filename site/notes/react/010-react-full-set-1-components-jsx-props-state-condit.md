@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React Full set 1 - Components & JSX, Props, State, Conditional Rendering, Lists and Keys, Side Effects (use…
+<!-- part: Interview Question Banks -->
+# React Full Set 1 — Components, Props, State, Hooks, Context & Code Splitting
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -56,7 +56,7 @@ This is a comprehensive guide designed to take you from the foundational buildin
 
 ---
 
-# **Part 1: The Foundations (Basic Implementation)**
+# React Full Set 1 — Components, Props, State, Hooks, Context & Code Splitting
 
 ## **1. Components & JSX**
 **Concept:** Components are the building blocks of a React application. They are independent, reusable pieces of UI. JSX (JavaScript XML) allows us to write HTML-like syntax in JavaScript.
@@ -148,7 +148,7 @@ const LikeButton = () => {
 
 ---
 
-# **Part 2: Interaction & Lifecycle (Intermediate)**
+# React Full Set 1 — Components, Props, State, Hooks, Context & Code Splitting
 
 ## **4. Conditional Rendering**
 **Concept:** Rendering different UI markup based on certain conditions (state or props).
@@ -295,7 +295,7 @@ const RegistrationForm = () => {
 
 ---
 
-# **Part 3: Advanced State Management & Optimization**
+# React Full Set 1 — Components, Props, State, Hooks, Context & Code Splitting
 
 ## **8. useRef Hook**
 **Concept:** `useRef` returns a mutable object whose `.current` property is initialized to the passed argument. It persists across renders but **does not trigger a re-render** when changed.
@@ -467,7 +467,7 @@ const OptimizationComponent = () => {
 
 ---
 
-# **Part 4: Real-World Architectural Patterns**
+# React Full Set 1 — Components, Props, State, Hooks, Context & Code Splitting
 
 ## **12. Custom Hooks**
 **Concept:** Extracting component logic into reusable functions. This allows you to share logic between components without changing hierarchy.
@@ -644,3 +644,266 @@ const App = () => {
 4.  **Architecture:** Scale your state with Context & Reducers.
 5.  **Performance:** Optimize with Memoization (`useMemo`, `useCallback`, `React.memo`).
 6.  **Production:** Make it robust with Custom Hooks, Error Boundaries, and Code Splitting.
+
+<!-- examples:start -->
+## More examples & practice
+
+This set teaches the 15 building blocks in plain JavaScript. These examples show the same ideas in TypeScript and fix the gaps that appear in real projects: typed props, safe data fetching, a quantity-aware cart reducer, derived form validation and a typed context.
+
+### Example 1 — Typed props, default values and children
+The note's `ProductCard` has no types and shows the price as a string. Here the props are checked at compile time, one prop is optional, and the card accepts children.
+```tsx
+import { ReactNode } from "react";
+
+type ProductCardProps = {
+  title: string;
+  price: number;
+  image: string;
+  inStock?: boolean;          // optional
+  children?: ReactNode;       // anything placed between the tags
+};
+
+export function ProductCard({ title, price, image, inStock = true, children }: ProductCardProps) {
+  return (
+    <div className="card">
+      <img src={image} alt={title} />
+      <h3>{title}</h3>
+      <p>{price.toLocaleString("en-US", { style: "currency", currency: "USD" })}</p>
+      {inStock ? children : <p>Out of stock</p>}
+    </div>
+  );
+}
+
+export const Shop = () => (
+  <>
+    <ProductCard title="Laptop" price={999} image="laptop.jpg">
+      <button>Add to cart</button>
+    </ProductCard>
+    <ProductCard title="Mouse" price={25} image="mouse.jpg" inStock={false}>
+      <button>Add to cart</button>
+    </ProductCard>
+  </>
+);
+
+// <ProductCard title="Laptop" price="999" image="x.jpg" />   // compile error: price must be a number
+```
+```text
+Laptop   $999.00   [Add to cart]
+Mouse    $25.00    Out of stock
+```
+**Why it matters:** TypeScript catches wrong props before the app runs, and `children` lets one component wrap any content.
+
+### Example 2 — Fetching safely: HTTP errors, cleanup and typed state
+The note's `UserProfile` has two problems: it ignores HTTP errors (`user` can become an error object) and the "cleanup" only logs. This version fixes both.
+```tsx
+import { useEffect, useState } from "react";
+
+type User = { id: number; name: string; email: string };
+
+type State =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "success"; user: User };
+
+export function UserProfile({ userId }: { userId: number }) {
+  const [state, setState] = useState<State>({ status: "loading" });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setState({ status: "loading" });
+
+    (async () => {
+      try {
+        const res = await fetch(`/api/users/${userId}`, { signal: controller.signal });
+        if (!res.ok) throw new Error(`Server returned ${res.status}`);
+        const user: User = await res.json();
+        setState({ status: "success", user });
+      } catch (e) {
+        if ((e as Error).name === "AbortError") return;   // ignore our own cancel
+        setState({ status: "error", message: (e as Error).message });
+      }
+    })();
+
+    return () => controller.abort();   // real cleanup: cancels the old request
+  }, [userId]);
+
+  switch (state.status) {
+    case "loading": return <p>Loading...</p>;
+    case "error":   return <p role="alert">Error: {state.message}</p>;
+    case "success": return <div><h1>{state.user.name}</h1><p>{state.user.email}</p></div>;
+  }
+}
+```
+```text
+userId=1 -> Loading... -> Ada Lovelace / ada@example.com
+userId=0 (404) -> Loading... -> Error: Server returned 404
+```
+**Why it matters:** one `status` field replaces three separate booleans that could contradict each other (loading and error both true).
+
+### Example 3 — Shopping cart reducer with quantities and a derived total
+The note's cart stores `total` in state and can only add or remove whole lines. This reducer keeps quantities and computes the total during render, so it cannot go out of sync.
+```tsx
+import { useReducer } from "react";
+
+type Item = { id: number; name: string; price: number; qty: number };
+type State = { items: Item[] };
+type Action =
+  | { type: "add"; item: Omit<Item, "qty"> }
+  | { type: "setQty"; id: number; qty: number }
+  | { type: "clear" };
+
+function cartReducer(state: State, action: Action): State {
+  switch (action.type) {
+    case "add": {
+      const existing = state.items.find(i => i.id === action.item.id);
+      return {
+        items: existing
+          ? state.items.map(i => (i.id === existing.id ? { ...i, qty: i.qty + 1 } : i))
+          : [...state.items, { ...action.item, qty: 1 }],
+      };
+    }
+    case "setQty":
+      return {
+        items: state.items
+          .map(i => (i.id === action.id ? { ...i, qty: action.qty } : i))
+          .filter(i => i.qty > 0),            // quantity 0 removes the line
+      };
+    case "clear":
+      return { items: [] };
+  }
+}
+
+export function Cart() {
+  const [state, dispatch] = useReducer(cartReducer, { items: [] });
+  const total = state.items.reduce((sum, i) => sum + i.price * i.qty, 0);   // derived
+
+  return (
+    <>
+      <button onClick={() => dispatch({ type: "add", item: { id: 1, name: "Apple", price: 1.5 } })}>
+        Add Apple
+      </button>
+      <ul>
+        {state.items.map(i => (
+          <li key={i.id}>
+            {i.name} x {i.qty}
+            <button onClick={() => dispatch({ type: "setQty", id: i.id, qty: i.qty - 1 })}>-</button>
+          </li>
+        ))}
+      </ul>
+      <p>Total: ${total.toFixed(2)}</p>
+    </>
+  );
+}
+```
+```text
+Click "Add Apple" 3 times -> Apple x 3, Total: $4.50
+Click "-" once            -> Apple x 2, Total: $3.00
+Click "-" twice more      -> (list empty), Total: $0.00
+```
+**Why it matters:** the reducer is a pure function you can unit test without React: `cartReducer(state, action)`.
+
+### Example 4 — Form validation derived from state
+The note's registration form promises real-time validation but has none. Errors do not need their own state, they can be calculated from the form values on each render.
+```tsx
+import { FormEvent, useState } from "react";
+
+type Form = { email: string; password: string };
+
+function validate({ email, password }: Form) {
+  const errors: Partial<Record<keyof Form, string>> = {};
+  if (!/^\S+@\S+\.\S+$/.test(email)) errors.email = "Enter a valid email";
+  if (password.length < 8) errors.password = "At least 8 characters";
+  else if (!/\d/.test(password)) errors.password = "Include a number";
+  return errors;
+}
+
+export function RegistrationForm() {
+  const [form, setForm] = useState<Form>({ email: "", password: "" });
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+
+  const errors = validate(form);                       // derived, no extra state
+  const isValid = Object.keys(errors).length === 0;
+
+  const onChange = (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm(prev => ({ ...prev, [e.target.name]: e.target.value }));
+
+  const onBlur = (e: React.FocusEvent<HTMLInputElement>) =>
+    setTouched(prev => ({ ...prev, [e.target.name]: true }));
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (isValid) console.log("Submit", form);
+  };
+
+  return (
+    <form onSubmit={onSubmit} noValidate>
+      <input name="email" value={form.email} onChange={onChange} onBlur={onBlur} placeholder="Email" />
+      {touched.email && errors.email && <small>{errors.email}</small>}
+
+      <input name="password" type="password" value={form.password}
+             onChange={onChange} onBlur={onBlur} placeholder="Password" />
+      {touched.password && errors.password && <small>{errors.password}</small>}
+
+      <button disabled={!isValid}>Register</button>
+    </form>
+  );
+}
+```
+```text
+Leave password empty after typing: "At least 8 characters"
+Type "abcdefgh": "Include a number"
+Type "abcdefg1" and a valid email: error gone, Register is enabled
+```
+**Why it matters:** showing an error only after the field is `touched` avoids shouting at the user before they have typed anything.
+
+### Example 5 — A typed Context with a safe custom hook
+In the note's theme example, `createContext()` has no default, so `useContext` returns `undefined` outside a provider and the app fails with a confusing message. Wrapping it in a hook gives a clear error.
+```tsx
+import { createContext, ReactNode, useCallback, useContext, useMemo, useState } from "react";
+
+type Theme = "light" | "dark";
+type ThemeContextValue = { theme: Theme; toggleTheme: () => void };
+
+const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const [theme, setTheme] = useState<Theme>("light");
+  const toggleTheme = useCallback(() => setTheme(t => (t === "light" ? "dark" : "light")), []);
+
+  // Stable value: consumers re-render only when theme actually changes
+  const value = useMemo(() => ({ theme, toggleTheme }), [theme, toggleTheme]);
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
+
+export function useTheme() {
+  const ctx = useContext(ThemeContext);
+  if (!ctx) throw new Error("useTheme must be used inside <ThemeProvider>");
+  return ctx;   // type is ThemeContextValue, never undefined
+}
+
+function ThemedButton() {
+  const { theme, toggleTheme } = useTheme();
+  return <button onClick={toggleTheme}>Current: {theme}</button>;
+}
+
+export const App = () => (
+  <ThemeProvider>
+    <ThemedButton />
+  </ThemeProvider>
+);
+```
+```text
+Render <ThemedButton /> outside the provider:
+Error: useTheme must be used inside <ThemeProvider>
+```
+**Why it matters:** this is the standard pattern in production code: a provider component plus a guarded hook.
+
+### Practice
+1. In Example 3, what does the reducer return for `{ type: "setQty", id: 1, qty: 0 }`?
+   **Answer:** The same items, but the line with `id: 1` is removed by `.filter(i => i.qty > 0)`.
+2. Rewrite `{loading ? <p>Loading</p> : <List />}` so it also shows `<p>Failed</p>` when `error` is set.
+   **Answer:** `{error ? <p>Failed</p> : loading ? <p>Loading</p> : <List />}` (or use early `return` statements before the main JSX).
+3. A `useEffect` depends on `[userId]` but calls `setState({ status: "loading" })` first. Why is there no infinite loop?
+   **Answer:** The effect only re-runs when `userId` changes. Setting state does not change `userId`, so the dependency array stays the same.
+<!-- examples:end -->

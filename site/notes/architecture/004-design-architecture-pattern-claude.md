@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Design& architecture pattern (Claude)
+<!-- part: Architecture Fundamentals & Patterns -->
+# Design Patterns & Architecture Styles in .NET — GoF, Clean, CQRS & DDD (Claude)
 > From your notes · Claude · updated 27 Jul 2026
 
 <!-- visual:start -->
@@ -51,7 +51,7 @@ Covers all 23 GoF Design Patterns (Creational, Structural, Behavioral) PLUS real
 
 ---
 
-# PART 1: WHY DESIGN PATTERNS MATTER
+# Design Patterns & Architecture Styles in .NET — GoF, Clean, CQRS & DDD (Claude)
 
 Design patterns are proven, reusable solutions to recurring software design problems. They give developers a **shared vocabulary** ("just use a Factory here") and prevent reinventing (often poorly) solutions to well-understood problems.
 
@@ -64,7 +64,7 @@ Patterns are grouped into 3 categories:
 
 ---
 
-# PART 2: CREATIONAL PATTERNS
+# Design Patterns & Architecture Styles in .NET — GoF, Clean, CQRS & DDD (Claude)
 
 ## 2.1 Singleton
 **Problem:** Ensure a class has only ONE instance, globally accessible.
@@ -206,7 +206,7 @@ copy.Name = "Kumar";  // original unaffected
 
 ---
 
-# PART 3: STRUCTURAL PATTERNS
+# Design Patterns & Architecture Styles in .NET — GoF, Clean, CQRS & DDD (Claude)
 
 ## 3.1 Adapter
 **Problem:** Convert one interface into another that a client expects, without modifying existing code.
@@ -438,7 +438,7 @@ public class ImageProxy : IImage   // lazy-loading proxy
 
 ---
 
-# PART 4: BEHAVIORAL PATTERNS
+# Design Patterns & Architecture Styles in .NET — GoF, Clean, CQRS & DDD (Claude)
 
 ## 4.1 Chain of Responsibility
 **Problem:** Pass a request along a chain of handlers until one handles it.
@@ -757,7 +757,7 @@ foreach (var shape in shapes) shape.Accept(visitor);
 
 ---
 
-# PART 5: ARCHITECTURE PATTERNS IN .NET (DEEP DIVE)
+# Design Patterns & Architecture Styles in .NET — GoF, Clean, CQRS & DDD (Claude)
 
 ## 5.1 Layered / N-Tier Architecture
 
@@ -1076,7 +1076,7 @@ await _unitOfWork.SaveChangesAsync();   // single commit for both changes
 
 ---
 
-# PART 6: WHICH PATTERN/ARCHITECTURE TO USE WHEN (Interview Gold)
+# Design Patterns & Architecture Styles in .NET — GoF, Clean, CQRS & DDD (Claude)
 
 | Scenario | Recommended Pattern/Architecture |
 |---|---|
@@ -1103,3 +1103,291 @@ await _unitOfWork.SaveChangesAsync();   // single commit for both changes
 2. For architecture questions, be ready to explain **why Clean Architecture's dependency rule matters** (testability + swappability) — this is a very common senior-level question.
 3. Know how **MediatR ties together Command pattern + CQRS** in real ASP.NET Core codebases — it's extremely common in modern .NET projects.
 4. Be ready to point out **which pattern you'd REMOVE** if it was over-engineered for a simple CRUD app — interviewers value pragmatism over pattern-for-pattern's-sake.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note shows each pattern with small console demos. These examples show how the same ideas look in a real ASP.NET Core app: dependency injection, MediatR, EF Core and minimal APIs.
+
+### Example 1 — Decorator wired through dependency injection
+The note's notifier decorator is built by hand with `new`. In a real app you wrap a repository with a caching decorator and let DI build the chain. Callers still only see `IProductRepository`.
+```csharp
+public interface IProductRepository { Task<Product?> GetAsync(int id, CancellationToken ct); }
+
+public class SqlProductRepository(AppDbContext db) : IProductRepository
+{
+    public Task<Product?> GetAsync(int id, CancellationToken ct) =>
+        db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, ct);
+}
+
+// The decorator: same interface, adds caching, delegates the real work
+public class CachedProductRepository(IProductRepository inner, IMemoryCache cache) : IProductRepository
+{
+    public Task<Product?> GetAsync(int id, CancellationToken ct) =>
+        cache.GetOrCreateAsync($"product:{id}", entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5);
+            return inner.GetAsync(id, ct);
+        });
+}
+
+// Program.cs
+builder.Services.AddMemoryCache();
+builder.Services.AddScoped<SqlProductRepository>();
+builder.Services.AddScoped<IProductRepository>(sp => new CachedProductRepository(
+    sp.GetRequiredService<SqlProductRepository>(),
+    sp.GetRequiredService<IMemoryCache>()));
+```
+```text
+GET /products/5  -> SQL query runs, result cached
+GET /products/5  -> served from memory (no SQL)
+```
+**Why it matters:** Caching was added without editing the repository or any caller. Remove the one registration line and the behaviour is gone.
+
+### Example 2 — Strategy selected at runtime with .NET 8 keyed services
+The note's tax strategies are injected once. Often the strategy depends on the request, for example the country. Keyed services let DI act as the factory.
+```csharp
+public interface ITaxStrategy { decimal Calculate(decimal amount); }
+public class IndiaTax : ITaxStrategy { public decimal Calculate(decimal amount) => amount * 0.18m; }
+public class USTax    : ITaxStrategy { public decimal Calculate(decimal amount) => amount * 0.07m; }
+
+// Program.cs
+builder.Services.AddKeyedSingleton<ITaxStrategy, IndiaTax>("IN");
+builder.Services.AddKeyedSingleton<ITaxStrategy, USTax>("US");
+
+app.MapGet("/invoice/{country}", (string country, decimal amount, IServiceProvider sp) =>
+{
+    var tax = sp.GetKeyedService<ITaxStrategy>(country.ToUpperInvariant());
+    return tax is null
+        ? Results.BadRequest($"No tax rules for '{country}'")
+        : Results.Ok(new { country, total = amount + tax.Calculate(amount) });
+});
+
+// When a class always needs one specific strategy, inject it by key:
+public class UsInvoicePrinter([FromKeyedServices("US")] ITaxStrategy tax) { /* ... */ }
+```
+```text
+GET /invoice/in?amount=1000   -> {"country":"in","total":1180.00}
+GET /invoice/us?amount=1000   -> {"country":"us","total":1070.00}
+GET /invoice/fr?amount=1000   -> 400 No tax rules for 'fr'
+```
+**Why it matters:** A new country is one new class and one registration line. No `switch` statement needs editing.
+
+### Example 3 — A MediatR pipeline behavior (Chain of Responsibility plus Decorator)
+The note says MediatR ties Command and CQRS together. Its pipeline behaviors wrap every handler like middleware. This one validates every command before the handler runs.
+```csharp
+public class CreateOrderValidator : AbstractValidator<CreateOrderCommand>
+{
+    public CreateOrderValidator()
+    {
+        RuleFor(x => x.CustomerName).NotEmpty().MaximumLength(100);
+        RuleFor(x => x.Total).GreaterThan(0);
+    }
+}
+
+public class ValidationBehavior<TRequest, TResponse>(IEnumerable<IValidator<TRequest>> validators)
+    : IPipelineBehavior<TRequest, TResponse> where TRequest : notnull
+{
+    public async Task<TResponse> Handle(
+        TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken ct)
+    {
+        var results = await Task.WhenAll(validators.Select(v => v.ValidateAsync(request, ct)));
+        var failures = results.SelectMany(r => r.Errors).ToList();
+
+        if (failures.Count > 0)
+            throw new ValidationException(failures);   // handler is never reached
+
+        return await next();                            // pass to the next link in the chain
+    }
+}
+
+// Program.cs
+builder.Services.AddValidatorsFromAssemblyContaining<Program>();
+builder.Services.AddMediatR(cfg =>
+{
+    cfg.RegisterServicesFromAssemblyContaining<Program>();
+    cfg.AddOpenBehavior(typeof(ValidationBehavior<,>));
+});
+```
+```text
+Send(new CreateOrderCommand { CustomerName = "", Total = 0 })
+-> FluentValidation.ValidationException: Validation failed:
+   -- CustomerName: 'Customer Name' must not be empty.
+   -- Total: 'Total' must be greater than '0'.
+```
+**Why it matters:** Validation, logging and transactions live once in the pipeline instead of being copied into every handler.
+
+### Example 4 — DDD aggregate that raises domain events
+The note lists Domain Event in the DDD table but shows no code. The aggregate records what happened, and the `DbContext` publishes those events after a successful save.
+```csharp
+public interface IDomainEvent : INotification { }
+public record OrderPlaced(Guid OrderId) : IDomainEvent;
+
+public abstract class Entity
+{
+    private readonly List<IDomainEvent> _events = [];
+    public IReadOnlyList<IDomainEvent> DomainEvents => _events;
+    protected void Raise(IDomainEvent e) => _events.Add(e);
+    public void ClearDomainEvents() => _events.Clear();
+}
+
+public class Order : Entity
+{
+    public Guid Id { get; private set; } = Guid.NewGuid();   // id exists before the save
+    public string Status { get; private set; } = "Draft";
+
+    public void Place()
+    {
+        if (Status != "Draft") throw new InvalidOperationException("Already placed");
+        Status = "Placed";
+        Raise(new OrderPlaced(Id));
+    }
+}
+
+public class AppDbContext(DbContextOptions<AppDbContext> options, IMediator mediator) : DbContext(options)
+{
+    public DbSet<Order> Orders => Set<Order>();
+
+    public override async Task<int> SaveChangesAsync(CancellationToken ct = default)
+    {
+        var entities = ChangeTracker.Entries<Entity>()
+            .Select(e => e.Entity).Where(e => e.DomainEvents.Count > 0).ToList();
+        var events = entities.SelectMany(e => e.DomainEvents).ToList();
+        entities.ForEach(e => e.ClearDomainEvents());
+
+        var rows = await base.SaveChangesAsync(ct);          // 1. persist first
+        foreach (var e in events) await mediator.Publish(e, ct);   // 2. then notify
+        return rows;
+    }
+}
+
+public class SendConfirmationEmail(ILogger<SendConfirmationEmail> log) : INotificationHandler<OrderPlaced>
+{
+    public Task Handle(OrderPlaced n, CancellationToken ct)
+    {
+        log.LogInformation("Sending confirmation for order {OrderId}", n.OrderId);
+        return Task.CompletedTask;
+    }
+}
+```
+```text
+info: SendConfirmationEmail[0] Sending confirmation for order 3f2b9c1e-...
+```
+> [!WARNING]
+> If the app crashes between the save and the publish, the event is lost. For events that must not be lost, write them to an outbox table in the same transaction.
+
+**Why it matters:** `Order` knows nothing about email. Side effects are added by new handlers, which is the Observer pattern with the domain model as the subject.
+
+### Example 5 — A value object stored by EF Core
+`Money` in the note is a record with value equality. This shows how it is used and how EF Core stores it as columns in the owner's table.
+```csharp
+public record Money(decimal Amount, string Currency)
+{
+    public static Money operator +(Money a, Money b) =>
+        a.Currency == b.Currency
+            ? new Money(a.Amount + b.Amount, a.Currency)
+            : throw new InvalidOperationException("Currency mismatch");
+}
+
+public class Invoice
+{
+    private Invoice() { }                       // for EF Core
+    public Invoice(int id, Money total) { Id = id; Total = total; }
+    public int Id { get; private set; }
+    public Money Total { get; private set; } = null!;
+}
+
+// In AppDbContext.OnModelCreating
+modelBuilder.Entity<Invoice>().OwnsOne(i => i.Total, m =>
+{
+    m.Property(p => p.Amount).HasColumnName("TotalAmount").HasPrecision(18, 2);
+    m.Property(p => p.Currency).HasColumnName("TotalCurrency").HasMaxLength(3);
+});
+
+// Usage
+var a = new Money(10m, "USD");
+Console.WriteLine(a + new Money(5m, "USD"));
+Console.WriteLine(a == new Money(10m, "USD"));    // equal by value, not by reference
+```
+```text
+Money { Amount = 15, Currency = USD }
+True
+```
+```text
+Invoices table
+Id  TotalAmount  TotalCurrency
+--  -----------  -------------
+1   15.00        USD
+```
+**Why it matters:** Currency rules live in one small type. The database still gets plain columns, with no extra table.
+
+### Example 6 — A vertical slice with a minimal API
+The note shows the folder layout of Vertical Slice Architecture. Here is what one feature file contains: request, response, validation and endpoint together.
+```csharp
+// Features/Orders/CreateOrder.cs
+public static class CreateOrder
+{
+    public record Request(string CustomerName, decimal Total);
+    public record Response(int Id);
+
+    public static IEndpointRouteBuilder MapCreateOrder(this IEndpointRouteBuilder app)
+    {
+        app.MapPost("/api/orders", Handle);
+        return app;
+    }
+
+    private static async Task<IResult> Handle(Request req, AppDbContext db, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(req.CustomerName) || req.Total <= 0)
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["request"] = ["CustomerName is required and Total must be positive"]
+            });
+
+        var order = new Order { CustomerName = req.CustomerName, Total = req.Total };
+        db.Orders.Add(order);
+        await db.SaveChangesAsync(ct);
+
+        return Results.Created($"/api/orders/{order.Id}", new Response(order.Id));
+    }
+}
+
+// Program.cs
+app.MapCreateOrder();
+```
+```text
+POST /api/orders  {"customerName":"Asha","total":250}
+-> 201 Created
+   Location: /api/orders/12
+   {"id":12}
+```
+**Why it matters:** To change "create order", you open one file. There is no hunt across Controllers, Services and Repositories folders.
+
+### Practice
+1. Add a logging decorator on top of `CachedProductRepository` from Example 1.
+   **Answer:**
+   ```csharp
+   public class LoggingProductRepository(IProductRepository inner, ILogger<LoggingProductRepository> log) : IProductRepository
+   {
+       public async Task<Product?> GetAsync(int id, CancellationToken ct)
+       {
+           log.LogInformation("Loading product {Id}", id);
+           return await inner.GetAsync(id, ct);
+       }
+   }
+   // new LoggingProductRepository(new CachedProductRepository(sql, cache), logger)
+   ```
+2. Which handler from the note's CQRS section is safe to cache, `CreateOrderHandler` or `GetOrderByIdHandler`, and why?
+   **Answer:** `GetOrderByIdHandler`. Queries only read. A command changes state, so caching it makes no sense.
+3. Write an ASP.NET Core middleware that logs how long each request took. Which two patterns does it match?
+   **Answer:**
+   ```csharp
+   app.Use(async (ctx, next) =>
+   {
+       var sw = Stopwatch.StartNew();
+       await next();                                   // pass to the next handler
+       Console.WriteLine($"{ctx.Request.Path} took {sw.ElapsedMilliseconds} ms");
+   });
+   ```
+   It is Chain of Responsibility (each link calls `next`) and Decorator (it adds behaviour around the rest of the pipeline).
+<!-- examples:end -->

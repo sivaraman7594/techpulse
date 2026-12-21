@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# basic but functional CI/CD for GitHub Actions
+<!-- part: CI/CD Pipelines & Deployment -->
+# Basic GitHub Actions CI/CD for .NET — Step-by-Step Setup
 > From your notes · CI/CD · updated 23 Jan 2026
 
 <!-- visual:start -->
@@ -41,7 +41,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: "8.0.x" }
       - run: dotnet test --configuration Release
-# Green check on the commit when tests pass
+# Basic GitHub Actions CI/CD for .NET — Step-by-Step Setup
 ```
 
 > [!TIP]
@@ -194,3 +194,177 @@ Would you like me to show:
 - How to migrate from publish-profile to **OIDC login** (modern Azure way)
 
 Just tell me which direction you want to go next.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note ends with a list of "optional improvements" but shows none of them. These examples build four: NuGet caching with test results, a split build and deploy, OIDC login instead of a publish profile, and a Docker image pushed to GHCR.
+
+### Example 1 — Cache NuGet packages and keep the test results
+Restore downloads the same packages every run. A cache keyed on the project files skips that, and a `.trx` file gives you a downloadable test report even when the run fails.
+```yaml
+name: .NET CI
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - run: dotnet restore
+      - run: dotnet build --no-restore -c Release
+      - run: dotnet test --no-build -c Release --logger "trx;LogFileName=results.trx" --results-directory ./TestResults
+
+      - name: Upload test results
+        if: always()                      # also when tests fail
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: ./TestResults/*.trx
+```
+```text
+Cache restored from key: nuget-Linux-3f9a...    (second run: restore takes about 3 s instead of 30 s)
+Passed!  - Failed: 0, Passed: 42, Skipped: 0
+```
+**Why it matters:** When the `.csproj` files change, the hash changes and a fresh cache is built. Otherwise every run reuses the old one.
+
+### Example 2 — Split into a build job and a deploy job
+The note's single job deploys from the same job that tests. Two jobs let you build once, pass the result as an artifact, and deploy only from `main` after approval.
+```yaml
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '8.0.x' }
+      - run: dotnet test -c Release
+      - run: dotnet publish src/MyWebApi/MyWebApi.csproj -c Release -o ./publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webapp
+          path: ./publish
+
+  deploy:
+    needs: build-test                                   # waits for build-test to pass
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production                             # can require manual approval
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: webapp
+          path: ./publish
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: your-app-name
+          package: ./publish
+```
+| Event | build-test | deploy |
+|---|---|---|
+| Pull request to main | runs | skipped |
+| Push to main, tests pass | runs | runs after approval |
+| Push to main, tests fail | fails | skipped |
+
+**Why it matters:** The pull request gets a test result without any chance of deploying. The deploy job also holds the only credentials that can touch Azure.
+
+### Example 3 — Replacing the publish profile with OIDC
+The note recommends OpenID Connect. These commands create an identity that GitHub can sign in as, with no secret to store or rotate.
+```bash
+# 1. App registration and service principal
+APP_ID=$(az ad app create --display-name gh-deploy-myapp --query appId -o tsv)
+az ad sp create --id $APP_ID
+
+# 2. Trust tokens issued for this repo's main branch
+cat > cred.json <<'EOF'
+{
+  "name": "github-main",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "subject": "repo:YOUR-OWNER/YOUR-REPO:ref:refs/heads/main",
+  "audiences": ["api://AzureADTokenExchange"]
+}
+EOF
+az ad app federated-credential create --id $APP_ID --parameters cred.json
+
+# 3. Allow it to deploy to one web app only
+WEBAPP_ID=$(az webapp show -g MyRG -n your-app-name --query id -o tsv)
+az role assignment create --assignee $APP_ID --role "Website Contributor" --scope $WEBAPP_ID
+```
+Then add `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` as repository secrets and use the `azure/login@v2` step from Example 2.
+
+> [!IMPORTANT]
+> If the job uses `environment: production`, the token's subject changes to `repo:OWNER/REPO:environment:production`. Create the federated credential with that subject instead, or login fails with "no matching federated identity record".
+
+**Why it matters:** A leaked publish profile works until someone notices. An OIDC token works only for that repo and branch, and lives for minutes.
+
+### Example 4 — Build a Docker image and push it to GHCR
+The note offers a container version. This job builds the .NET app's Dockerfile and pushes it to GitHub Container Registry with the commit SHA as a tag.
+```yaml
+  docker:
+    runs-on: ubuntu-latest
+    needs: build-test
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:${{ github.sha }}
+```
+The Dockerfile it uses (multi-stage, .NET 8):
+```text
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+COPY . .
+RUN dotnet publish src/MyWebApi/MyWebApi.csproj -c Release -o /app
+
+FROM mcr.microsoft.com/dotnet/aspnet:8.0
+WORKDIR /app
+COPY --from=build /app .
+ENTRYPOINT ["dotnet", "MyWebApi.dll"]
+```
+**Why it matters:** The `GITHUB_TOKEN` is created per run, so no registry password is stored. The SHA tag tells you exactly which commit is running.
+
+### Practice
+1. Make the test job run on both .NET 8 and .NET 9.
+   **Answer:** Add `strategy: { matrix: { dotnet: ['8.0.x', '9.0.x'] } }` to the job and use `dotnet-version: ${{ matrix.dotnet }}` in `setup-dotnet`.
+2. How do you stop two pushes to `main` from deploying at the same time?
+   **Answer:** Add `concurrency: { group: deploy-prod, cancel-in-progress: false }` to the deploy job so the second waits.
+3. Your solution is in `src/MyApp.sln`. Which line must change in the test step?
+   **Answer:** Give the path: `dotnet test src/MyApp.sln --no-build -c Release`.
+<!-- examples:end -->

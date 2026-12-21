@@ -1,4 +1,4 @@
-<!-- part: Scenarios & challenges -->
+<!-- part: Setup Guides & Code Deep-Dives -->
 # Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 > From your notes · Claude · updated 9 Aug 2026
 
@@ -64,7 +64,7 @@ A practical, step-by-step setup guide: which Azure services you need, in what or
 
 ---
 
-# 1. THE BASELINE — Every .NET + Azure App Starts Here
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 
 Regardless of architecture, almost every real .NET application needs this foundational set. Set this up FIRST, then layer scenario-specific services on top.
 
@@ -127,7 +127,7 @@ builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlServer(buil
 
 ---
 
-# 2. SCENARIO: Simple Monolithic Web API (Most Common Starting Point)
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 
 **When this applies:** A single .NET Core Web API, one database, no need yet for independent scaling of different parts.
 
@@ -135,13 +135,13 @@ builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlServer(buil
 
 **Configuration specifics:**
 ```bash
-# CORS - restrict to your actual frontend origin, never wildcard in production
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az webapp cors add --name app-myapp-prod --resource-group rg-myapp-prod --allowed-origins "https://myapp.com"
 
-# Deployment slot for zero-downtime releases (Section 3 of your Azure guide)
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az webapp deployment slot create --name app-myapp-prod --resource-group rg-myapp-prod --slot staging
 
-# Autoscale - out from 1 to 3 instances based on CPU
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az monitor autoscale create --resource-group rg-myapp-prod --resource asp-myapp-prod --resource-type Microsoft.Web/serverfarms \
   --name autoscale-myapp --min-count 1 --max-count 3 --count 1
 az monitor autoscale rule create --resource-group rg-myapp-prod --autoscale-name autoscale-myapp \
@@ -152,7 +152,7 @@ az monitor autoscale rule create --resource-group rg-myapp-prod --autoscale-name
 
 ---
 
-# 3. SCENARIO: React/Angular Frontend + .NET Core API (Separated Hosting)
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 
 **Additional services beyond baseline:** Azure Static Web Apps (or Storage + CDN) for the frontend.
 
@@ -163,7 +163,7 @@ az staticwebapp create --name swa-myapp-frontend --resource-group rg-myapp-prod 
 
 **Configuration specifics — connecting the two:**
 ```bash
-# CORS on the API, allowing the Static Web App's actual domain
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az webapp cors add --name app-myapp-prod --resource-group rg-myapp-prod --allowed-origins "https://swa-myapp-frontend.azurestaticapps.net"
 ```
 
@@ -181,7 +181,7 @@ az webapp cors add --name app-myapp-prod --resource-group rg-myapp-prod --allowe
 
 ---
 
-# 4. SCENARIO: Microservices Architecture — Full Setup
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 
 **When this applies:** Multiple independently-deployable services, each owning its own data (Part 2 of your Clean Architecture/Microservices/EDA guide).
 
@@ -192,10 +192,10 @@ az acr create --name acrmyapp --resource-group rg-myapp-prod --sku Standard
 
 ## Step 2: Compute — Choose Container Apps (simpler) or AKS (full control)
 ```bash
-# Container Apps environment (shared hosting environment for multiple microservices)
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az containerapp env create --name cae-myapp-prod --resource-group rg-myapp-prod --location centralindia
 
-# One Container App per microservice
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az containerapp create --name order-service --resource-group rg-myapp-prod --environment cae-myapp-prod \
   --image acrmyapp.azurecr.io/order-service:1.0.0 --target-port 80 --ingress external \
   --min-replicas 1 --max-replicas 5
@@ -251,7 +251,7 @@ rg-myapp-prod
 
 ---
 
-# 5. SCENARIO: Event-Driven Architecture — Full Setup
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 
 **Builds on Section 4** (microservices communicating via events) — this section covers configuring the messaging layer itself in depth, plus the Outbox pattern's infrastructure needs.
 
@@ -291,8 +291,8 @@ az eventhubs eventhub create --resource-group rg-myapp-prod --namespace-name eh-
 
 No NEW Azure service is needed — the Outbox table lives in each service's OWN database — but you need a background process to publish from it:
 ```bash
-# Option A: A BackgroundService hosted IN the same Container App (simplest)
-# Option B: A separate, dedicated Azure Function on a Timer Trigger, decoupled from the main service's compute
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az functionapp create --name func-outbox-publisher --resource-group rg-myapp-prod \
   --storage-account stmyappfunctions --consumption-plan-location centralindia --runtime dotnet-isolated
 ```
@@ -319,7 +319,7 @@ public class OrderPlacedConsumer : BackgroundService
 
 ---
 
-# 6. SCENARIO: Real-Time / WebSocket Applications (SignalR) — Full Setup
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 
 **Builds on any of the above** — adds a real-time layer on top of a monolith, microservices, or event-driven backend.
 
@@ -370,7 +370,7 @@ az webapp config set --name app-myapp-prod --resource-group rg-myapp-prod --web-
 
 ---
 
-# 7. SCENARIO: Serverless / Event-Triggered Processing (Azure Functions)
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 
 **When this applies:** Bursty, event-driven workloads (Section 4 of your Azure explanations guide) — not a continuously-running API.
 
@@ -382,10 +382,10 @@ az functionapp create --name func-myapp-processor --resource-group rg-myapp-prod
 
 **Choosing the hosting plan based on your latency tolerance:**
 ```bash
-# Consumption (cheapest, scale-to-zero, has cold starts) - for genuinely infrequent/bursty work
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az functionapp plan create --name plan-consumption --resource-group rg-myapp-prod --sku Y1 --is-linux
 
-# Premium (pre-warmed instances, no cold start) - for latency-sensitive event processing
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az functionapp plan create --name plan-premium --resource-group rg-myapp-prod --sku EP1 --is-linux
 ```
 
@@ -400,17 +400,17 @@ public async Task Run([ServiceBusTrigger("order-placed", "processor-sub")] strin
 
 ---
 
-# 8. SCENARIO: Hybrid Connectivity (On-Premises + Azure)
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 
 **When this applies:** Part of your system remains on-premises (legacy database, internal system) while new components run in Azure.
 
 ```bash
-# VPN Gateway (simpler, cheaper option)
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az network vnet-gateway create --name vpngw-myapp --resource-group rg-myapp-prod \
   --vnet MyVNet --gateway-type Vpn --sku VpnGw1
 
-# For production-grade, high-throughput hybrid connectivity, ExpressRoute is provisioned through a connectivity provider (not purely CLI-driven) —
-# involves a separate circuit request process with a carrier partner.
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 ```
 
 **Configuration consideration:** Your .NET Core app deployed in Azure needs its App Service/Container App INTEGRATED into the same VNet as the gateway to actually reach on-premises resources:
@@ -420,27 +420,27 @@ az webapp vnet-integration add --name app-myapp-prod --resource-group rg-myapp-p
 
 ---
 
-# 9. SCENARIO: High Availability / Multi-Region
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 
 **When this applies:** Business requirements demand surviving a full regional Azure outage (Section 9 of your first challenges guide).
 
 ```bash
-# Deploy the SAME App Service/Container App setup in a second region
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az group create --name rg-myapp-prod-secondary --location westindia
-# ... repeat Section 4's Container Apps setup in this second resource group
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 
-# Azure Front Door in front of both regions, with automatic health-probe-based failover
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az afd profile create --profile-name afd-myapp --resource-group rg-myapp-prod --sku Premium_AzureFrontDoor
 az afd endpoint create --profile-name afd-myapp --resource-group rg-myapp-prod --endpoint-name myapp-global
 
-# Azure SQL failover group for geo-replicated data
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 az sql failover-group create --name fg-myapp --resource-group rg-myapp-prod --server sql-myapp-prod \
   --partner-server sql-myapp-secondary --partner-resource-group rg-myapp-prod-secondary --add-db AppDb
 ```
 
 ---
 
-# 10. MASTER DECISION TABLE — Which Services for Which Scenario
+# Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)
 
 | Scenario | Compute | Data | Messaging | Gateway | Real-Time |
 |---|---|---|---|---|---|
@@ -476,3 +476,206 @@ az sql failover-group create --name fg-myapp --resource-group rg-myapp-prod --se
 - [ ] Dead-letter handling configured on every Service Bus subscription (if using messaging)
 - [ ] WebSockets explicitly enabled if self-hosting SignalR anywhere outside Azure SignalR Service
 - [ ] A documented, TESTED disaster recovery plan matching your actual RTO/RPO requirements
+
+<!-- examples:start -->
+## More examples & practice
+
+The guide gives CLI steps for each scenario but leaves out the code that connects them. These examples add per-service SQL access, passwordless Service Bus, topic setup in Bicep, an Outbox publisher and a Functions trigger that uses identity.
+
+### Example 1 — Give each microservice access to only its own database
+The note says each service should reach only its own database through Entra authentication. Each Container App has a system-assigned identity whose name equals the app name. Run this in each database as the Entra admin.
+```sql
+-- Run while connected to OrdersDb
+CREATE USER [order-service] FROM EXTERNAL PROVIDER;
+ALTER ROLE db_datareader ADD MEMBER [order-service];
+ALTER ROLE db_datawriter ADD MEMBER [order-service];
+
+-- Run while connected to InventoryDb
+CREATE USER [inventory-service] FROM EXTERNAL PROVIDER;
+ALTER ROLE db_datareader ADD MEMBER [inventory-service];
+ALTER ROLE db_datawriter ADD MEMBER [inventory-service];
+
+-- Verify in OrdersDb
+SELECT dp.name AS UserName, dp.type_desc, r.name AS RoleName
+FROM sys.database_principals AS dp
+LEFT JOIN sys.database_role_members AS m ON m.member_principal_id = dp.principal_id
+LEFT JOIN sys.database_principals AS r ON r.principal_id = m.role_principal_id
+WHERE dp.type = 'E';
+```
+| UserName | type_desc | RoleName |
+|---|---|---|
+| order-service | EXTERNAL_USER | db_datareader |
+| order-service | EXTERNAL_USER | db_datawriter |
+
+The service then connects with no password in the string:
+```csharp
+// appsettings / Key Vault value:
+// Server=tcp:sql-myapp-prod.database.windows.net,1433;Database=OrdersDb;Authentication=Active Directory Default;Encrypt=True;
+builder.Services.AddDbContext<OrdersDbContext>(o =>
+    o.UseSqlServer(builder.Configuration.GetConnectionString("OrdersDb"),
+                   sql => sql.EnableRetryOnFailure()));
+```
+**Why it matters:** `order-service` has no user in InventoryDb, so a compromise of that service cannot read inventory data.
+
+### Example 2 — Passwordless Service Bus with least-privilege roles
+The note creates `ServiceBusClient` from a connection string. With roles on the topic, the publisher can only send and the consumer can only receive.
+```bash
+topicId=$(az servicebus topic show -g rg-myapp-prod --namespace-name sb-myapp-events \
+  -n order-placed --query id -o tsv)
+
+# Order service: send only
+az role assignment create --assignee-object-id <orderServicePrincipalId> \
+  --assignee-principal-type ServicePrincipal \
+  --role "Azure Service Bus Data Sender" --scope $topicId
+
+# Inventory service: receive only
+az role assignment create --assignee-object-id <inventoryServicePrincipalId> \
+  --assignee-principal-type ServicePrincipal \
+  --role "Azure Service Bus Data Receiver" --scope $topicId
+```
+```csharp
+using Azure.Identity;
+using Azure.Messaging.ServiceBus;
+
+builder.Services.AddSingleton(_ => new ServiceBusClient(
+    "sb-myapp-events.servicebus.windows.net",   // namespace host, no key
+    new DefaultAzureCredential()));
+
+// Publisher
+await using var sender = client.CreateSender("order-placed");
+await sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromObjectAsJson(evt))
+{
+    MessageId = evt.EventId.ToString(),   // enables duplicate detection
+    Subject = "OrderPlaced"
+});
+```
+**Why it matters:** No connection string means nothing to leak or rotate, and each service can do only its own job.
+
+### Example 3 — Topic, subscriptions and dead-letter settings in Bicep
+The CLI steps in section 5 can be repeated exactly in every environment if they are written as a template.
+```bicep
+param namespaceName string = 'sb-myapp-events'
+
+resource ns 'Microsoft.ServiceBus/namespaces@2021-11-01' existing = {
+  name: namespaceName
+}
+
+resource topic 'Microsoft.ServiceBus/namespaces/topics@2021-11-01' = {
+  parent: ns
+  name: 'order-placed'
+  properties: {
+    requiresDuplicateDetection: true
+    duplicateDetectionHistoryTimeWindow: 'PT10M'
+  }
+}
+
+var subs = [ 'inventory-sub', 'billing-sub' ]
+
+resource subscriptions 'Microsoft.ServiceBus/namespaces/topics/subscriptions@2021-11-01' = [for s in subs: {
+  parent: topic
+  name: s
+  properties: {
+    maxDeliveryCount: 5
+    lockDuration: 'PT1M'
+    deadLetteringOnMessageExpiration: true
+  }
+}]
+```
+**Why it matters:** Each subscription gets a copy of every event (pub/sub) and a dead-letter queue after 5 failed deliveries. Both are the same in dev and prod.
+
+### Example 4 — Publish from the Outbox table
+The note says the Outbox table needs a background process but shows none. This `BackgroundService` reads unsent rows, publishes them, then marks them as sent.
+```csharp
+using Azure.Messaging.ServiceBus;
+using Microsoft.EntityFrameworkCore;
+
+public class OutboxMessage
+{
+    public Guid Id { get; set; }
+    public string Type { get; set; } = "";
+    public string Payload { get; set; } = "";
+    public DateTime OccurredAtUtc { get; set; }
+    public DateTime? ProcessedAtUtc { get; set; }
+}
+
+public sealed class OutboxPublisher(IServiceScopeFactory scopes, ServiceBusClient bus,
+                                    ILogger<OutboxPublisher> log) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        await using var sender = bus.CreateSender("order-placed");
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+
+        while (await timer.WaitForNextTickAsync(ct))
+        {
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
+
+            var batch = await db.OutboxMessages
+                .Where(m => m.ProcessedAtUtc == null)
+                .OrderBy(m => m.OccurredAtUtc)
+                .Take(50)
+                .ToListAsync(ct);
+
+            foreach (var m in batch)
+            {
+                await sender.SendMessageAsync(new ServiceBusMessage(m.Payload)
+                {
+                    MessageId = m.Id.ToString(),   // duplicate detection covers a crash before save
+                    Subject = m.Type
+                }, ct);
+                m.ProcessedAtUtc = DateTime.UtcNow;
+            }
+            if (batch.Count > 0)
+            {
+                await db.SaveChangesAsync(ct);
+                log.LogInformation("Published {Count} outbox messages", batch.Count);
+            }
+        }
+    }
+}
+```
+```text
+info: OutboxPublisher[0] Published 3 outbox messages
+```
+**Why it matters:** The event is saved in the same transaction as the order, so it is never lost. If the app crashes between send and save, the message is sent again with the same `MessageId`, and Service Bus drops the duplicate.
+
+### Example 5 — Azure Function with a Service Bus trigger that uses identity
+The note shows the trigger with a plain string. This version uses the isolated worker model, settles messages explicitly, and connects without a key.
+```csharp
+using Azure.Messaging.ServiceBus;
+using Microsoft.Azure.Functions.Worker;
+
+public class ProcessOrderEvent(ILogger<ProcessOrderEvent> log)
+{
+    [Function("ProcessOrderEvent")]
+    public async Task Run(
+        [ServiceBusTrigger("order-placed", "processor-sub", Connection = "ServiceBusConnection")]
+        ServiceBusReceivedMessage message,
+        ServiceBusMessageActions actions)
+    {
+        var evt = message.Body.ToObjectFromJson<OrderPlacedEvent>();
+        log.LogInformation("Processing order {OrderId}", evt.OrderId);
+        // ... do the work
+        await actions.CompleteMessageAsync(message);
+    }
+}
+```
+```json
+{
+  "Values": {
+    "ServiceBusConnection__fullyQualifiedNamespace": "sb-myapp-events.servicebus.windows.net",
+    "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated"
+  }
+}
+```
+**Why it matters:** The `__fullyQualifiedNamespace` suffix tells the trigger to use the function app's managed identity. Give that identity the Azure Service Bus Data Receiver role on the topic.
+
+### Practice
+1. What is the SQL user name for a system-assigned identity of a Container App named `billing-service`?
+   **Answer:** `[billing-service]`. Create it with `CREATE USER [billing-service] FROM EXTERNAL PROVIDER;`.
+2. Which Service Bus role should a publish-only service get?
+   **Answer:** Azure Service Bus Data Sender, scoped to the topic or queue it publishes to.
+3. Why set `MessageId` to the outbox row id?
+   **Answer:** Service Bus duplicate detection uses `MessageId`, so a retry after a crash does not create a second message.
+<!-- examples:end -->

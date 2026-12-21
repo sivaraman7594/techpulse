@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# real-time scenarios, and sample code for the remaining critical topics.
+<!-- part: Real-Time Scenarios & Challenges -->
+# React Interview Scenarios Continued — Detailed Answers, Part B
 > From your notes · React · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -496,3 +496,241 @@ Here is the detailed explanation, real-time scenarios, and sample code for the r
       return <OldCheckoutFlow />;
     };
     ```
+
+<!-- examples:start -->
+## More examples & practice
+
+This note explains normalization, optimistic updates, debouncing, RBAC, offline-first and feature flags mostly in words or with sketch code. These examples give complete, working TypeScript versions.
+
+### Example 1 — Normalized state and a real optimistic "Like" with Redux Toolkit (normalization, optimistic updates)
+The note's `onPending` / `onFulfilled` options are not real `createAsyncThunk` options. In Redux Toolkit you handle the thunk's lifecycle actions in `extraReducers`. `createEntityAdapter` gives you the normalized `ids` / `entities` shape for free.
+```ts
+import { createAsyncThunk, createEntityAdapter, createSlice } from "@reduxjs/toolkit";
+
+type Post = { id: number; title: string; liked: boolean; likes: number };
+
+const postsAdapter = createEntityAdapter<Post>(); // state = { ids: [], entities: {} }
+
+export const toggleLike = createAsyncThunk("posts/toggleLike", async (id: number) => {
+  const res = await fetch(`/api/posts/${id}/like`, { method: "POST" });
+  if (!res.ok) throw new Error("Like failed");
+  return (await res.json()) as Post; // server truth
+});
+
+function flipLike(post: Post) {
+  post.liked = !post.liked;
+  post.likes += post.liked ? 1 : -1;
+}
+
+const postsSlice = createSlice({
+  name: "posts",
+  initialState: postsAdapter.getInitialState(),
+  reducers: {},
+  extraReducers: (builder) => {
+    builder
+      .addCase(toggleLike.pending, (state, action) => {
+        const post = state.entities[action.meta.arg]; // arg = post id
+        if (post) flipLike(post); // optimistic: change the UI now
+      })
+      .addCase(toggleLike.rejected, (state, action) => {
+        const post = state.entities[action.meta.arg];
+        if (post) flipLike(post); // rollback: flip back
+      })
+      .addCase(toggleLike.fulfilled, (state, action) => {
+        postsAdapter.upsertOne(state, action.payload); // replace with the server version
+      });
+  },
+});
+
+export default postsSlice.reducer;
+export const { selectById: selectPostById, selectAll: selectAllPosts } =
+  postsAdapter.getSelectors((state: { posts: ReturnType<typeof postsSlice.reducer> }) => state.posts);
+```
+```text
+click Like  -> pending   -> heart red, likes 10 -> 11
+server 500  -> rejected  -> heart grey, likes 11 -> 10
+server ok   -> fulfilled -> state replaced with server data
+```
+**Why it matters:** Looking up `entities[id]` is O(1), and one post is stored once, so there is only one place to update.
+
+### Example 2 — A debounce that actually works in a component (debounce API calls)
+In the note, `_.debounce(...)` is created inside the component body, so every render makes a new debounced function and the timer is lost. A hook that debounces the value fixes this, and `AbortController` drops outdated responses.
+```tsx
+import { useEffect, useState } from "react";
+
+function useDebouncedValue<T>(value: T, delay = 500): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(id); // typing again cancels the previous timer
+  }, [value, delay]);
+  return debounced;
+}
+
+type Repo = { id: number; name: string };
+
+export function Search() {
+  const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 500);
+  const [results, setResults] = useState<Repo[]>([]);
+
+  useEffect(() => {
+    if (!debouncedQuery) { setResults([]); return; }
+    const controller = new AbortController();
+    fetch(`/api/search?q=${encodeURIComponent(debouncedQuery)}`, { signal: controller.signal })
+      .then((r) => r.json())
+      .then(setResults)
+      .catch((e) => { if (e.name !== "AbortError") console.error(e); });
+    return () => controller.abort(); // cancel the old request if the query changes
+  }, [debouncedQuery]);
+
+  return (
+    <>
+      <input value={query} onChange={(e) => setQuery(e.target.value)} />
+      <ul>{results.map((r) => <li key={r.id}>{r.name}</li>)}</ul>
+    </>
+  );
+}
+```
+```text
+User types "React" quickly -> 0 requests while typing -> 1 request for "React" 500 ms after the last key
+```
+**Why it matters:** The input is still updated on every key press, but only the settled value triggers the API.
+
+### Example 3 — Role-based routes with React Router (RBAC)
+The HOC in the note works, but it crashes when `user` is `null`. A layout route that guards all its children is simpler and handles "not logged in" too.
+```tsx
+import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+
+type Role = "admin" | "editor" | "viewer";
+type User = { name: string; role: Role };
+
+// useAuth comes from your AuthContext and returns User | null
+declare function useAuth(): { user: User | null };
+
+export function RequireRole({ allowed }: { allowed: Role[] }) {
+  const { user } = useAuth();
+  const location = useLocation();
+
+  if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
+  if (!allowed.includes(user.role)) return <Navigate to="/forbidden" replace />;
+  return <Outlet />; // render the matched child route
+}
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/login" element={<p>Login page</p>} />
+      <Route path="/forbidden" element={<p>Access denied</p>} />
+
+      <Route element={<RequireRole allowed={["admin", "editor", "viewer"]} />}>
+        <Route path="/dashboard" element={<p>Dashboard</p>} />
+      </Route>
+
+      <Route element={<RequireRole allowed={["admin"]} />}>
+        <Route path="/admin" element={<p>Admin panel</p>} />
+        <Route path="/admin/users" element={<p>Users</p>} />
+      </Route>
+    </Routes>
+  );
+}
+```
+> [!WARNING]
+> This only hides screens. The API must check the role on every request; anyone can edit client code.
+
+### Example 4 — Offline-first note saving with a retry queue (offline-first)
+The note lists the pieces (local store, `online` event, sync). This hook ties them together: if sending fails or the browser is offline, the note goes into a queue in `localStorage`, and the queue is flushed when the connection returns.
+```tsx
+import { useCallback, useEffect } from "react";
+
+type PendingNote = { clientId: string; text: string };
+const KEY = "pending-notes";
+
+const loadQueue = (): PendingNote[] => JSON.parse(localStorage.getItem(KEY) ?? "[]");
+const saveQueue = (q: PendingNote[]) => localStorage.setItem(KEY, JSON.stringify(q));
+
+async function send(note: PendingNote) {
+  const res = await fetch("/api/notes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(note), // clientId lets the server ignore duplicates
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+}
+
+async function flushQueue() {
+  const queue = loadQueue();
+  for (let i = 0; i < queue.length; i++) {
+    try {
+      await send(queue[i]);
+    } catch {
+      saveQueue(queue.slice(i)); // keep the rest, in order, for next time
+      return;
+    }
+  }
+  saveQueue([]);
+}
+
+export function useOfflineNotes() {
+  useEffect(() => {
+    window.addEventListener("online", flushQueue);
+    flushQueue(); // also try on startup
+    return () => window.removeEventListener("online", flushQueue);
+  }, []);
+
+  return useCallback(async (text: string) => {
+    const note = { clientId: crypto.randomUUID(), text };
+    saveQueue([...loadQueue(), note]); // always queue first, so nothing is lost
+    if (navigator.onLine) await flushQueue();
+  }, []);
+}
+```
+**Why it matters:** The user can keep writing on a train. A stable `clientId` makes retries safe because the server can detect duplicates.
+
+### Example 5 — Feature flags with a percentage rollout (feature flags)
+The note checks `features.newCheckout`. For "10% of users", the decision must be stable: the same user always gets the same answer. Hash the user id.
+```tsx
+import { createContext, ReactNode, useContext } from "react";
+
+type FlagConfig = Record<string, { enabled: boolean; rolloutPercent: number }>;
+
+function hash(text: string): number {
+  let h = 0;
+  for (const ch of text) h = (h * 31 + ch.charCodeAt(0)) >>> 0; // 32-bit unsigned
+  return h;
+}
+
+export function isEnabled(flags: FlagConfig, flag: string, userId: string): boolean {
+  const cfg = flags[flag];
+  if (!cfg || !cfg.enabled) return false;
+  return hash(`${flag}:${userId}`) % 100 < cfg.rolloutPercent; // bucket 0-99
+}
+
+const FlagsContext = createContext<{ flags: FlagConfig; userId: string }>({ flags: {}, userId: "" });
+
+export function FlagsProvider(props: { flags: FlagConfig; userId: string; children: ReactNode }) {
+  return <FlagsContext.Provider value={{ flags: props.flags, userId: props.userId }}>{props.children}</FlagsContext.Provider>;
+}
+
+export function useFlag(flag: string) {
+  const { flags, userId } = useContext(FlagsContext);
+  return isEnabled(flags, flag, userId);
+}
+
+// Usage
+function Checkout() {
+  const newCheckout = useFlag("newCheckout");
+  return newCheckout ? <p>New checkout</p> : <p>Old checkout</p>;
+}
+// <FlagsProvider flags={{ newCheckout: { enabled: true, rolloutPercent: 10 } }} userId="u-1042">
+```
+**Why it matters:** Set `rolloutPercent` to 0 to switch the feature off for everyone, with no deploy. Raise it to 50, then 100, as confidence grows.
+
+### Practice
+1. Why does `fetch` not go to `.catch` on a 404, and how do you fix that?
+   **Answer:** `fetch` only rejects on network failure. Check `if (!res.ok) throw new Error(res.statusText)` before `res.json()`, or use Axios, which rejects on non-2xx.
+2. Write a Fragment version of a table row group that needs a `key`.
+   **Answer:** `items.map(i => <Fragment key={i.id}><tr><td>{i.a}</td></tr><tr><td>{i.b}</td></tr></Fragment>)` with `import { Fragment } from "react"`. The `<>` short syntax cannot take a key.
+3. In Example 4, why is the note queued before sending?
+   **Answer:** If the tab closes or the request fails halfway, the note is already stored locally and is retried on the next start.
+<!-- examples:end -->

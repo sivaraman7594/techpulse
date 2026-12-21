@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# Azure Challenges & Resolutions — Part 3 (SignalR, API Management & Remaining Iss (Claude)
+<!-- part: Failure Scenarios, Challenges & Resolutions -->
+# Azure Challenges & Resolutions Part 3 — SignalR & API Management (Claude)
 > From your notes · Claude · updated 8 Aug 2026
 
 <!-- visual:start -->
@@ -51,7 +51,7 @@ Completes the series: Part 1 covered runtime resilience, Part 2 covered security
 
 ---
 
-# PART A: SIGNALR — DEEP CHALLENGES & RESOLUTIONS
+# Azure Challenges & Resolutions Part 3 — SignalR & API Management (Claude)
 
 ## A.1 The Scale-Out Problem — Why SignalR Breaks the Moment You Add a Second Server Instance
 
@@ -136,7 +136,7 @@ connection.on('OrderStatusChanged', () => this.refreshOrderFromApi(orderId));   
 
 ---
 
-# PART B: API MANAGEMENT — DEEP CHALLENGES & RESOLUTIONS
+# Azure Challenges & Resolutions Part 3 — SignalR & API Management (Claude)
 
 ## B.1 Policy Misconfiguration Causing Silent Failures
 
@@ -231,7 +231,7 @@ connection.on('OrderStatusChanged', () => this.refreshOrderFromApi(orderId));   
 
 ---
 
-# PART C: REMAINING ISSUES — LOCAL DEVELOPMENT & THIRD-PARTY INTEGRATION
+# Azure Challenges & Resolutions Part 3 — SignalR & API Management (Claude)
 
 ## C.1 Local Development Without Real Azure Resources
 
@@ -266,3 +266,276 @@ connection.on('OrderStatusChanged', () => this.refreshOrderFromApi(orderId));   
 ## Final Interview Framing
 
 For SignalR specifically, the single most impressive thing you can say unprompted is: **"SignalR doesn't guarantee delivery, so I treat push messages as a signal to re-fetch authoritative state via REST, not as the source of truth itself"** — this single sentence demonstrates you understand SignalR's actual guarantees rather than assuming it behaves like a reliable message queue. For API Management, the equivalent signal is understanding that **APIM itself can become a single point of failure and a source of subtle bugs (policy misconfiguration, caching staleness) independent of your backend's own correctness** — treating the gateway as "just routing, nothing to worry about" is exactly the assumption that causes real production incidents.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains SignalR scale-out, delivery and APIM policy problems mostly in words, with short snippets. These examples build the complete pieces: sending from outside a hub with a backplane, a client that survives reconnects, transport and proxy settings, an APIM policy pipeline, cache invalidation, and local emulators.
+
+### Example 1 — Send from an HTTP endpoint on any instance (the scale-out case)
+The note's bug is "Instance 2 handled the HTTP request, but Client A is connected to Instance 1". Here is that exact code path, with the backplane that fixes it.
+```csharp
+public class OrderHub : Hub
+{
+    public Task JoinOrderGroup(int orderId) =>
+        Groups.AddToGroupAsync(Context.ConnectionId, $"order-{orderId}");
+}
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Option A: Azure SignalR Service hosts the connections (app stays stateless)
+// builder.Services.AddSignalR().AddAzureSignalR();   // Azure:SignalR:ConnectionString
+
+// Option B: self-hosted with a Redis backplane
+builder.Services.AddSignalR().AddStackExchangeRedis(
+    builder.Configuration.GetConnectionString("Redis")!,
+    o => o.Configuration.ChannelPrefix = RedisChannel.Literal("orders-app"));
+
+var app = builder.Build();
+app.MapHub<OrderHub>("/hubs/orders");
+
+// Any instance can handle this request. IHubContext publishes through the backplane.
+app.MapPost("/orders/{id:int}/ship", async (int id, IHubContext<OrderHub> hub) =>
+{
+    await hub.Clients.Group($"order-{id}").SendAsync("OrderStatusChanged", id);
+    return Results.Accepted();
+});
+
+app.Run();
+```
+```text
+Instance 1: Client A connected, joined order-42
+Instance 2: POST /orders/42/ship  ->  Redis publish  ->  Instance 1 delivers to Client A
+```
+Without the backplane, the same POST on Instance 2 reaches nobody, and no error is raised.
+
+**Why it matters:** the bug is silent, so test with two instances locally (for example two `dotnet run` ports) before production.
+
+### Example 2 — An Angular client that survives reconnects and never trusts the push
+The note says to re-join groups after a reconnect and to re-fetch state on a notification. This service does both, using Angular 17 signals and `@microsoft/signalr`.
+```ts
+import { Injectable, inject, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import * as signalR from '@microsoft/signalr';
+
+export interface Order { id: number; status: string; }
+
+@Injectable({ providedIn: 'root' })
+export class OrderLiveService {
+  private http = inject(HttpClient);
+  private connection = new signalR.HubConnectionBuilder()
+    .withUrl('/hubs/orders', { accessTokenFactory: () => localStorage.getItem('token') ?? '' })
+    .withAutomaticReconnect([0, 2000, 5000, 10000])   // retry delays in ms
+    .build();
+
+  order = signal<Order | null>(null);
+  private watchedId: number | null = null;
+
+  async watch(orderId: number) {
+    this.watchedId = orderId;
+
+    // The push is only a signal. The truth comes from the REST API.
+    this.connection.on('OrderStatusChanged', () => this.refresh());
+
+    // After any reconnect, groups are gone: join again, then catch up
+    this.connection.onreconnected(async () => {
+      await this.connection.invoke('JoinOrderGroup', this.watchedId);
+      this.refresh();
+    });
+
+    if (this.connection.state === signalR.HubConnectionState.Disconnected) {
+      await this.connection.start();
+    }
+    await this.connection.invoke('JoinOrderGroup', orderId);
+    this.refresh();
+  }
+
+  private refresh() {
+    if (this.watchedId === null) return;
+    this.http.get<Order>(`/api/orders/${this.watchedId}`).subscribe(o => this.order.set(o));
+  }
+}
+```
+```text
+t=0s    connected, joined order-42, fetched status "Packed"
+t=30s   network drops, push "Shipped" is missed
+t=34s   reconnected -> re-join order-42 -> GET /api/orders/42 -> status "Shipped"
+```
+**Why it matters:** the missed message does not matter, because the reconnect handler fetches the current state itself.
+
+### Example 3 — Transports, WebSocket settings and the dev proxy
+**Problem:** real-time works on the developer machine, but some users on a corporate network get slow updates, and locally the Angular dev server breaks the hub.
+```ts
+// Client: allow fallback in the normal order (WebSockets, SSE, long polling)
+const connection = new signalR.HubConnectionBuilder()
+  .withUrl('/hubs/orders')    // negotiates the best transport available
+  .configureLogging(signalR.LogLevel.Information)
+  .build();
+```
+```csharp
+// Server: restrict transports only if you must (for example to rule out long polling)
+app.MapHub<OrderHub>("/hubs/orders", options =>
+{
+    options.Transports =
+        HttpTransportType.WebSockets | HttpTransportType.ServerSentEvents;
+});
+```
+```bash
+# App Service has WebSockets off by default on some plans: turn it on
+az webapp config set -g rg-demo -n my-app --web-sockets-enabled true
+```
+```json
+{
+  "/hubs": {
+    "target": "https://localhost:5001",
+    "secure": false,
+    "ws": true
+  }
+}
+```
+That last file is Angular's `proxy.conf.json`; `ws: true` is what lets the dev server forward the WebSocket upgrade. Run `dotnet dev-certs https --trust` once so the local certificate is accepted.
+```text
+[Information] WebSocket connected to wss://localhost:4200/hubs/orders?id=...
+-- or, behind a restrictive proxy --
+[Information] Failed to start with WebSockets. Falling back to ServerSentEvents.
+```
+**Why it matters:** the log line tells you at once which transport a user really got, so a "sluggish for some users" report becomes a networking question.
+
+### Example 4 — An APIM policy pipeline: JWT, per-client limits, timeout and retry
+The note shows policies one by one. Order matters in APIM, and the inbound, backend and outbound sections each have a job.
+```xml
+<policies>
+  <inbound>
+    <base />
+    <cors allow-credentials="true">
+      <allowed-origins><origin>https://myapp.com</origin></allowed-origins>
+      <allowed-methods><method>GET</method><method>POST</method></allowed-methods>
+      <allowed-headers><header>*</header></allowed-headers>
+    </cors>
+    <validate-jwt header-name="Authorization" failed-validation-httpcode="401"
+                  failed-validation-error-message="Unauthorized">
+      <openid-config url="https://login.microsoftonline.com/{tenant}/v2.0/.well-known/openid-configuration" />
+      <audiences><audience>api://myapi</audience></audiences>
+      <issuers><issuer>https://login.microsoftonline.com/{tenant}/v2.0</issuer></issuers>
+    </validate-jwt>
+    <!-- limit per client, not one shared global bucket -->
+    <rate-limit-by-key calls="50" renewal-period="60"
+        counter-key="@(context.Subscription?.Id ?? context.Request.IpAddress)" />
+  </inbound>
+  <backend>
+    <!-- retry only on server errors, and give this slow operation 90 seconds -->
+    <retry condition="@(context.Response.StatusCode >= 500)" count="2" interval="2" first-fast-retry="true">
+      <forward-request timeout="90" buffer-request-body="true" />
+    </retry>
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>
+```
+When a client passes 50 calls in a minute:
+```text
+HTTP/1.1 429 Too Many Requests
+Retry-After: 23
+
+{ "statusCode": 429, "message": "Rate limit is exceeded. Try again in 23 seconds." }
+```
+To debug, send the request with `Ocp-Apim-Trace: true` and a subscription key that has tracing allowed. The trace lists every policy step and where the request diverged.
+
+**Why it matters:** the JWT check has both `audiences` and `issuers`, so a valid token issued for a different API is rejected. Each client gets its own rate-limit bucket.
+
+### Example 5 — Cache a GET in APIM and purge it when the data changes
+**Problem:** the order details endpoint is cached for 60 seconds, but after an update users still see the old data. Time-based expiry alone is not enough, so the write operation removes the entry.
+```xml
+<!-- GET /orders/{id}  (operation policy) -->
+<inbound>
+  <base />
+  <cache-lookup-value key="@("order-" + context.Request.MatchedParameters["id"])"
+                      variable-name="cachedOrder" />
+  <choose>
+    <when condition="@(context.Variables.ContainsKey("cachedOrder"))">
+      <return-response>
+        <set-status code="200" reason="OK" />
+        <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+        <set-header name="X-Cache" exists-action="override"><value>HIT</value></set-header>
+        <set-body>@((string)context.Variables["cachedOrder"])</set-body>
+      </return-response>
+    </when>
+  </choose>
+</inbound>
+<outbound>
+  <base />
+  <cache-store-value key="@("order-" + context.Request.MatchedParameters["id"])"
+                     value="@(context.Response.Body.As<string>(preserveContent: true))"
+                     duration="60" />
+</outbound>
+```
+```xml
+<!-- PUT /orders/{id}  (operation policy) -->
+<outbound>
+  <base />
+  <cache-remove-value key="@("order-" + context.Request.MatchedParameters["id"])" />
+</outbound>
+```
+```text
+GET /orders/42   -> 200 (from backend)         X-Cache absent
+GET /orders/42   -> 200 (from cache)           X-Cache: HIT
+PUT /orders/42   -> 200  (entry removed)
+GET /orders/42   -> 200 (from backend, fresh)
+```
+**Why it matters:** the cache key is built from the order id, so the write can remove exactly the entry that became stale. Remember that cached responses ignore the caller's identity unless you add it to the key, so do not cache per-user data this way.
+
+### Example 6 — Local development with Azurite and the same credential code
+Developers should not need a real storage account, and the code should not branch on "am I in Azure".
+```yaml
+# docker-compose.yml
+services:
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite
+    ports:
+      - "10000:10000"   # Blob
+      - "10001:10001"   # Queue
+      - "10002:10002"   # Table
+```
+```csharp
+// dotnet add package Microsoft.Extensions.Azure
+builder.Services.AddAzureClients(clients =>
+{
+    if (builder.Environment.IsDevelopment())
+    {
+        // Local emulator, no cloud account needed
+        clients.AddBlobServiceClient("UseDevelopmentStorage=true");
+    }
+    else
+    {
+        clients.AddBlobServiceClient(new Uri(builder.Configuration["Storage:BlobUrl"]!));
+        // Managed Identity in Azure; falls back to az login or Visual Studio on a laptop
+        clients.UseCredential(new DefaultAzureCredential());
+    }
+});
+
+app.MapPost("/files/{name}", async (string name, HttpRequest req, BlobServiceClient blobs) =>
+{
+    var container = blobs.GetBlobContainerClient("uploads");
+    await container.CreateIfNotExistsAsync();
+    await container.GetBlobClient(name).UploadAsync(req.Body, overwrite: true);
+    return Results.Created($"/files/{name}", null);
+});
+```
+```bash
+docker compose up -d azurite
+az login          # only needed for the non-emulator path against real resources
+```
+**Why it matters:** the only difference between environments is configuration. In Azure there are no secrets, because `DefaultAzureCredential` picks up the Managed Identity.
+
+### Practice
+1. A client connects through a proxy that blocks WebSockets. Which transport does SignalR use next, and why might updates feel slow?
+   **Answer:** Server-Sent Events, then Long Polling if that also fails. Long Polling makes repeated HTTP requests, so each update has higher latency and cost.
+2. In Example 2, why call `refresh()` right after `onreconnected`?
+   **Answer:** messages sent while the client was disconnected are lost (SignalR does not replay them). Re-fetching from the API brings the client to the current state.
+3. Which APIM policy would you add to reject a token that was issued for another API, and which two elements make it strict?
+   **Answer:** `validate-jwt` with both `<audiences>` and `<issuers>` set. Without them, any validly signed token from the identity provider is accepted.
+<!-- examples:end -->

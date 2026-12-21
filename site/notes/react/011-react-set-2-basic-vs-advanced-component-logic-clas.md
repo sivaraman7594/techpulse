@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 2 - Basic vs Advanced --- Component Logic: Class vs. Hooks,State Management: Singular vs. Complex…
+<!-- part: Sets 2–9 — Core Patterns, Basic vs Advanced -->
+# React Interview Set 2 — Class vs Hooks, Context, Custom Hooks & Optimization
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -393,3 +393,261 @@ const ShoppingList = React.memo(({ items, removeItem }) => {
 | **Performance**| Re-renders everything | `React.memo` / `useMemo` | Prevents lag in large applications. |
 
 The path from Basic to Advanced is the path from **"Writing code that works"** to **"Writing code that is maintainable, reusable, and fast."**
+
+<!-- examples:start -->
+## More examples & practice
+
+This note compares basic and advanced ways to write React. These examples add a lifecycle migration that has a real bug in the class version, a typed reducer, a way to fix prop drilling without Context, a reusable generic fetch hook and a way to measure before you optimize.
+
+### Example 1 — Class lifecycle to hooks: the "room changed" bug
+The note's class example only updates the page title. A more realistic case is a chat room subscription that must change when the `roomId` prop changes. Classes need three methods and are easy to get wrong.
+```tsx
+import { Component, useEffect } from "react";
+
+// Fake chat client used by both versions
+const chat = {
+  subscribe(roomId: string, onMsg: (m: string) => void) {
+    console.log("connect", roomId);
+    const id = setInterval(() => onMsg(`hello from ${roomId}`), 2000);
+    return () => { console.log("disconnect", roomId); clearInterval(id); };
+  },
+};
+
+// --- BASIC: class. Forget componentDidUpdate and the old room stays connected
+class ChatRoomClass extends Component<{ roomId: string }> {
+  private unsubscribe?: () => void;
+
+  componentDidMount() {
+    this.unsubscribe = chat.subscribe(this.props.roomId, console.log);
+  }
+  componentDidUpdate(prev: { roomId: string }) {
+    if (prev.roomId !== this.props.roomId) {
+      this.unsubscribe?.();
+      this.unsubscribe = chat.subscribe(this.props.roomId, console.log);
+    }
+  }
+  componentWillUnmount() {
+    this.unsubscribe?.();
+  }
+  render() { return <h2>Room: {this.props.roomId}</h2>; }
+}
+
+// --- ADVANCED: one effect describes connect + disconnect for the current roomId
+function ChatRoom({ roomId }: { roomId: string }) {
+  useEffect(() => {
+    const unsubscribe = chat.subscribe(roomId, console.log);
+    return unsubscribe;      // runs when roomId changes AND on unmount
+  }, [roomId]);
+
+  return <h2>Room: {roomId}</h2>;
+}
+```
+```text
+Mount with "general"       -> connect general
+Change prop to "random"    -> disconnect general, connect random
+Unmount                    -> disconnect random
+```
+**Why it matters:** with hooks, the dependency array replaces the manual "did the prop change?" comparison.
+
+### Example 2 — A typed useReducer for a multi-field form
+The note's reducer handles only text fields. Real forms also have a submit status. TypeScript's discriminated unions make every action checkable.
+```tsx
+import { FormEvent, useReducer } from "react";
+
+type State = {
+  values: { email: string; password: string };
+  errors: Partial<Record<"email" | "password", string>>;
+  status: "idle" | "submitting" | "success";
+};
+
+type Action =
+  | { type: "change"; field: "email" | "password"; value: string }
+  | { type: "invalid"; errors: State["errors"] }
+  | { type: "submit" }
+  | { type: "success" }
+  | { type: "reset" };
+
+const initial: State = { values: { email: "", password: "" }, errors: {}, status: "idle" };
+
+function reducer(state: State, action: Action): State {
+  switch (action.type) {
+    case "change":
+      return { ...state, values: { ...state.values, [action.field]: action.value }, errors: {} };
+    case "invalid":  return { ...state, errors: action.errors, status: "idle" };
+    case "submit":   return { ...state, status: "submitting" };
+    case "success":  return { ...state, status: "success" };
+    case "reset":    return initial;
+  }
+}
+
+export function LoginForm() {
+  const [state, dispatch] = useReducer(reducer, initial);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    const { email, password } = state.values;
+    if (!email.includes("@")) return dispatch({ type: "invalid", errors: { email: "Invalid email" } });
+    if (password.length < 8) return dispatch({ type: "invalid", errors: { password: "Too short" } });
+
+    dispatch({ type: "submit" });
+    await new Promise(r => setTimeout(r, 500));   // pretend API call
+    dispatch({ type: "success" });
+  }
+
+  if (state.status === "success") return <button onClick={() => dispatch({ type: "reset" })}>Done, log out</button>;
+
+  return (
+    <form onSubmit={onSubmit}>
+      <input value={state.values.email} placeholder="Email"
+             onChange={e => dispatch({ type: "change", field: "email", value: e.target.value })} />
+      {state.errors.email && <small>{state.errors.email}</small>}
+      <input type="password" value={state.values.password} placeholder="Password"
+             onChange={e => dispatch({ type: "change", field: "password", value: e.target.value })} />
+      {state.errors.password && <small>{state.errors.password}</small>}
+      <button disabled={state.status === "submitting"}>
+        {state.status === "submitting" ? "Signing in..." : "Sign in"}
+      </button>
+    </form>
+  );
+}
+```
+**Why it matters:** `dispatch({ type: "chnage" })` is a compile error, and the whole state machine can be tested without rendering.
+
+### Example 3 — Fix prop drilling with composition (no Context)
+The note fixes drilling with Context. Often you can fix it by passing the finished element down instead. `Layout` and `Sidebar` never see `user`.
+```tsx
+import { ReactNode } from "react";
+
+type User = { name: string };
+
+function UserAvatar({ user }: { user: User }) {
+  return <div className="avatar">{user.name[0]}</div>;
+}
+
+// Layout only knows it has "a sidebar slot" and "children"
+function Layout({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }) {
+  return (
+    <div className="layout">
+      <aside>{sidebar}</aside>
+      <main>{children}</main>
+    </div>
+  );
+}
+
+export function App() {
+  const user: User = { name: "John" };
+
+  return (
+    <Layout sidebar={<UserAvatar user={user} />}>
+      <h1>Welcome, {user.name}</h1>
+    </Layout>
+  );
+}
+```
+```text
+Rendered: [J]  | Welcome, John
+```
+> [!TIP]
+> Try composition first. Use Context when many unrelated components at different depths need the same value.
+
+**Why it matters:** the data goes from where it lives to where it is used with zero intermediate props and no extra re-render rules to learn.
+
+### Example 4 — A generic, reusable data hook with errors and refetch
+The note's `useFetch` returns only `data` and `loading`, never handles errors, and cannot cancel. This version is typed, cancels stale requests and can be refreshed.
+```tsx
+import { useCallback, useEffect, useState } from "react";
+
+type FetchState<T> = { data: T | null; loading: boolean; error: string | null };
+
+export function useFetch<T>(url: string) {
+  const [state, setState] = useState<FetchState<T>>({ data: null, loading: true, error: null });
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setState(s => ({ ...s, loading: true, error: null }));
+
+    fetch(url, { signal: controller.signal })
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<T>;
+      })
+      .then(data => setState({ data, loading: false, error: null }))
+      .catch(err => {
+        if (err.name !== "AbortError") setState({ data: null, loading: false, error: err.message });
+      });
+
+    return () => controller.abort();
+  }, [url, reloadKey]);
+
+  const refetch = useCallback(() => setReloadKey(k => k + 1), []);
+  return { ...state, refetch };
+}
+
+type User = { id: number; name: string };
+
+export function UserList() {
+  const { data: users, loading, error, refetch } = useFetch<User[]>("/api/users");
+
+  if (loading) return <p>Loading...</p>;
+  if (error) return <p role="alert">{error} <button onClick={refetch}>Retry</button></p>;
+  return (
+    <>
+      <ul>{users!.map(u => <li key={u.id}>{u.name}</li>)}</ul>
+      <button onClick={refetch}>Refresh</button>
+    </>
+  );
+}
+```
+**Why it matters:** the `<User[]>` type argument makes `users` typed everywhere, and fixing a bug in the hook fixes every screen that uses it.
+
+### Example 5 — Measure first: React Profiler before you memoize
+The note's tip says to profile first. React ships a `Profiler` component that reports render times, so you can prove whether `React.memo` helps.
+```tsx
+import { Profiler, ProfilerOnRenderCallback, memo, useState } from "react";
+
+const onRender: ProfilerOnRenderCallback = (id, phase, actualDuration) => {
+  console.log(`${id} ${phase}: ${actualDuration.toFixed(1)} ms`);
+};
+
+function slowSquares(n: number) {
+  return Array.from({ length: n }, (_, i) => i * i);   // pretend heavy work
+}
+
+function ListPlain({ size }: { size: number }) {
+  return <ul>{slowSquares(size).map(v => <li key={v}>{v}</li>)}</ul>;
+}
+const ListMemo = memo(ListPlain);
+
+export function App() {
+  const [count, setCount] = useState(0);
+  return (
+    <>
+      <button onClick={() => setCount(c => c + 1)}>Clicked {count}</button>
+      <Profiler id="plain" onRender={onRender}><ListPlain size={5000} /></Profiler>
+      <Profiler id="memo" onRender={onRender}><ListMemo size={5000} /></Profiler>
+    </>
+  );
+}
+```
+```text
+First render:
+plain mount: 38.4 ms
+memo mount: 37.9 ms
+After each click on the button:
+plain update: 36.2 ms
+memo update: 0.1 ms      <- the memoized list was skipped
+```
+> [!WARNING]
+> The numbers above are examples. Measure in a production build, because development mode with StrictMode is slower and renders twice.
+
+**Why it matters:** if the "plain" update takes 2 ms, memoization is not worth the extra code.
+
+### Practice
+1. In Example 1's hook version, which line replaces `componentWillUnmount`?
+   **Answer:** `return unsubscribe;` (the cleanup function returned from the effect).
+2. In Example 2, what happens if you delete the `case "reset"` branch from the reducer?
+   **Answer:** TypeScript reports that the function does not return a value in all cases (the union is not exhausted), so you find the bug at compile time instead of at runtime.
+3. In Example 4, how do you load users for a search term `q` instead of a fixed URL?
+   **Answer:** Build the URL from the term: `useFetch<User[]>(`/api/users?q=${encodeURIComponent(q)}`)`. The hook re-fetches and aborts the old request when `url` changes.
+<!-- examples:end -->

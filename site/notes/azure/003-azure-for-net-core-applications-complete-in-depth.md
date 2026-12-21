@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Azure for .NET Core Applications — Complete In-Depth Guide (Grok)
+<!-- part: Azure for .NET Core Applications -->
+# Azure for .NET Core Applications — Hosting, Identity, Data, Messaging & CI/CD (Grok)
 > From your notes · Azure · Grok · updated 7 Aug 2026
 
 <!-- visual:start -->
@@ -587,7 +587,7 @@ Still commonly requires an access key (password). Store the key in Key Vault and
 
 ```bash
 az webapp identity assign --name <app> --resource-group <rg>
-# Note the principalId from the output
+# Azure for .NET Core Applications — Hosting, Identity, Data, Messaging & CI/CD (Grok)
 ```
 
 **Assign a role (example — Storage Blob Data Contributor)**
@@ -1241,3 +1241,222 @@ az webapp identity assign -n <app> -g <rg>
 This material is intended as a living reference. Azure services evolve; always cross-check the latest official documentation on learn.microsoft.com for service-specific changes, especially around Managed Identity support, RBAC role names and networking features. Combine these practices with the **Azure Well-Architected Framework** (Reliability, Security, Cost Optimization, Operational Excellence, Performance Efficiency) for production systems.
 
 **Most important rule**: Prefer Managed Identity + least-privilege RBAC over any form of secret-based authentication whenever the platform supports it.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains passwordless identity, Key Vault references, Data Protection, messaging and private networking mostly in words and tables. These examples turn six of those ideas into complete code, scripts and fixes.
+
+### Example 1 — One credential for production, another for local, with a user-assigned identity
+Section 3.3 says to use `ManagedIdentityCredential` in production and `DefaultAzureCredential` locally. This registers the clients once, reads the identity's client ID from configuration, and uses them in an endpoint.
+```csharp
+using Azure.Core;
+using Azure.Identity;
+using Microsoft.Extensions.Azure;
+using Azure.Storage.Blobs;
+
+var builder = WebApplication.CreateBuilder(args);
+
+TokenCredential credential = builder.Environment.IsDevelopment()
+    ? new DefaultAzureCredential()                     // az login / Visual Studio
+    : new ManagedIdentityCredential(                   // deterministic in Azure
+          ManagedIdentityId.FromUserAssignedClientId(
+              builder.Configuration["Azure:ManagedIdentityClientId"]!));
+
+builder.Services.AddAzureClients(clients =>
+{
+    clients.AddBlobServiceClient(new Uri(builder.Configuration["Storage:BlobEndpoint"]!));
+    clients.UseCredential(credential);   // one credential instance shared by all clients
+});
+
+var app = builder.Build();
+
+app.MapGet("/reports", async (BlobServiceClient blobs) =>
+{
+    var container = blobs.GetBlobContainerClient("reports");
+    var names = new List<string>();
+    await foreach (var blob in container.GetBlobsAsync())
+        names.Add(blob.Name);
+    return Results.Ok(names);
+});
+
+app.Run();
+```
+```json
+{
+  "Azure": { "ManagedIdentityClientId": "11111111-2222-3333-4444-555555555555" },
+  "Storage": { "BlobEndpoint": "https://stordersprod.blob.core.windows.net" }
+}
+```
+**Why it matters:** There is no key or connection string anywhere. If it returns 403 in Azure, the identity is missing a data-plane role such as `Storage Blob Data Reader` (see Practice 1).
+
+### Example 2 — Give a managed identity access to Azure SQL, then verify it
+Section 3.4 shows the `CREATE USER` statements. Here they are with the verification query and the app's connection string. Run the script while connected as the Entra admin of the SQL server.
+```sql
+-- The user name must match the App Service (or user-assigned identity) name
+CREATE USER [app-orders-api] FROM EXTERNAL PROVIDER;
+ALTER ROLE db_datareader ADD MEMBER [app-orders-api];
+ALTER ROLE db_datawriter ADD MEMBER [app-orders-api];
+
+-- Verify the user and its roles
+SELECT dp.name, dp.type_desc, r.name AS role_name
+FROM sys.database_principals AS dp
+JOIN sys.database_role_members AS m ON m.member_principal_id = dp.principal_id
+JOIN sys.database_principals AS r  ON r.principal_id = m.role_principal_id
+WHERE dp.name = N'app-orders-api';
+```
+| name | type_desc | role_name |
+|---|---|---|
+| app-orders-api | EXTERNAL_USER | db_datareader |
+| app-orders-api | EXTERNAL_USER | db_datawriter |
+
+The app then needs only this, with retries for transient errors:
+```csharp
+builder.Services.AddDbContext<OrdersContext>(options =>
+    options.UseSqlServer(
+        "Server=tcp:myserver.database.windows.net,1433;Initial Catalog=orders;" +
+        "Authentication=Active Directory Default;Encrypt=True;",
+        sql => sql.EnableRetryOnFailure(maxRetryCount: 5,
+                                        maxRetryDelay: TimeSpan.FromSeconds(30),
+                                        errorNumbersToAdd: null)));
+```
+> [!WARNING]
+> `CREATE USER ... FROM EXTERNAL PROVIDER` fails if you are connected with a SQL login. You must connect as a Microsoft Entra user or group set as the server admin.
+
+**Why it matters:** SQL has its own permission system. Assigning an Azure RBAC role on the server does not give the identity access inside the database.
+
+### Example 3 — Key Vault references and slot-sticky settings
+Section 6.3 shows the reference syntax and section 10.3 mentions slot settings. This sets both with the CLI so a staging slot never swaps its environment label into production.
+```bash
+# 1. Let the app's identity read secrets
+az webapp identity assign -n myapp -g MyRG
+PRINCIPAL=$(az webapp identity show -n myapp -g MyRG --query principalId -o tsv)
+VAULT_ID=$(az keyvault show -n myvault -g MyRG --query id -o tsv)
+
+az role assignment create --assignee-object-id $PRINCIPAL --assignee-principal-type ServicePrincipal \
+  --role "Key Vault Secrets User" --scope $VAULT_ID
+
+# 2. Point a setting at a secret instead of holding the value
+az webapp config appsettings set -n myapp -g MyRG --settings \
+  "Payments__ApiKey=@Microsoft.KeyVault(VaultName=myvault;SecretName=PaymentsApiKey)" \
+  SCM_DO_BUILD_DURING_DEPLOYMENT=false
+
+# 3. A setting that must stay with the slot and not swap
+az webapp config appsettings set -n myapp -g MyRG --slot staging \
+  --slot-settings Environment__Label=Staging
+```
+In code the reference is invisible, because it is just a normal configuration value:
+```csharp
+var apiKey = builder.Configuration["Payments:ApiKey"];   // from Payments__ApiKey
+```
+**Why it matters:** The secret value never lives in App Service settings or in source control. Rotation means creating a new secret version in Key Vault, not redeploying.
+
+### Example 4 — Idempotent Service Bus processing that writes to Cosmos DB
+Scenario B says handlers must be idempotent because a lost lock redelivers the message. Using the order ID as the Cosmos document ID makes a second delivery overwrite instead of duplicate.
+```csharp
+using Azure.Messaging.ServiceBus;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Azure.Cosmos;
+using Microsoft.Extensions.Logging;
+using System.Text.Json;
+
+public record OrderPlaced(string OrderId, string CustomerId, decimal Amount);
+
+public class ProcessOrderFunction(Container orders, ILogger<ProcessOrderFunction> logger)
+{
+    [Function("ProcessOrder")]
+    public async Task Run(
+        [ServiceBusTrigger("orders", Connection = "ServiceBus")] ServiceBusReceivedMessage message,
+        ServiceBusMessageActions actions)
+    {
+        OrderPlaced? order;
+        try
+        {
+            order = JsonSerializer.Deserialize<OrderPlaced>(message.Body);
+        }
+        catch (JsonException)
+        {
+            // Poison message: retrying will never help
+            await actions.DeadLetterMessageAsync(message, deadLetterReason: "BadJson");
+            return;
+        }
+
+        // id = OrderId, so a redelivery overwrites the same document
+        await orders.UpsertItemAsync(
+            new { id = order!.OrderId, order.CustomerId, order.Amount },
+            new PartitionKey(order.CustomerId));
+
+        logger.LogInformation("Order {OrderId} stored", order.OrderId);
+        await actions.CompleteMessageAsync(message);
+    }
+}
+```
+```text
+ServiceBus__fullyQualifiedNamespace = myns.servicebus.windows.net
+```
+The `Container` is assumed to be registered in DI at startup (for example from a singleton `CosmosClient` built with a `TokenCredential`). The setting above makes the trigger use the app's managed identity, so the identity needs `Azure Service Bus Data Receiver` and the Cosmos data-plane Contributor role.
+
+**Why it matters:** At-least-once delivery means duplicates will happen. A deterministic ID makes them harmless.
+
+### Example 5 — Data Protection keys shared across instances and slots
+Section 10.4 and the challenge tables say users are logged out after a scale-out or slot swap when the key ring is local. This puts the keys in Blob Storage and wraps them with a Key Vault key.
+```csharp
+using Azure.Identity;
+using Microsoft.AspNetCore.DataProtection;
+
+var credential = new ManagedIdentityCredential();
+
+builder.Services.AddDataProtection()
+    .SetApplicationName("orders-web")   // same name on every instance and slot
+    .PersistKeysToAzureBlobStorage(
+        new Uri("https://stordersprod.blob.core.windows.net/dp-keys/keys.xml"), credential)
+    .ProtectKeysWithAzureKeyVault(
+        new Uri("https://myvault.vault.azure.net/keys/dp-key"), credential);
+```
+Packages: `Azure.Extensions.AspNetCore.DataProtection.Blobs` and `Azure.Extensions.AspNetCore.DataProtection.Keys`.
+
+| Situation | Before | After |
+|---|---|---|
+| Scale out to 3 instances | Cookie from instance 1 is rejected on instance 2 | Any instance can decrypt it |
+| Swap staging to production | All users signed out | Sessions continue |
+
+> [!IMPORTANT]
+> The identity needs `Storage Blob Data Contributor` on the container and `Key Vault Crypto User` on the vault, or the app fails at startup.
+
+**Why it matters:** Cookies and antiforgery tokens are encrypted with these keys, so every instance must see the same key ring.
+
+### Example 6 — Fixing "timeout after adding a Private Endpoint"
+After locking Key Vault behind a Private Endpoint, the app times out. The cause in section 8.3 is that the name still resolves to a public IP because the Private DNS zone is missing or not linked to the VNet.
+```bash
+# From a Kudu SSH console or a VM in the VNet
+nslookup myvault.vault.azure.net
+```
+```text
+Name:    myvault.vault.azure.net
+Address: 20.50.x.x          <- public IP, wrong
+```
+Create the zone, link it to the integration VNet, and attach it to the endpoint:
+```bash
+az network private-dns zone create -g MyRG -n privatelink.vaultcore.azure.net
+
+az network private-dns link vnet create -g MyRG -n link-app-vnet \
+  -z privatelink.vaultcore.azure.net -v MyVNet -e false
+
+az network private-endpoint dns-zone-group create -g MyRG \
+  --endpoint-name pe-kv -n default \
+  --private-dns-zone privatelink.vaultcore.azure.net --zone-name vault
+```
+```text
+Name:    myvault.privatelink.vaultcore.azure.net
+Address: 10.0.2.4           <- private IP, correct
+```
+**Why it matters:** Private Endpoint problems are nearly always DNS problems. Check `nslookup` first, then firewall rules.
+
+### Practice
+1. The app uses a managed identity and gets 403 reading blobs, although the identity is Contributor on the storage account. What is the fix?
+   **Answer:** Contributor is a control-plane role. Assign a data-plane role: `az role assignment create --assignee <principalId> --role "Storage Blob Data Reader" --scope <storage-account-id>`.
+2. Why should `DefaultAzureCredential` be created once, not per request?
+   **Answer:** Each instance probes several credential sources and keeps its own token cache, so creating it per request is slow and can cause token throttling. Register it, or `UseCredential`, once.
+3. Write the connection string value for Service Bus in an isolated Function so it uses managed identity.
+   **Answer:** Do not set a connection string. Set `ServiceBus__fullyQualifiedNamespace=myns.servicebus.windows.net` and use `Connection = "ServiceBus"` in the trigger.
+<!-- examples:end -->

@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# Complete Azure challenges (Deepseek)
+<!-- part: Failure Scenarios, Challenges & Resolutions -->
+# Azure Challenges & Solutions Overview for .NET Developers (Deepseek)
 > From your notes · Deepseek · updated 13 Aug 2026
 
 <!-- visual:start -->
@@ -717,3 +717,139 @@ This comprehensive guide covers all aspects of Azure development with .NET Core:
 ---
 
 *This guide provides everything you need to build, deploy, and operate production-ready .NET applications on Azure.*
+
+<!-- examples:start -->
+## More examples & practice
+
+The note lists challenges and fixes in tables. These examples turn the most common rows into working code and commands: Key Vault 403, Container Apps scaling, Cosmos 429 handling and health check types.
+
+### Example 1 — Fix a Key Vault 403 with Managed Identity and RBAC
+The app runs on App Service and fails with `403 Forbidden` when reading a secret. The identity is off, or it has no role on the vault.
+```bash
+# 1. Turn on the system-assigned identity and capture its principal id
+principalId=$(az webapp identity assign -g rg-app -n app-orders --query principalId -o tsv)
+
+# 2. Give it the data-plane role on the vault (RBAC mode vault)
+vaultId=$(az keyvault show -n kv-orders --query id -o tsv)
+az role assignment create --assignee-object-id $principalId \
+  --assignee-principal-type ServicePrincipal \
+  --role "Key Vault Secrets User" --scope $vaultId
+```
+```csharp
+using Azure.Identity;
+using Azure.Security.KeyVault.Secrets;
+
+var client = new SecretClient(new Uri("https://kv-orders.vault.azure.net/"),
+                              new DefaultAzureCredential());
+KeyVaultSecret secret = await client.GetSecretAsync("SqlPassword");
+```
+> [!TIP]
+> Role assignments can take a few minutes to apply. Check order: identity enabled, role present, scope correct, then network (vault firewall / private endpoint).
+
+**Why it matters:** The 403 is almost always one of two missing steps, and both are fixed in the platform, not in code.
+
+### Example 2 — Cosmos DB 429 and request charge
+The note says to add RU or back off. This shows how to read the cost of a query and let the SDK retry throttled calls for longer.
+```csharp
+using Microsoft.Azure.Cosmos;
+
+var client = new CosmosClient(endpoint, new DefaultAzureCredential(), new CosmosClientOptions
+{
+    MaxRetryAttemptsOnRateLimitedRequests = 9,
+    MaxRetryWaitTimeOnRateLimitedRequests = TimeSpan.FromSeconds(30)
+});
+var container = client.GetContainer("shop", "orders");
+
+var query = new QueryDefinition("SELECT * FROM o WHERE o.customerId = @c")
+    .WithParameter("@c", "C-100");
+
+var options = new QueryRequestOptions { PartitionKey = new PartitionKey("C-100") };
+using var it = container.GetItemQueryIterator<Order>(query, requestOptions: options);
+double totalRu = 0;
+while (it.HasMoreResults)
+{
+    var page = await it.ReadNextAsync();
+    totalRu += page.RequestCharge;
+}
+Console.WriteLine($"Query cost: {totalRu:F1} RU");
+```
+```text
+Query cost: 5.8 RU
+```
+**Why it matters:** Supplying the partition key keeps the query in one partition (cheap). Measure the RU cost first, then size throughput from real numbers.
+
+### Example 3 — Container Apps with a Service Bus scale rule
+The note's table lists scalers. This Bicep fragment scales a worker from 0 to 10 replicas by queue length, using managed identity for the scaler.
+```bicep
+resource worker 'Microsoft.App/containerApps@2024-03-01' = {
+  name: 'orders-worker'
+  location: location
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    managedEnvironmentId: env.id
+    template: {
+      containers: [
+        {
+          name: 'worker'
+          image: 'myregistry.azurecr.io/orders-worker:1.0.0'
+          resources: { cpu: json('0.5'), memory: '1Gi' }
+        }
+      ]
+      scale: {
+        minReplicas: 0
+        maxReplicas: 10
+        rules: [
+          {
+            name: 'queue-length'
+            custom: {
+              type: 'azure-servicebus'
+              metadata: {
+                queueName: 'orders-queue'
+                namespace: 'sb-orders'
+                messageCount: '10'
+              }
+              identity: 'system'
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+```
+**Why it matters:** One replica is added for about every 10 waiting messages. Set `minReplicas: 1` instead of 0 if cold start latency is not acceptable.
+
+### Example 4 — Liveness vs readiness health checks
+The note lists check types. In ASP.NET Core you separate them with tags so the platform restarts only a dead app, not one with a slow database.
+```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+
+builder.Services.AddHealthChecks()
+    .AddCheck("self", () => HealthCheckResult.Healthy(), tags: new[] { "live" })
+    .AddDbContextCheck<AppDbContext>("sql", tags: new[] { "ready" });
+
+var app = builder.Build();
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = r => r.Tags.Contains("live")
+});
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = r => r.Tags.Contains("ready")
+});
+```
+```text
+GET /health/live  -> 200 Healthy
+GET /health/ready -> 503 Unhealthy   (database unreachable)
+```
+**Why it matters:** If the database is down, restarting the app does not help. Readiness removes it from traffic, while liveness stays green.
+
+### Practice
+1. Which Azure CLI command grants a managed identity read access to Key Vault secrets?
+   **Answer:** `az role assignment create --assignee-object-id <principalId> --role "Key Vault Secrets User" --scope <vaultId>`
+2. Which Cosmos DB property tells you how expensive a query was?
+   **Answer:** `RequestCharge` on the response (in RU).
+3. How do you stop a Container App from scaling to zero?
+   **Answer:** Set `minReplicas` to 1 or more in the `scale` section.
+<!-- examples:end -->

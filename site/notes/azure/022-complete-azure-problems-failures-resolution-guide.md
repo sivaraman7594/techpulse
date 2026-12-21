@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# Complete Azure Problems, Failures & Resolution Guide (Grok)
+<!-- part: Failure Scenarios, Challenges & Resolutions -->
+# Azure Problems & Fixes — App Service, Identity, SQL, Cosmos DB & Functions (Grok)
 > From your notes · Azure · Grok · updated 7 Aug 2026
 
 <!-- visual:start -->
@@ -676,3 +676,193 @@ Use **Log Stream** + **App Service Logs** (turn on Application Logging and Detai
 This covers virtually every major problem you will encounter when running .NET Core backends with React or Angular frontends on Azure, together with concrete, step-by-step resolutions and code examples.
 
 If you need deeper expansion on any single service (for example only Cosmos DB, only Front Door + WAF, only Azure SignalR, only Static Web Apps auth, etc.), tell me which one and I will expand it further.
+
+<!-- examples:start -->
+## More examples & practice
+
+The guide names many fixes but shows code for only some. These examples add startup validation for 500.30, a real secret cache for Key Vault 429, MSAL silent-token fallback, a private endpoint with DNS, and passwordless GitHub login with OIDC.
+
+### Example 1 — Fail fast at startup with a clear message (HTTP 500.30)
+A missing setting causes a vague `NullReferenceException` deep in the app, and Azure shows 500.30. Validating options at startup turns this into one readable error in the log stream.
+```csharp
+using System.ComponentModel.DataAnnotations;
+
+public sealed class StorageOptions
+{
+    public const string SectionName = "Storage";
+
+    [Required, Url]
+    public string AccountUri { get; init; } = "";
+
+    [Required, MinLength(3)]
+    public string Container { get; init; } = "";
+}
+
+// Program.cs
+builder.Services.AddOptions<StorageOptions>()
+    .BindConfiguration(StorageOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();   // runs when the host starts, not on first use
+```
+```text
+Unhandled exception. Microsoft.Extensions.Options.OptionsValidationException:
+DataAnnotation validation failed for 'StorageOptions' members: 'AccountUri' with the error: 'The AccountUri field is required.'.
+```
+**Why it matters:** In App Service app settings, nested names use a double underscore: `Storage__AccountUri`. The error above tells you exactly which setting is missing.
+
+### Example 2 — A real secret cache for Key Vault 429
+The guide shows `SecretCache` as an empty comment. Here is a working version that reads each secret at most once every 10 minutes, and keeps serving the old value if Key Vault fails.
+```csharp
+using Azure;
+using Azure.Security.KeyVault.Secrets;
+using Microsoft.Extensions.Caching.Memory;
+
+public interface ISecretCache { Task<string> GetAsync(string name, CancellationToken ct = default); }
+
+public sealed class SecretCache(SecretClient client, IMemoryCache cache, ILogger<SecretCache> log)
+    : ISecretCache
+{
+    public async Task<string> GetAsync(string name, CancellationToken ct = default)
+    {
+        if (cache.TryGetValue<string>(name, out var value) && value is not null)
+            return value;
+
+        try
+        {
+            KeyVaultSecret s = await client.GetSecretAsync(name, cancellationToken: ct);
+            cache.Set(name, s.Value, TimeSpan.FromMinutes(10));
+            cache.Set(name + ":stale", s.Value, TimeSpan.FromHours(12));
+            return s.Value;
+        }
+        catch (RequestFailedException ex) when (ex.Status is 429 or >= 500)
+        {
+            log.LogWarning(ex, "Key Vault unavailable, using stale secret {Name}", name);
+            if (cache.TryGetValue<string>(name + ":stale", out var stale) && stale is not null)
+                return stale;
+            throw;
+        }
+    }
+}
+
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton(new SecretClient(
+    new Uri("https://kv-myapp.vault.azure.net/"), new DefaultAzureCredential()));
+builder.Services.AddSingleton<ISecretCache, SecretCache>();
+```
+**Why it matters:** Key Vault limits requests per vault. With a cache you make a few calls per hour instead of one per HTTP request.
+
+### Example 3 — MSAL in React: silent token with interactive fallback
+The guide's React snippet calls `acquireTokenSilent` only. When the session needs a new sign-in, that call throws, and the user sees a broken page.
+```tsx
+import {
+  InteractionRequiredAuthError,
+  type AccountInfo,
+  type IPublicClientApplication,
+} from "@azure/msal-browser";
+
+const apiScopes = ["api://<api-client-id>/access_as_user"];
+
+export async function getAccessToken(
+  instance: IPublicClientApplication,
+  account: AccountInfo
+): Promise<string> {
+  const request = { scopes: apiScopes, account };
+  try {
+    const result = await instance.acquireTokenSilent(request);
+    return result.accessToken;
+  } catch (err) {
+    if (err instanceof InteractionRequiredAuthError) {
+      // Session expired or consent needed: send the user to sign in again
+      await instance.acquireTokenRedirect(request);
+    }
+    throw err;
+  }
+}
+
+// usage
+const token = await getAccessToken(instance, accounts[0]);
+const res = await fetch("https://myapi.azurewebsites.net/weather", {
+  headers: { Authorization: `Bearer ${token}` },
+});
+```
+**Why it matters:** Silent first keeps users unaware of refreshes. Redirect only happens when interaction is really needed.
+
+### Example 4 — Private endpoint for Azure SQL with Private DNS (7.1)
+After you disable public access, the app times out because DNS still resolves the public IP. These commands create the endpoint, the DNS zone and the link in one pass.
+```bash
+sqlId=$(az sql server show -g rg-data -n sql-myapp --query id -o tsv)
+
+az network private-endpoint create -g rg-net -n pe-sql \
+  --vnet-name vnet-app --subnet snet-private-endpoints \
+  --private-connection-resource-id $sqlId \
+  --group-id sqlServer --connection-name sql-conn
+
+az network private-dns zone create -g rg-net -n privatelink.database.windows.net
+
+az network private-dns link vnet create -g rg-net \
+  -n link-vnet-app -z privatelink.database.windows.net \
+  -v vnet-app -e false
+
+az network private-endpoint dns-zone-group create -g rg-net \
+  --endpoint-name pe-sql -n default \
+  --private-dns-zone privatelink.database.windows.net --zone-name sql
+```
+Check from the Kudu console (the app must have VNet Integration):
+```text
+> nslookup sql-myapp.database.windows.net
+Name:    sql-myapp.privatelink.database.windows.net
+Address: 10.20.4.5
+```
+**Why it matters:** A private address (10.x) in the answer proves DNS is right. If you still see a public IP, the zone is not linked to the VNet used by the app.
+
+### Example 5 — Passwordless GitHub Actions deploy with OIDC (10.2)
+Instead of a client secret, GitHub gets a short-lived token. First create a federated credential on the app registration, then use it in the workflow.
+```bash
+cat > cred.json <<'EOF'
+{
+  "name": "github-main",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "subject": "repo:my-org/my-repo:ref:refs/heads/main",
+  "audiences": ["api://AzureADTokenExchange"]
+}
+EOF
+az ad app federated-credential create --id <app-object-id> --parameters cred.json
+```
+```yaml
+name: deploy
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write   # required to request the OIDC token
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '8.0.x' }
+      - run: dotnet publish -c Release -o out
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: my-app
+          package: out
+```
+**Why it matters:** There is no secret to rotate or leak. The `subject` limits login to one repo and branch.
+
+### Practice
+1. In App Service, how do you set `Storage:AccountUri` as an app setting?
+   **Answer:** Use the name `Storage__AccountUri` (double underscore for the colon).
+2. Which exception type from MSAL means "the user must sign in again"?
+   **Answer:** `InteractionRequiredAuthError`. Catch it and call `acquireTokenRedirect` or `acquireTokenPopup`.
+3. After linking a Private DNS zone, `nslookup` still returns a public IP. What do you check first?
+   **Answer:** That the zone is linked to the same VNet the App Service integrates with, and that the private endpoint has a DNS zone group.
+<!-- examples:end -->

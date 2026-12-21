@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 11 - Real-Time Updates: Polling vs. WebSockets, Large File Uploads: Standard Multipart vs. Presig…
+<!-- part: Sets 10–16 — API, Data & Architecture Patterns -->
+# React Interview Set 11 — WebSockets, Presigned Uploads & Feature Flags
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -265,3 +265,211 @@ const CheckoutButton = () => {
 };
 ```
 **Why it simplifies:** You future-proof your application. You can add a new analytics tool, or remove an old one, in minutes without touching your UI components.
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples add a reconnecting WebSocket hook, a full presigned-upload flow with progress (server and client), a small feature-flag provider, and a typed analytics layer.
+
+### Example 1 — A WebSocket hook that reconnects with backoff
+Connections drop (Wi-Fi changes, server restarts). The quick example never reconnects. This hook reconnects with a growing delay and reports the connection status.
+```tsx
+import { useEffect, useState } from "react";
+
+type Status = "connecting" | "open" | "closed";
+
+export function useLiveFeed<T>(url: string) {
+  const [data, setData] = useState<T | null>(null);
+  const [status, setStatus] = useState<Status>("connecting");
+
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    let stopped = false;
+
+    const connect = () => {
+      setStatus("connecting");
+      ws = new WebSocket(url);
+
+      ws.onopen = () => { attempt = 0; setStatus("open"); };
+      ws.onmessage = e => setData(JSON.parse(e.data) as T);
+      ws.onclose = () => {
+        setStatus("closed");
+        if (stopped) return;                              // we closed it on purpose
+        const delay = Math.min(1000 * 2 ** attempt++, 30_000); // 1s, 2s, 4s ... max 30s
+        timer = setTimeout(connect, delay);
+      };
+    };
+
+    connect();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      ws?.close();
+    };
+  }, [url]);
+
+  return { data, status };
+}
+
+// Usage
+function StockTicker() {
+  const { data, status } = useLiveFeed<{ symbol: string; price: number }>("wss://api.example.com/prices");
+  return <p>{status !== "open" ? `(${status})` : ""} {data ? `${data.symbol}: ${data.price}` : "Waiting..."}</p>;
+}
+```
+```text
+t=0s   connect -> open          "MSFT: 421.3"
+t=40s  server restarts -> closed, retry in 1s -> open again
+```
+**Why it matters:** without the `stopped` flag, closing the socket on unmount would schedule a reconnect and leak a connection.
+
+### Example 2 — A presigned upload with progress (server and client)
+The server only signs a short-lived URL. The browser then sends the file straight to storage. `fetch` has no upload progress, so the client uses `XMLHttpRequest`.
+```ts
+// server.ts (Node + Express + AWS SDK v3)
+import express from "express";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+
+const s3 = new S3Client({ region: "eu-west-1" });
+const app = express();
+app.use(express.json());
+
+app.post("/api/get-upload-url", async (req, res) => {
+  const { filename, contentType } = req.body as { filename: string; contentType: string };
+  const key = `uploads/${randomUUID()}-${path.basename(filename)}`;   // never trust a client path
+
+  const command = new PutObjectCommand({
+    Bucket: process.env.BUCKET!,
+    Key: key,
+    ContentType: contentType,                                         // the browser must send the same type
+  });
+  const url = await getSignedUrl(s3, command, { expiresIn: 300 });    // valid for 5 minutes
+  res.json({ url, key });
+});
+```
+```ts
+// client: upload.ts
+export function putWithProgress(url: string, file: File, onProgress: (pct: number) => void) {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("Content-Type", file.type);
+    xhr.upload.onprogress = e => {
+      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
+    };
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300
+      ? resolve() : reject(new Error(`Upload failed: ${xhr.status}`)));
+    xhr.onerror = () => reject(new Error("Network error"));
+    xhr.send(file);
+  });
+}
+
+export async function uploadFile(file: File, onProgress: (pct: number) => void) {
+  const res = await fetch("/api/get-upload-url", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: file.name, contentType: file.type }),
+  });
+  const { url, key } = (await res.json()) as { url: string; key: string };
+  await putWithProgress(url, file, onProgress);
+  return key;
+}
+```
+```text
+progress: 12% ... 47% ... 100%  -> key "uploads/6f1c...-holiday.mp4"
+```
+> [!IMPORTANT]
+> The storage bucket needs a CORS rule that allows `PUT` from your site, and the `Content-Type` sent by the browser must match the one that was signed, or storage answers 403.
+
+**Why it matters:** your API server sends a few hundred bytes of JSON no matter how big the file is.
+
+### Example 3 — A small feature-flag provider with safe defaults
+Flags come from a remote endpoint. If loading fails, every flag must be off, so a broken flag service never breaks the page.
+```tsx
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+
+type Flags = Record<string, boolean>;
+const FlagContext = createContext<Flags>({});
+
+export function FlagProvider({ children }: { children: ReactNode }) {
+  const [flags, setFlags] = useState<Flags>({});          // everything off until loaded
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fetch("/api/flags", { signal: ctrl.signal })
+      .then(r => (r.ok ? r.json() : {}))
+      .then((f: Flags) => setFlags(f))
+      .catch(() => { /* keep defaults (all off) */ });
+    return () => ctrl.abort();
+  }, []);
+
+  return <FlagContext.Provider value={flags}>{children}</FlagContext.Provider>;
+}
+
+export const useFeatureFlag = (name: string) => useContext(FlagContext)[name] ?? false;
+
+export function Feature({ flag, children }: { flag: string; children: ReactNode }) {
+  return useFeatureFlag(flag) ? <>{children}</> : null;
+}
+
+// <Feature flag="black-friday-sale"><DiscountBanner /></Feature>
+```
+```json
+{ "black-friday-sale": true, "new-checkout": false }
+```
+**Why it matters:** the sale banner appears or disappears by changing the JSON, with no deployment.
+
+### Example 4 — A typed analytics layer
+A single `trackEvent` function with a typed event map prevents typos in event names and wrong payloads, and the provider sits behind one interface.
+```ts
+// analytics/events.ts
+export interface AnalyticsEvents {
+  checkout_initiated: { cartValue: number; itemCount: number };
+  login_succeeded:    { method: "password" | "google" };
+  search_performed:   { query: string; results: number };
+}
+
+// analytics/index.ts
+import type { AnalyticsEvents } from "./events";
+
+interface Provider { track(name: string, payload: object): void }
+
+const consoleProvider: Provider = {
+  track: (name, payload) => console.debug("[analytics]", name, payload),
+};
+const providers: Provider[] = import.meta.env.DEV ? [consoleProvider] : [/* real providers */];
+
+export function trackEvent<K extends keyof AnalyticsEvents>(name: K, payload: AnalyticsEvents[K]) {
+  for (const p of providers) {
+    try { p.track(name, payload); } catch { /* analytics must never break the app */ }
+  }
+}
+
+// CheckoutButton.tsx
+trackEvent("checkout_initiated", { cartValue: 59.9, itemCount: 3 });
+trackEvent("checkout_initated", {});   // TypeScript error: unknown event name
+```
+```text
+[analytics] checkout_initiated { cartValue: 59.9, itemCount: 3 }
+```
+**Why it matters:** switching from one vendor to another means editing the `providers` list only.
+
+### Practice
+1. The server only sends updates and never receives messages. Write the browser side using Server-Sent Events instead of WebSockets.
+   **Answer:**
+   ```tsx
+   useEffect(() => {
+     const es = new EventSource("/api/prices/stream");
+     es.onmessage = e => setPrice(JSON.parse(e.data).price);
+     return () => es.close();
+   }, []);
+   ```
+   `EventSource` reconnects by itself.
+2. A presigned URL was created 10 minutes ago with `expiresIn: 300`. What does the upload return, and what should the client do?
+   **Answer:** storage rejects it with 403. The client should call `/api/get-upload-url` again and retry the upload once.
+<!-- examples:end -->

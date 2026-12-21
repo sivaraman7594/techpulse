@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# Azure Challenges & Resolutions — Part 2 (Beyond Runtime Failures) (Claude)
+<!-- part: Failure Scenarios, Challenges & Resolutions -->
+# Azure Challenges & Resolutions Part 2 — Security, Cost, Scaling & Compliance (Claude)
 > From your notes · Claude · updated 8 Aug 2026
 
 <!-- visual:start -->
@@ -40,7 +40,7 @@ az role assignment create \
   --assignee-object-id <principal-id> --assignee-principal-type ServicePrincipal \
   --role "Website Contributor" \
   --scope /subscriptions/<sub>/resourceGroups/rg-myapp-prod
-# Principal can manage web apps in this one resource group only
+# Azure Challenges & Resolutions Part 2 — Security, Cost, Scaling & Compliance (Claude)
 ```
 
 > [!TIP]
@@ -53,7 +53,7 @@ Your first guide covered runtime failure scenarios (network, cascading failures,
 
 ---
 
-# 1. SECURITY CHALLENGES
+# Azure Challenges & Resolutions Part 2 — Security, Cost, Scaling & Compliance (Claude)
 
 ## 1.1 Overly Broad RBAC Permissions
 
@@ -101,7 +101,7 @@ builder.Services.Configure<TelemetryConfiguration>(config =>
 
 ---
 
-# 2. COST MANAGEMENT CHALLENGES
+# Azure Challenges & Resolutions Part 2 — Security, Cost, Scaling & Compliance (Claude)
 
 ## 2.1 Unexpected Bill Spikes ("Bill Shock")
 
@@ -130,7 +130,7 @@ az consumption budget create --budget-name MonthlyBudget --amount 5000 --time-gr
 
 ---
 
-# 3. SCALABILITY & PERFORMANCE CHALLENGES
+# Azure Challenges & Resolutions Part 2 — Security, Cost, Scaling & Compliance (Claude)
 
 ## 3.1 Cold Start Latency (Functions, Container Apps scaled to zero)
 
@@ -162,7 +162,7 @@ az consumption budget create --budget-name MonthlyBudget --amount 5000 --time-gr
 
 ---
 
-# 4. NETWORKING & CONNECTIVITY CHALLENGES
+# Azure Challenges & Resolutions Part 2 — Security, Cost, Scaling & Compliance (Claude)
 
 ## 4.1 Hybrid Connectivity Failures (On-Premises to Azure)
 
@@ -190,7 +190,7 @@ az consumption budget create --budget-name MonthlyBudget --amount 5000 --time-gr
 
 ---
 
-# 5. CI/CD & DEVOPS CHALLENGES
+# Azure Challenges & Resolutions Part 2 — Security, Cost, Scaling & Compliance (Claude)
 
 ## 5.1 Environment Parity Drift ("Works on Dev, Breaks in Production")
 
@@ -218,7 +218,7 @@ az consumption budget create --budget-name MonthlyBudget --amount 5000 --time-gr
 
 ---
 
-# 6. DATA MANAGEMENT & MIGRATION CHALLENGES
+# Azure Challenges & Resolutions Part 2 — Security, Cost, Scaling & Compliance (Claude)
 
 ## 6.1 Large-Scale Data Migration to Azure With Minimal Downtime
 
@@ -246,7 +246,7 @@ az consumption budget create --budget-name MonthlyBudget --amount 5000 --time-gr
 
 ---
 
-# 7. COMPLIANCE & GOVERNANCE CHALLENGES
+# Azure Challenges & Resolutions Part 2 — Security, Cost, Scaling & Compliance (Claude)
 
 ## 7.1 Data Residency / Sovereignty Requirements
 
@@ -268,7 +268,7 @@ az consumption budget create --budget-name MonthlyBudget --amount 5000 --time-gr
 
 ---
 
-# 8. OBSERVABILITY & DEBUGGING CHALLENGES IN DISTRIBUTED SYSTEMS
+# Azure Challenges & Resolutions Part 2 — Security, Cost, Scaling & Compliance (Claude)
 
 ## 8.1 Tracing a Single Request Across Multiple Microservices
 
@@ -295,7 +295,7 @@ builder.Services.AddHttpClient<IInventoryClient, InventoryClient>();   // App In
 
 ---
 
-# 9. CONTAINER & KUBERNETES-SPECIFIC CHALLENGES (AKS)
+# Azure Challenges & Resolutions Part 2 — Security, Cost, Scaling & Compliance (Claude)
 
 ## 9.1 Pod Evictions Due to Resource Pressure
 
@@ -342,3 +342,240 @@ resources:
 ## Final Interview Framing
 
 Across both guides, the pattern interviewers are testing for is consistent: **can you name the SPECIFIC failure mode (not just "things can go wrong"), explain WHY it happens mechanically, and describe the established Azure-specific technique to address it — including the non-obvious operational detail (restore DRILLS, not just backups; Report-Only mode before enforcing Conditional Access; the Expand/Contract migration pattern) that only comes from having actually operated systems at scale, not just having read about the services.**
+
+<!-- examples:start -->
+## More examples & practice
+
+The note names many problems and their fixes in words. Each example below takes one of them from a realistic problem to working code and a visible outcome: a custom RBAC role, CORS by environment, a zero-downtime column rename, autoscale rules that do not flap, an N+1 query, and safe AKS container settings.
+
+### Example 1 — A custom role that can restart an app but not delete it
+**Problem:** the support team keeps asking for Contributor on the production resource group just to restart a web app. Contributor also lets them delete it.
+```json
+{
+  "Name": "Web App Restarter",
+  "IsCustom": true,
+  "Description": "Can view and restart App Service apps. Cannot change or delete them.",
+  "Actions": [
+    "Microsoft.Web/sites/read",
+    "Microsoft.Web/sites/restart/action",
+    "Microsoft.Web/sites/slots/read",
+    "Microsoft.Web/sites/slots/restart/action"
+  ],
+  "NotActions": [],
+  "AssignableScopes": [ "/subscriptions/<subscription-id>/resourceGroups/rg-myapp-prod" ]
+}
+```
+```bash
+az role definition create --role-definition @restarter-role.json
+
+az role assignment create \
+  --assignee "support-team@company.com" \
+  --role "Web App Restarter" \
+  --scope "/subscriptions/<subscription-id>/resourceGroups/rg-myapp-prod"
+
+# Prove the boundary: this succeeds, a delete is refused
+az webapp restart -g rg-myapp-prod -n myapp-prod
+az webapp delete  -g rg-myapp-prod -n myapp-prod
+```
+```text
+(AuthorizationFailed) The client 'support-team@company.com' does not have authorization
+to perform action 'Microsoft.Web/sites/delete' over scope ...
+```
+**Why it matters:** the role is narrow in actions (restart only) and in scope (one resource group). This is least privilege at both levels.
+
+### Example 2 — CORS origins per environment, never a wildcard in production
+**Problem:** `AllowAnyOrigin()` was used in development and shipped to production. The API uses cookies or tokens from the browser, so any website can call it.
+```csharp
+// appsettings.Development.json: { "Cors": { "Origins": [ "http://localhost:4200" ] } }
+// App Service setting in production: Cors__Origins__0=https://app.contoso.com
+//                                    Cors__Origins__1=https://admin.contoso.com
+var origins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [];
+
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("Frontend", policy => policy
+        .WithOrigins(origins)            // explicit list only
+        .WithMethods("GET", "POST", "PUT", "DELETE")
+        .WithHeaders("Authorization", "Content-Type")
+        .AllowCredentials());            // legal ONLY because origins are explicit
+});
+
+var app = builder.Build();
+app.UseCors("Frontend");
+app.MapGet("/api/ping", () => "pong").RequireCors("Frontend");
+app.Run();
+```
+A request from an unlisted origin gets no CORS headers, and the browser blocks the response:
+```text
+Origin: https://evil.example   ->  response has no Access-Control-Allow-Origin header
+Origin: https://app.contoso.com ->  Access-Control-Allow-Origin: https://app.contoso.com
+                                    Access-Control-Allow-Credentials: true
+```
+**Why it matters:** allowed origins are configuration, so adding a partner is an App Setting change, not a code change. `AllowCredentials` with a wildcard origin is rejected by ASP.NET Core and browsers.
+
+### Example 3 — Rename a column with zero downtime (expand and contract)
+**Problem:** `Customers.Name` must become `FullName`. Renaming it in one deployment breaks the old app version that is still running during the rollout.
+
+Starting table (`Customers(CustomerId, Name, City)`):
+
+| CustomerId | Name | City |
+| --- | --- | --- |
+| 1 | Asha Rao | Pune |
+| 2 | Li Wei | Chennai |
+
+**Release 1: expand.** Add the new column. Old and new code both still work.
+```sql
+ALTER TABLE dbo.Customers ADD FullName NVARCHAR(200) NULL;
+
+-- Backfill in small batches so the table is not locked for long
+WHILE 1 = 1
+BEGIN
+    UPDATE TOP (5000) dbo.Customers
+    SET FullName = Name
+    WHERE FullName IS NULL;
+
+    IF @@ROWCOUNT = 0 BREAK;
+END
+```
+The new app version writes both columns and reads `FullName`:
+```csharp
+customer.Name = request.FullName;       // keep the old column filled for old instances
+customer.FullName = request.FullName;
+```
+**Release 2: contract.** Only after no running version reads `Name`:
+```sql
+ALTER TABLE dbo.Customers ALTER COLUMN FullName NVARCHAR(200) NOT NULL;
+ALTER TABLE dbo.Customers DROP COLUMN Name;
+```
+Result after release 2:
+
+| CustomerId | FullName | City |
+| --- | --- | --- |
+| 1 | Asha Rao | Pune |
+| 2 | Li Wei | Chennai |
+
+**Why it matters:** at every moment, the schema works with both the current and the previous app version, so a rolling deployment or a rollback never fails.
+
+### Example 4 — Autoscale rules that do not flap
+**Problem:** scale out at 70% CPU and scale in at 65% makes the plan add and remove instances every few minutes. The fix is a wide gap between thresholds and a cool-down.
+```bash
+# App Service plan must be Standard tier or higher
+az monitor autoscale create -g rg-demo \
+  --resource plan-demo --resource-type Microsoft.Web/serverfarms \
+  --name autoscale-plan --min-count 2 --max-count 10 --count 2
+
+# Scale out fast: 2 instances when CPU averages above 70% for 5 minutes
+az monitor autoscale rule create -g rg-demo --autoscale-name autoscale-plan \
+  --condition "CpuPercentage > 70 avg 5m" --scale out 2 --cooldown 10
+
+# Scale in slowly: 1 instance when CPU averages below 30% for 15 minutes
+az monitor autoscale rule create -g rg-demo --autoscale-name autoscale-plan \
+  --condition "CpuPercentage < 30 avg 15m" --scale in 1 --cooldown 20
+```
+```text
+Time   CPU avg   Instances   Action
+10:00  45%       2           none (between 30 and 70)
+10:10  78%       2 -> 4      scale out (+2), cooldown 10 min
+10:25  55%       4           none
+11:10  25%       4 -> 3      scale in (-1), cooldown 20 min
+```
+For a queue worker, scale on queue length instead of CPU (a leading signal), as in the Container Apps KEDA examples.
+
+**Why it matters:** out fast and in slow protects users during spikes and avoids paying for instance start-up over and over.
+
+### Example 5 — Find and fix an N+1 query before launch
+**Problem:** the order list page is fast with 100 test rows and takes seconds in production. Using `Orders(OrderId, CustomerId, OrderDate, Amount)` and `Customers(CustomerId, Name, City)`:
+```csharp
+// BAD: 1 query for orders + 1 query per order for its customer (lazy loading)
+var orders = await db.Orders.Take(50).ToListAsync();
+foreach (var o in orders)
+    Console.WriteLine($"{o.OrderId} {o.Customer.Name}");   // lazy load per row
+
+// GOOD: one query, only the columns the page needs
+var page = await db.Orders
+    .OrderByDescending(o => o.OrderDate)
+    .Take(50)
+    .Select(o => new { o.OrderId, o.Amount, CustomerName = o.Customer.Name })
+    .ToListAsync();
+```
+In logs, the bad version shows the pattern Application Insights dependency tracking would also reveal:
+```text
+SELECT TOP(50) ... FROM Orders
+SELECT ... FROM Customers WHERE CustomerId = 7
+SELECT ... FROM Customers WHERE CustomerId = 9
+... (48 more near-identical queries)
+```
+Then ask SQL Server which index it wishes it had:
+```sql
+SELECT TOP 5
+    d.statement AS table_name,
+    d.equality_columns,
+    d.included_columns,
+    s.user_seeks
+FROM sys.dm_db_missing_index_details d
+JOIN sys.dm_db_missing_index_groups g ON g.index_handle = d.index_handle
+JOIN sys.dm_db_missing_index_group_stats s ON s.group_handle = g.index_group_handle
+ORDER BY s.user_seeks DESC;
+```
+| table_name | equality_columns | included_columns | user_seeks |
+| --- | --- | --- | --- |
+| [MyDb].[dbo].[Orders] | [CustomerId] | [OrderDate], [Amount] | 18240 |
+```sql
+CREATE INDEX IX_Orders_CustomerId ON dbo.Orders (CustomerId) INCLUDE (OrderDate, Amount);
+```
+**Why it matters:** the query count per request, not the row count, is the number to watch. The index suggestion DMV is only a hint: check that the index is not a duplicate before creating it.
+
+### Example 6 — AKS deployment that avoids evictions and `:latest`
+**Problem:** pods restart randomly and a bad push to `:latest` broke a running rollout. The manifest below sets requests and limits, an immutable tag, and probes.
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: orders-api }
+  template:
+    metadata:
+      labels: { app: orders-api }
+    spec:
+      containers:
+        - name: api
+          image: myacr.azurecr.io/orders-api:1.4.2      # immutable version tag
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: { memory: "256Mi", cpu: "250m" }  # what the scheduler reserves
+            limits:   { memory: "512Mi", cpu: "500m" }  # the hard cap
+          readinessProbe:
+            httpGet: { path: /health/ready, port: 8080 }
+            initialDelaySeconds: 5
+          livenessProbe:
+            httpGet: { path: /health/live, port: 8080 }
+            initialDelaySeconds: 15
+```
+```bash
+# Let the cluster's kubelet identity pull from ACR (grants AcrPull)
+az aks update -g rg-demo -n aks-demo --attach-acr myacr
+
+kubectl rollout status deployment/orders-api
+kubectl describe pod -l app=orders-api | grep -A3 "Last State"
+```
+```text
+deployment "orders-api" successfully rolled out
+```
+**Why it matters:** with requests and limits set, Kubernetes can place pods fairly, and a leaking pod hits its own limit instead of starving its neighbours. A version tag makes every rollout reproducible.
+
+### Practice
+1. You need a service principal to deploy only to `rg-myapp-prod`. Write the role assignment with a built-in role.
+   **Answer:**
+   ```bash
+   az role assignment create --assignee-object-id <principal-id> --assignee-principal-type ServicePrincipal \
+     --role "Website Contributor" --scope /subscriptions/<sub>/resourceGroups/rg-myapp-prod
+   ```
+2. In Example 3, why is `DROP COLUMN Name` not in the first release?
+   **Answer:** instances of the old version are still running during the rollout and still read and write `Name`. Dropping it would break them.
+3. Why is `scale in at 65%` with `scale out at 70%` a bad autoscale design?
+   **Answer:** the metric will keep crossing between the two close thresholds, so instances are added and removed repeatedly (flapping). Use a wide gap and longer cool-downs.
+<!-- examples:end -->

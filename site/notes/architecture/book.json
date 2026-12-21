@@ -1,85 +1,90 @@
 {
   "id": "architecture",
   "title": "Architecture & System Design",
-  "subtitle": "System design interviews, microservices, event-driven and clean architecture",
+  "subtitle": "Design patterns, clean architecture, microservices and event-driven systems, frontend integration, and system design interviews",
   "parts": [
     {
-      "title": "Complete guides",
+      "title": "Architecture Fundamentals & Patterns",
       "chapters": [
         {
-          "file": "001-angular-net-integration.md",
-          "title": "Angular+ .Net integration",
-          "mins": 9
+          "file": "004-design-architecture-pattern-claude.md",
+          "title": "Design Patterns & Architecture Styles in .NET — GoF, Clean, CQRS & DDD (Claude)",
+          "mins": 28
         },
         {
           "file": "002-clean-architecture-microservices-event-driven-arch.md",
-          "title": "Clean Architecture, Microservices & Event-Driven Architecture — Complete Deep-Di (Claude)",
-          "mins": 26
+          "title": "Clean Architecture, Microservices & Event-Driven Architecture — Deep Dive (Claude)",
+          "mins": 31
         },
         {
           "file": "003-complete-architecture-document-qwen.md",
-          "title": "Complete Architecture Document (Qwen)",
-          "mins": 56
-        },
-        {
-          "file": "004-design-architecture-pattern-claude.md",
-          "title": "Design& architecture pattern (Claude)",
-          "mins": 23
-        },
-        {
-          "file": "005-frontend-integration-react-angular-with-clean-arch.md",
-          "title": "Frontend Integration (React & Angular) With Clean Architecture, Microservices & (Claude)",
-          "mins": 13
+          "title": "Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)",
+          "mins": 60
         },
         {
           "file": "006-microservice-or-soa-full-detailed-info.md",
-          "title": "Microservice or SOA full detailed info",
-          "mins": 7
+          "title": "Microservices & SOA — DDD Boundaries, Distributed Transactions & Kubernetes",
+          "mins": 14
+        }
+      ]
+    },
+    {
+      "title": "Microservices & Event-Driven Systems",
+      "chapters": [
+        {
+          "file": "009-scalable-microservices-system.md",
+          "title": "Scalable Microservices with .NET Core & RabbitMQ — Resilient Event-Driven Design",
+          "mins": 12
+        },
+        {
+          "file": "013-microservice-realtime-flow.md",
+          "title": "Microservice Real-Time Flow — Scalability Patterns, Gateway & Deployment",
+          "mins": 15
         },
         {
           "file": "007-one-complete-system-end-to-end-microservices-event.md",
-          "title": "ONE Complete System, End-to-End: Microservices + Event-Driven Architecture on Az (Claude)",
+          "title": "End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)",
+          "mins": 20
+        }
+      ]
+    },
+    {
+      "title": "Frontend and Backend Integration",
+      "chapters": [
+        {
+          "file": "001-angular-net-integration.md",
+          "title": "Angular + .NET Integration — Security, Dependencies & API Communication",
           "mins": 14
         },
         {
           "file": "008-react-net-core-angular-net-core-complete-integrati.md",
           "title": "React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)",
-          "mins": 22
+          "mins": 29
         },
         {
-          "file": "009-scalable-microservices-system.md",
-          "title": "scalable microservices system",
-          "mins": 6
+          "file": "005-frontend-integration-react-angular-with-clean-arch.md",
+          "title": "Frontend Integration with Clean Architecture — API Gateway, BFF & GraphQL (Claude)",
+          "mins": 20
         }
       ]
     },
     {
-      "title": "Interview Q&A",
+      "title": "System Design Interviews",
       "chapters": [
         {
           "file": "010-system-design-interview.md",
-          "title": "System Design Interview",
-          "mins": 6
+          "title": "System Design Interview Set 1 — Architect-Level .NET Questions & Patterns",
+          "mins": 14
         },
         {
           "file": "011-system-design-interview-set-2.md",
-          "title": "System Design Interview set 2",
-          "mins": 6
+          "title": "System Design Interview Set 2 — High-Traffic Real-Time Systems (BookMyShow Style)",
+          "mins": 14
         },
         {
           "file": "012-system-design-interview-set-3.md",
-          "title": "System Design Interview Set 3",
-          "mins": 7
-        }
-      ]
-    },
-    {
-      "title": "Scenarios & challenges",
-      "chapters": [
-        {
-          "file": "013-microservice-realtime-flow.md",
-          "title": "Microservice Realtime flow",
-          "mins": 6
+          "title": "System Design Interview Set 3 — Uber, Amazon & Other Architect Scenarios",
+          "mins": 14
         }
       ]
     }

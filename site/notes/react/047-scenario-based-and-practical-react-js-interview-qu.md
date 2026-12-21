@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# Scenario-Based and Practical React.js Interview Questions.
+<!-- part: Real-Time Scenarios & Challenges -->
+# Scenario-Based React Interview Questions — Performance, State, Routing & Testing
 > From your notes · React · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -162,3 +162,207 @@ Here is an extensive list of **Scenario-Based and Practical React.js Interview Q
 **21. Testing User Interactions**
 *   **Scenario:** You need to test a button click that triggers an async action and eventually shows a success message. How do you wait for the UI to update in the test?
 *   **Concepts:** `waitFor`, `findBy` (async queries) vs `getBy` (sync queries) in React Testing Library.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note lists the concepts to name for each scenario but shows no code. These examples give a code-backed answer for five of the scenarios: re-render chains, huge lists, login redirects, Error Boundary limits and async testing.
+
+### Example 1 — The "Unnecessary Re-render" chain, fixed (Scenario 2)
+The parent re-renders every second. `Child` is wrapped in `React.memo`, but it still re-renders because the object and function props are new on each render (new references).
+```tsx
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+
+const Child = memo(function Child(props: {
+  options: { color: string };
+  onSelect: (id: number) => void;
+}) {
+  console.log("Child rendered");
+  return <button onClick={() => props.onSelect(1)} style={{ color: props.options.color }}>Select</button>;
+});
+
+export function Parent() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // BAD: new object and new function on every render -> memo is useless
+  // <Child options={{ color: "red" }} onSelect={(id) => console.log(id)} />
+
+  // GOOD: stable references
+  const options = useMemo(() => ({ color: "red" }), []);
+  const onSelect = useCallback((id: number) => console.log("selected", id), []);
+
+  return (
+    <>
+      <p>{seconds}s</p>
+      <Child options={options} onSelect={onSelect} />
+    </>
+  );
+}
+```
+```text
+Bad version:  "Child rendered" printed every second
+Good version: "Child rendered" printed once
+```
+**Why it matters:** `React.memo` compares props with `Object.is`. Two equal-looking objects are still different references.
+
+### Example 2 — Render 50,000 rows with virtualization (Scenario 3)
+Only the rows that are visible (plus a few extra) exist in the DOM. This uses `@tanstack/react-virtual`.
+```tsx
+import { useRef } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+
+type Row = { id: number; name: string };
+const rows: Row[] = Array.from({ length: 50_000 }, (_, i) => ({ id: i, name: `Customer ${i}` }));
+
+export function BigTable() {
+  const parentRef = useRef<HTMLDivElement>(null);
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => 36, // row height in px
+    overscan: 8,            // extra rows above and below the viewport
+  });
+
+  return (
+    <div ref={parentRef} style={{ height: 400, overflow: "auto" }}>
+      {/* a tall spacer gives the scrollbar its real length */}
+      <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+        {virtualizer.getVirtualItems().map((v) => (
+          <div
+            key={rows[v.index].id}
+            style={{
+              position: "absolute", top: 0, left: 0, width: "100%", height: v.size,
+              transform: `translateY(${v.start}px)`,
+            }}
+          >
+            {rows[v.index].name}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+```
+```text
+DOM rows: about 20 instead of 50,000
+```
+**Why it matters:** Cost depends on what is visible, not on the size of the data set.
+
+### Example 3 — Redirect to login and come back (Scenario 16)
+Store where the user wanted to go in the router `state`, then use it after login.
+```tsx
+import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
+
+declare function useAuth(): { token: string | null; login: (u: string, p: string) => Promise<void> };
+
+export function PrivateRoute() {
+  const { token } = useAuth();
+  const location = useLocation();
+  // remember the page the user asked for
+  return token ? <Outlet /> : <Navigate to="/login" state={{ from: location }} replace />;
+}
+
+export function LoginPage() {
+  const { login } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const from = (location.state as { from?: { pathname: string; search: string } } | null)?.from;
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    await login(String(data.get("user")), String(data.get("pass")));
+    navigate(from ? from.pathname + from.search : "/dashboard", { replace: true });
+  }
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <input name="user" /><input name="pass" type="password" />
+      <button>Sign in</button>
+    </form>
+  );
+}
+```
+```text
+Visit /dashboard?tab=sales (logged out) -> /login -> sign in -> /dashboard?tab=sales
+```
+> [!TIP]
+> `replace` keeps the login page out of the history, so Back does not return to it after signing in.
+
+### Example 4 — Error Boundaries do not catch async errors (Scenario 18)
+A throw inside an effect or an event handler happens outside React's render phase, so the boundary ignores it. Hand the error to the boundary yourself with `react-error-boundary`.
+```tsx
+import { useEffect } from "react";
+import { ErrorBoundary, useErrorBoundary } from "react-error-boundary";
+
+function Profile() {
+  const { showBoundary } = useErrorBoundary();
+
+  useEffect(() => {
+    fetch("/api/me")
+      .then((res) => {
+        if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+        return res.json();
+      })
+      .catch(showBoundary); // sends the async error to the nearest boundary
+  }, [showBoundary]);
+
+  return <p>Loading profile...</p>;
+}
+
+function Fallback({ error, resetErrorBoundary }: { error: Error; resetErrorBoundary: () => void }) {
+  return (
+    <div role="alert">
+      <p>Something went wrong: {error.message}</p>
+      <button onClick={resetErrorBoundary}>Try again</button>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary FallbackComponent={Fallback}>
+      <Profile />
+    </ErrorBoundary>
+  );
+}
+```
+Without `showBoundary`, the rejected promise is an unhandled rejection and the boundary never renders its fallback.
+
+**Why it matters:** An interviewer expects you to know both the limit (render phase only) and a fix.
+
+### Example 5 — Test a button that triggers an async action (Scenario 21)
+`getBy*` fails at once if the element is missing. `findBy*` waits (default 1 second) for it to appear.
+```tsx
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { SaveButton } from "./SaveButton";
+
+test("shows a success message after saving", async () => {
+  const user = userEvent.setup();
+  const save = vi.fn().mockResolvedValue({ ok: true }); // use jest.fn() with Jest
+
+  render(<SaveButton onSave={save} />);
+
+  expect(screen.queryByText(/saved/i)).not.toBeInTheDocument(); // not there yet
+  await user.click(screen.getByRole("button", { name: /save/i }));
+
+  // waits for the async update
+  expect(await screen.findByText(/saved successfully/i)).toBeInTheDocument();
+  expect(save).toHaveBeenCalledTimes(1);
+});
+```
+**Why it matters:** `queryBy*` is for asserting absence, `getBy*` for things already on screen, `findBy*` for things that will appear.
+
+### Practice
+1. A `useEffect` logs `count` from a `setInterval` but always prints 0. Give two fixes.
+   **Answer:** Use the functional update `setCount(c => c + 1)` when updating, or keep the latest value in a ref: `const ref = useRef(count); ref.current = count;` and log `ref.current`. Adding `count` to the dependency array also works but restarts the timer each change.
+2. How do you make `<ProfileForm />` reset when `userId` changes?
+   **Answer:** Give it a key: `<ProfileForm key={userId} userId={userId} />`. A new key unmounts the old instance and mounts a fresh one.
+3. Load three dashboard requests and show one spinner until all finish, using plain promises.
+   **Answer:** `const [a, b, c] = await Promise.all([getA(), getB(), getC()]);` inside an effect that sets `loading` to false in a `finally` block.
+<!-- examples:end -->

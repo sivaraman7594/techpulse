@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 14 - Drag and Drop: Native HTML5 vs. Libraries (dnd-kit), Notification System: Component State vs…
+<!-- part: Sets 10–16 — API, Data & Architecture Patterns -->
+# React Interview Set 14 — dnd-kit, Toasts, Clipboard & Server Actions
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -298,3 +298,218 @@ const TodoList = async () => {
 };
 ```
 **Why it simplifies:** You remove the "Loading..." state for initial data. You stop building unnecessary API endpoints (`/api/users`, `/api/posts`) just to talk to your own database. The frontend and backend merge into a single, cohesive logic stream.
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples add a sortable dnd-kit list with keyboard support, a toast store built on `useSyncExternalStore`, a safer clipboard hook, and a Next.js Server Component with a Server Action.
+
+### Example 1 — A sortable list with pointer and keyboard sensors
+The quick example only logs a drop. The most common real task is reordering. dnd-kit provides `arrayMove` and a sortable preset, and a keyboard sensor makes it usable without a mouse.
+```tsx
+import { useState } from "react";
+import {
+  DndContext, closestCenter, KeyboardSensor, PointerSensor,
+  useSensor, useSensors, type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  arrayMove, SortableContext, sortableKeyboardCoordinates,
+  useSortable, verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+
+function SortableItem({ id }: { id: string }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.6 : 1,
+  };
+  return (
+    <li ref={setNodeRef} style={style} {...attributes} {...listeners}>
+      {id}
+    </li>
+  );
+}
+
+export function TaskList() {
+  const [items, setItems] = useState(["Write spec", "Build UI", "Test", "Ship"]);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), // small move starts a drag, so clicks still work
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  function onDragEnd({ active, over }: DragEndEvent) {
+    if (!over || active.id === over.id) return;
+    setItems(prev => arrayMove(prev, prev.indexOf(String(active.id)), prev.indexOf(String(over.id))));
+  }
+
+  return (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+      <SortableContext items={items} strategy={verticalListSortingStrategy}>
+        <ul>{items.map(id => <SortableItem key={id} id={id} />)}</ul>
+      </SortableContext>
+    </DndContext>
+  );
+}
+```
+```text
+Drag "Ship" above "Test"  ->  ["Write spec", "Build UI", "Ship", "Test"]
+Keyboard: Tab to an item, Space to pick up, Arrow keys to move, Space to drop
+```
+**Why it matters:** touch, mouse and keyboard all work with the same `onDragEnd`, and none of it needs pixel math.
+
+### Example 2 — A toast store with several toasts and auto-dismiss
+The note's bus keeps one message. This version keeps a list, removes each toast after a delay, and uses `useSyncExternalStore`, the React-recommended way to read an external store. It can still be called outside React.
+```tsx
+// toast.ts
+import { useSyncExternalStore } from "react";
+
+export interface ToastItem { id: number; message: string }
+
+let toasts: ToastItem[] = [];
+let nextId = 1;
+const listeners = new Set<() => void>();
+const emit = () => listeners.forEach(l => l());
+
+export const toast = {
+  show(message: string, ms = 3000) {
+    const id = nextId++;
+    toasts = [...toasts, { id, message }];        // new array = new snapshot
+    emit();
+    setTimeout(() => toast.dismiss(id), ms);
+    return id;
+  },
+  dismiss(id: number) {
+    toasts = toasts.filter(t => t.id !== id);
+    emit();
+  },
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  },
+  getSnapshot: () => toasts,
+};
+
+export function ToastContainer() {
+  const items = useSyncExternalStore(toast.subscribe, toast.getSnapshot);
+  return (
+    <div role="status" aria-live="polite" className="toast-stack">
+      {items.map(t => (
+        <div key={t.id} className="toast">
+          {t.message} <button onClick={() => toast.dismiss(t.id)} aria-label="Dismiss">x</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+```
+```ts
+// api/client.ts - not a component, still works
+import axios from "axios";
+import { toast } from "../toast";
+
+export const api = axios.create({ baseURL: "/api" });
+api.interceptors.response.use(r => r, err => {
+  if (err.response?.status === 500) toast.show("Server error, please try again");
+  return Promise.reject(err);
+});
+```
+**Why it matters:** `aria-live` makes screen readers announce each toast, and `getSnapshot` returns the same array until something really changes, which `useSyncExternalStore` requires.
+
+### Example 3 — A clipboard hook that cleans up after itself
+The note's hook sets a timeout that can fire after the component unmounted, and two quick clicks start two timers. This version keeps one timer and clears it.
+```tsx
+import { useCallback, useEffect, useRef, useState } from "react";
+
+type CopyStatus = "idle" | "copied" | "error";
+
+export function useCopyToClipboard(resetMs = 2000) {
+  const [status, setStatus] = useState<CopyStatus>("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(timer.current), []);   // on unmount
+
+  const copy = useCallback(async (text: string) => {
+    clearTimeout(timer.current);
+    try {
+      await navigator.clipboard.writeText(text);            // needs HTTPS (or localhost)
+      setStatus("copied");
+    } catch {
+      setStatus("error");                                   // permission denied or insecure page
+    }
+    timer.current = setTimeout(() => setStatus("idle"), resetMs);
+  }, [resetMs]);
+
+  return { status, copy };
+}
+
+export function CopyButton({ text }: { text: string }) {
+  const { status, copy } = useCopyToClipboard();
+  return (
+    <button onClick={() => copy(text)} aria-live="polite">
+      {status === "copied" ? "Copied!" : status === "error" ? "Copy failed" : "Copy"}
+    </button>
+  );
+}
+```
+```text
+click -> "Copied!" -> (2 s) -> "Copy"
+click twice within 2 s -> still one timer, "Copied!" lasts 2 s after the last click
+```
+**Why it matters:** the failure case now shows a message instead of an unhandled promise rejection.
+
+### Example 4 — A Server Component with a Server Action (Next.js App Router)
+The page reads data on the server, and a form calls a server function directly. No `/api/todos` route and no loading spinner for the first render.
+```tsx
+// app/todos/actions.ts
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { addTodo } from "@/lib/todos";
+
+const TodoSchema = z.object({ title: z.string().trim().min(1).max(100) });
+
+export async function createTodo(formData: FormData) {
+  const parsed = TodoSchema.safeParse({ title: formData.get("title") });
+  if (!parsed.success) return;               // a real app would return an error message
+  await addTodo(parsed.data.title);
+  revalidatePath("/todos");                  // re-render the list with the new item
+}
+```
+```tsx
+// app/todos/page.tsx  (Server Component by default)
+import { getTodos } from "@/lib/todos";
+import { createTodo } from "./actions";
+
+export default async function TodosPage() {
+  const todos = await getTodos();            // runs on the server, can query the database
+
+  return (
+    <main>
+      <ul>{todos.map(t => <li key={t.id}>{t.title}</li>)}</ul>
+      <form action={createTodo}>
+        <input name="title" required />
+        <button type="submit">Add</button>
+      </form>
+    </main>
+  );
+}
+```
+```text
+Browser receives HTML that already contains the list.
+Submitting the form -> POST to the server action -> list refreshes, no full page reload.
+```
+> [!WARNING]
+> A Server Action is a public HTTP endpoint. Always validate the input and check that the user is allowed to do the action, exactly as you would in an API route.
+
+**Why it matters:** the database code and secrets never reach the browser bundle.
+
+### Practice
+1. In Example 2, how do you show a toast for 6 seconds from any file?
+   **Answer:** `toast.show("Saved", 6000)`
+2. In Example 1, what changes if items are objects like `{ id: string; title: string }`?
+   **Answer:** pass `items.map(i => i.id)` to `SortableContext`, and in `onDragEnd` find indexes with `findIndex(i => i.id === active.id)` instead of `indexOf`.
+<!-- examples:end -->

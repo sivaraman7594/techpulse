@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# React scenarios from (blackbox)
+<!-- part: Real-Time Scenarios & Challenges -->
+# React Scenarios with Code — Hooks, Forms, Context, HOCs & Portals (blackbox)
 > From your notes · React · blackbox · updated 4 Apr 2026
 
 <!-- visual:start -->

@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# React set 33 - 100 Scenario --- React Server Components (Next.js/App Router), Advanced Performance, Animati…
+<!-- part: Real-Time Scenarios & Challenges -->
+# React Scenario Set 33 — 100 Scenarios on Server Components, a11y, PWA & i18n
 > From your notes · React · updated 17 Mar 2026
 
 <!-- visual:start -->
@@ -651,3 +651,246 @@ new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(pr
 
 **100. Scenario: Persisting a component's state across navigation without global state.**
 **Answer:** Wrap the component in a `KeepAlive` implementation (often found in community libraries) or hide it with `display: none` instead of unmounting it.
+
+<!-- examples:start -->
+## More examples & practice
+
+This note gives short answers on streaming, Server Actions, modal focus and micro-frontends. These examples show each one as full code. The Next.js examples use the App Router with Next.js 15 and React 19.
+
+### Example 1 — Stream a slow section with Suspense and fetch in parallel (Q4, Q15, Q19)
+A product page needs fast product info and a slow reviews list. If you `await` both at the top, the whole page waits. Fetch the product first and let reviews stream in behind a Suspense boundary.
+```tsx
+// app/products/[id]/page.tsx  (Server Component)
+import { Suspense } from "react";
+import { notFound } from "next/navigation";
+
+type Product = { id: string; name: string; price: number };
+type Review = { id: string; text: string };
+
+async function getProduct(id: string): Promise<Product | null> {
+  const res = await fetch(`https://api.example.com/products/${id}`);
+  return res.ok ? res.json() : null;
+}
+async function getReviews(id: string): Promise<Review[]> {
+  const res = await fetch(`https://api.example.com/products/${id}/reviews`); // slow
+  return res.json();
+}
+
+async function Reviews({ id }: { id: string }) {
+  const reviews = await getReviews(id);
+  return <ul>{reviews.map((r) => <li key={r.id}>{r.text}</li>)}</ul>;
+}
+
+// In Next.js 15, params is a Promise
+export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const product = await getProduct(id);
+  if (!product) notFound();
+
+  return (
+    <main>
+      <h1>{product.name}</h1>
+      <p>{product.price} USD</p>
+      <Suspense fallback={<p>Loading reviews...</p>}>
+        <Reviews id={id} />
+      </Suspense>
+    </main>
+  );
+}
+```
+For two independent fetches in the same component, start both before awaiting:
+```ts
+const [users, posts] = await Promise.all([fetchUsers(), fetchPosts()]); // total time = slowest, not the sum
+```
+**Why it matters:** The user sees the title and price immediately; only the reviews area shows a placeholder.
+
+### Example 2 — A Server Action with validation, pending state and revalidation (Q7, Q9)
+The note shows `useOptimistic` and `revalidatePath` separately. Here they work together with React 19's `useActionState`.
+```tsx
+// app/todos/actions.ts
+"use server";
+import { revalidatePath } from "next/cache";
+
+export type FormState = { error: string | null };
+
+export async function addTodo(_prev: FormState, formData: FormData): Promise<FormState> {
+  const title = String(formData.get("title") ?? "").trim();
+  if (title.length < 3) return { error: "Title must have at least 3 characters." };
+  await db.todo.create({ data: { title } }); // your data layer
+  revalidatePath("/todos"); // refresh the server-rendered list
+  return { error: null };
+}
+```
+```tsx
+// app/todos/TodoForm.tsx
+"use client";
+import { useActionState, useOptimistic } from "react";
+import { addTodo } from "./actions";
+
+type Todo = { id: string; title: string; sending?: boolean };
+
+export function TodoForm({ todos }: { todos: Todo[] }) {
+  const [state, formAction, pending] = useActionState(addTodo, { error: null });
+  const [optimisticTodos, addOptimistic] = useOptimistic(
+    todos,
+    (current: Todo[], title: string) => [...current, { id: `tmp-${title}`, title, sending: true }]
+  );
+
+  return (
+    <>
+      <form
+        action={(formData) => {
+          addOptimistic(String(formData.get("title") ?? ""));
+          formAction(formData);
+        }}
+      >
+        <input name="title" />
+        <button disabled={pending}>{pending ? "Saving..." : "Add"}</button>
+        {state.error && <p role="alert">{state.error}</p>}
+      </form>
+      <ul>
+        {optimisticTodos.map((t) => (
+          <li key={t.id} style={{ opacity: t.sending ? 0.5 : 1 }}>{t.title}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+```
+> [!IMPORTANT]
+> Always validate again inside the Server Action. A Server Action is a public HTTP endpoint, so client-side checks are not enough.
+
+### Example 3 — Module Federation: a shell loading a remote component (Q86, Q87)
+The shell app loads a `CartWidget` from another team's app at runtime. Both share a single copy of React so hooks work.
+```js
+// cart-app/webpack.config.js  (remote)
+const { ModuleFederationPlugin } = require("webpack").container;
+const deps = require("./package.json").dependencies;
+
+module.exports = {
+  // ...entry, output.publicPath: "http://localhost:3001/", devServer.port: 3001
+  plugins: [
+    new ModuleFederationPlugin({
+      name: "cart",
+      filename: "remoteEntry.js",
+      exposes: { "./CartWidget": "./src/CartWidget" },
+      shared: {
+        react: { singleton: true, requiredVersion: deps.react },
+        "react-dom": { singleton: true, requiredVersion: deps["react-dom"] },
+      },
+    }),
+  ],
+};
+```
+```js
+// shell/webpack.config.js  (host)
+new ModuleFederationPlugin({
+  name: "shell",
+  remotes: { cart: "cart@http://localhost:3001/remoteEntry.js" },
+  shared: {
+    react: { singleton: true, requiredVersion: deps.react },
+    "react-dom": { singleton: true, requiredVersion: deps["react-dom"] },
+  },
+});
+```
+```tsx
+// shell/src/App.tsx
+import { lazy, Suspense } from "react";
+
+// "cart/CartWidget" = remote name + exposed path
+const CartWidget = lazy(() => import("cart/CartWidget"));
+
+export default function App() {
+  return (
+    <Suspense fallback={<p>Loading cart...</p>}>
+      <CartWidget />
+    </Suspense>
+  );
+}
+```
+```ts
+// shell/src/remotes.d.ts - tells TypeScript the module exists
+declare module "cart/CartWidget" {
+  const CartWidget: React.ComponentType;
+  export default CartWidget;
+}
+```
+> [!TIP]
+> Instead of `eager: true` on shared modules, make `index.ts` do `import("./bootstrap")`. The async boundary gives webpack time to negotiate shared versions.
+
+### Example 4 — An accessible modal with the native dialog element (Q52)
+Writing a focus trap by hand is easy to get wrong. The `<dialog>` element opened with `showModal()` traps focus, closes on Escape and restores focus to the opener.
+```tsx
+import { useEffect, useRef, ReactNode } from "react";
+
+type ModalProps = { open: boolean; onClose: () => void; title: string; children: ReactNode };
+
+export function Modal({ open, onClose, title, children }: ModalProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal(); // focus moves inside, page behind becomes inert
+    if (!open && dialog.open) dialog.close();     // focus returns to the element that opened it
+  }, [open]);
+
+  return (
+    <dialog ref={ref} onClose={onClose} aria-labelledby="modal-title">
+      <h2 id="modal-title">{title}</h2>
+      {children}
+      <button onClick={onClose}>Close</button>
+    </dialog>
+  );
+}
+```
+The `onClose` event also fires when the user presses Escape, so the parent state stays in sync.
+
+**Why it matters:** You get keyboard behaviour that matches what screen reader users expect, with almost no code.
+
+### Example 5 — Typed messages between micro-frontends (Q90)
+Two independent apps cannot import each other's state. A typed wrapper around `CustomEvent` keeps the contract explicit.
+```ts
+// shared/events.ts  (published as a tiny shared package)
+export type AppEvents = {
+  "cart:item-added": { sku: string; qty: number };
+  "user:logged-out": undefined;
+};
+
+export function emit<K extends keyof AppEvents>(name: K, detail: AppEvents[K]) {
+  window.dispatchEvent(new CustomEvent(name, { detail }));
+}
+
+export function on<K extends keyof AppEvents>(
+  name: K,
+  handler: (detail: AppEvents[K]) => void
+) {
+  const listener = (e: Event) => handler((e as CustomEvent<AppEvents[K]>).detail);
+  window.addEventListener(name, listener);
+  return () => window.removeEventListener(name, listener); // unsubscribe
+}
+```
+```tsx
+// header micro-app: shows the cart count
+import { useEffect, useState } from "react";
+import { on } from "shared/events";
+
+export function CartBadge() {
+  const [count, setCount] = useState(0);
+  useEffect(() => on("cart:item-added", (d) => setCount((c) => c + d.qty)), []);
+  return <span>Cart ({count})</span>;
+}
+
+// product micro-app: sends the event
+// emit("cart:item-added", { sku: "A-100", qty: 1 });
+```
+**Why it matters:** The apps only share event names and payload types, so each team can deploy on its own.
+
+### Practice
+1. Why does the Modal in Example 4 not need `aria-modal` or a manual focus trap?
+   **Answer:** `showModal()` makes the rest of the page inert and moves focus into the dialog, so the browser provides both behaviours.
+2. In Next.js 15, how do you read a cookie in a Server Component?
+   **Answer:** `cookies()` is async now: `const store = await cookies(); const token = store.get("token")?.value;`
+3. Format 1234.5 as euros for a German user.
+   **Answer:** `new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(1234.5)` returns `1.234,50 €`.
+<!-- examples:end -->

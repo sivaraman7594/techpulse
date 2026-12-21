@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 9 - Type Safety: Runtime Checks vs. Static Typing (TypeScript), Async Safety: "Is Mounted" Checks…
+<!-- part: Sets 2–9 — Core Patterns, Basic vs Advanced -->
+# React Interview Set 9 — TypeScript, AbortController, SVG & Headless UI
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -263,3 +263,169 @@ const Dropdown = () => (
 );
 ```
 **Why it simplifies:** You stop fighting the library. You get the complex logic (accessibility, interaction) for free without sacrificing your design vision. This is the dominant pattern in modern professional frontend development.
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples cover the limit of static typing (API data), a reusable abortable fetch hook, a typed SVG icon component, and the current Headless UI v2 API.
+
+### Example 1 — TypeScript cannot check data that arrives at runtime
+Types are erased when the code is compiled. A prop type protects component usage, but a JSON response can still be wrong. Zod checks the data once at the boundary and gives you the TypeScript type for free.
+```ts
+import { z } from "zod";
+
+const UserSchema = z.object({
+  name: z.string(),
+  age: z.number().int().nonnegative(),
+});
+export type User = z.infer<typeof UserSchema>;   // { name: string; age: number }
+
+export async function getUser(id: number): Promise<User> {
+  const res = await fetch(`/api/users/${id}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const json: unknown = await res.json();         // unknown, not any
+  return UserSchema.parse(json);                  // throws if the API sends age as "42"
+}
+```
+```text
+API returns { "name": "Asha", "age": "42" }
+-> ZodError: age - Expected number, received string
+```
+**Why it matters:** the bug is reported at the network boundary with a clear message, not as a strange `NaN` on screen later.
+
+### Example 2 — A reusable fetch hook that avoids stale responses
+The note aborts inside one effect. Here the same idea becomes a typed hook that also handles HTTP errors, which `fetch` does not reject on its own.
+```tsx
+import { useEffect, useState } from "react";
+
+type FetchState<T> =
+  | { status: "loading" }
+  | { status: "success"; data: T }
+  | { status: "error"; error: Error };
+
+export function useFetchJson<T>(url: string): FetchState<T> {
+  const [state, setState] = useState<FetchState<T>>({ status: "loading" });
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setState({ status: "loading" });
+
+    fetch(url, { signal: ctrl.signal })
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);   // 404 and 500 do not reject by themselves
+        return res.json() as Promise<T>;
+      })
+      .then(data => setState({ status: "success", data }))
+      .catch((e: unknown) => {
+        if (e instanceof DOMException && e.name === "AbortError") return; // expected
+        setState({ status: "error", error: e instanceof Error ? e : new Error(String(e)) });
+      });
+
+    return () => ctrl.abort();          // runs on unmount and before the next effect
+  }, [url]);
+
+  return state;
+}
+```
+```text
+url changes from /api/users/1 to /api/users/2 quickly
+-> request 1 is cancelled, its AbortError is ignored, only user 2 is ever shown
+```
+> [!TIP]
+> In React 18/19 development, StrictMode runs effects twice (mount, cleanup, mount). The abort in cleanup is exactly what makes this safe. An `isMounted` flag does not cancel anything.
+
+**Why it matters:** the `status` union means the component cannot read `data` while loading.
+
+### Example 3 — A typed SVG icon component
+An inline SVG can take size, color and accessibility props, and it inherits color from the text through `currentColor`.
+```tsx
+import type { SVGProps } from "react";
+
+interface IconProps extends SVGProps<SVGSVGElement> {
+  size?: number;
+  title?: string;     // when given, the icon is announced by screen readers
+}
+
+export function CloseIcon({ size = 20, title, ...rest }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      role={title ? "img" : undefined}
+      aria-hidden={title ? undefined : true}
+      {...rest}
+    >
+      {title && <title>{title}</title>}
+      <path d="M6 18L18 6M6 6l12 12" />
+    </svg>
+  );
+}
+
+// <button className="text-gray-500 hover:text-red-500" aria-label="Close"><CloseIcon /></button>
+```
+With Vite you can skip hand-copying SVG code by using the SVGR plugin:
+```ts
+// vite.config.ts
+import react from "@vitejs/plugin-react";
+import svgr from "vite-plugin-svgr";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [react(), svgr()] });
+
+// In a component:  import CloseIcon from "./close.svg?react";
+```
+**Why it matters:** one icon file serves every color and size, and decorative icons are hidden from screen readers.
+
+### Example 4 — A dropdown with Headless UI v2
+The note uses the v1 style (`Menu.Button`, render-prop `active`). Version 2 uses named components and a `data-focus` attribute. You still write all the styles.
+```tsx
+import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
+
+export function AccountMenu() {
+  return (
+    <Menu>
+      <MenuButton className="rounded bg-blue-500 px-4 py-2 text-white">
+        Options
+      </MenuButton>
+
+      <MenuItems
+        anchor="bottom start"
+        className="w-56 rounded-md bg-white shadow-lg [--anchor-gap:8px]"
+      >
+        <MenuItem>
+          <button className="block w-full px-4 py-2 text-left data-[focus]:bg-blue-100">
+            Account settings
+          </button>
+        </MenuItem>
+        <MenuItem>
+          <button className="block w-full px-4 py-2 text-left data-[focus]:bg-blue-100">
+            Sign out
+          </button>
+        </MenuItem>
+      </MenuItems>
+    </Menu>
+  );
+}
+```
+```text
+Keyboard: Enter/Space opens the menu, Arrow keys move focus, Escape closes it
+          and returns focus to the button. None of this code is written by you.
+```
+**Why it matters:** the hard parts (focus management, ARIA roles, keyboard handling) come from the library, and the look is yours.
+
+### Practice
+1. Make the request in Example 2 also stop after 5 seconds, in addition to unmount.
+   **Answer:** combine signals:
+   ```ts
+   const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(5000)]);
+   fetch(url, { signal })
+   ```
+   A timeout rejects with a `TimeoutError`, so it appears as an error state (only `AbortError` is ignored).
+2. A prop is typed `age: number`, but the API sends `"42"`. Does TypeScript catch it? What does?
+   **Answer:** no, because the data is only typed by a cast like `as User`. Validate at runtime (Zod `parse`) to catch it.
+<!-- examples:end -->

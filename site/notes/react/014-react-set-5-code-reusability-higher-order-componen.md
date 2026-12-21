@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 5 - Code Reusability: Higher-Order Components (HOCs) vs. Custom Hooks, Testing: Implementation vs…
+<!-- part: Sets 2–9 — Core Patterns, Basic vs Advanced -->
+# React Interview Set 5 — HOCs vs Hooks, Behavior Testing, Optimistic UI & Immer
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -313,3 +313,255 @@ const updateStreet = (newStreet) => {
 };
 ```
 **Why it simplifies:** You stop spending mental energy tracking brackets and dots. You just say "Change this value," and the library handles the complex structural changes needed to keep React happy. This is the standard in modern Redux (Redux Toolkit).
+
+<!-- examples:start -->
+## More examples & practice
+
+This note argues for hooks over HOCs, behavior tests, optimistic UI and Immer. The examples below show the HOC prop collision in action, a second reusable hook, a behavior test of the optimistic rollback, the React 19 `useOptimistic` hook and Immer inside a reducer.
+
+### Example 1 — HOC prop collision: two wrappers overwrite each other
+The note's table says HOC props "can collide". Here two HOCs both inject a prop called `data`, and one silently overwrites the other.
+```tsx
+import { ComponentType } from "react";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyProps = Record<string, any>;
+
+const withUser = (Wrapped: ComponentType<AnyProps>) =>
+  function WithUser(props: AnyProps) {
+    return <Wrapped {...props} data={{ name: "Ada" }} />;
+  };
+
+const withOrders = (Wrapped: ComponentType<AnyProps>) =>
+  function WithOrders(props: AnyProps) {
+    return <Wrapped {...props} data={[101, 102]} />;   // same prop name!
+  };
+
+function ProfileView({ data }: AnyProps) {
+  return <pre>{JSON.stringify(data)}</pre>;
+}
+
+// Which "data" will ProfileView get?
+export const ProfileBad = withUser(withOrders(ProfileView));
+```
+```text
+<ProfileBad />  ->  [101,102]
+```
+The user data (`{"name":"Ada"}`) injected by `withUser` is overwritten by `withOrders`, which sets `data` after spreading `props`, and nothing warns you. The hook version cannot collide because you choose the names:
+```tsx
+function Profile() {
+  const user = useUser();        // { name: "Ada" }
+  const orders = useOrders();    // [101, 102]
+  return <pre>{JSON.stringify({ user, orders })}</pre>;
+}
+```
+```text
+<Profile />  ->  {"user":{"name":"Ada"},"orders":[101,102]}
+```
+**Why it matters:** with hooks, every value has a visible name at the top of the component.
+
+### Example 2 — A second reusable hook: `useLocalStorage<T>`
+The note's example is `useWindowSize`. Here is another one you will use in real projects: state that survives a page reload.
+```tsx
+import { useEffect, useState } from "react";
+
+export function useLocalStorage<T>(key: string, initialValue: T) {
+  // Lazy initializer: reads storage only once, on the first render
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw !== null ? (JSON.parse(raw) as T) : initialValue;
+    } catch {
+      return initialValue;          // storage blocked or invalid JSON
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem(key, JSON.stringify(value));
+  }, [key, value]);
+
+  return [value, setValue] as const;   // tuple, just like useState
+}
+
+export function ThemeToggle() {
+  const [theme, setTheme] = useLocalStorage<"light" | "dark">("theme", "light");
+  return (
+    <button onClick={() => setTheme(t => (t === "light" ? "dark" : "light"))}>
+      Theme: {theme}
+    </button>
+  );
+}
+```
+```text
+Click once -> "Theme: dark"
+Reload the page -> still "Theme: dark" (localStorage["theme"] = "\"dark\"")
+```
+**Why it matters:** any component can reuse this in one line, and the HOC alternative would need a wrapper component and an injected prop.
+
+### Example 3 — Behavior test for the optimistic like button (including rollback)
+The note's testing section only tests a counter. A good behavior test also covers the failure path. The API function is passed as a prop so a test can replace it. Written for Vitest and React Testing Library.
+```tsx
+// LikeButton.tsx
+import { useState } from "react";
+
+export function LikeButton({ likePost }: { likePost: () => Promise<void> }) {
+  const [liked, setLiked] = useState(false);
+  const [error, setError] = useState("");
+
+  async function handleLike() {
+    setError("");
+    setLiked(true);                       // optimistic
+    try {
+      await likePost();
+    } catch {
+      setLiked(false);                    // rollback
+      setError("Could not save, please try again.");
+    }
+  }
+
+  return (
+    <>
+      <button onClick={handleLike}>{liked ? "Liked" : "Like"}</button>
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+```
+```tsx
+// LikeButton.test.tsx
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test, vi } from "vitest";
+import { LikeButton } from "./LikeButton";
+
+test("shows Liked immediately, before the server answers", async () => {
+  const user = userEvent.setup();
+  const likePost = vi.fn(() => new Promise<void>(() => {}));   // never resolves
+  render(<LikeButton likePost={likePost} />);
+
+  await user.click(screen.getByRole("button", { name: "Like" }));
+
+  expect(screen.getByRole("button", { name: "Liked" })).toBeInTheDocument();
+});
+
+test("rolls back and shows an error when the server fails", async () => {
+  const user = userEvent.setup();
+  const likePost = vi.fn().mockRejectedValue(new Error("500"));
+  render(<LikeButton likePost={likePost} />);
+
+  await user.click(screen.getByRole("button", { name: "Like" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(/could not save/i);
+  expect(screen.getByRole("button", { name: "Like" })).toBeInTheDocument();
+});
+```
+```text
+ PASS  LikeButton.test.tsx
+   shows Liked immediately, before the server answers
+   rolls back and shows an error when the server fails
+```
+**Why it matters:** the tests use only what a user sees, so you can rename `liked` or switch to a reducer and they still pass.
+
+### Example 4 — React 19 `useOptimistic`: rollback built in
+Example 3 rolls back by hand. React 19 provides `useOptimistic`: the optimistic value lasts only while the async action is running, then React shows the real value again.
+```tsx
+import { useOptimistic, useState, useTransition } from "react";
+
+export function LikeCounter({ initialLikes, likePost }: { initialLikes: number; likePost: () => Promise<void> }) {
+  const [likes, setLikes] = useState(initialLikes);          // the real, confirmed value
+  const [optimisticLikes, addOptimisticLike] = useOptimistic(
+    likes,
+    (current: number, delta: number) => current + delta
+  );
+  const [error, setError] = useState("");
+  const [isPending, startTransition] = useTransition();
+
+  function handleClick() {
+    startTransition(async () => {
+      setError("");
+      addOptimisticLike(1);                // shown immediately
+      try {
+        await likePost();
+        setLikes(l => l + 1);              // confirm: real value now equals the guess
+      } catch {
+        setError("Could not save");        // no manual rollback: optimistic value is dropped
+      }
+    });
+  }
+
+  return (
+    <>
+      <button onClick={handleClick} disabled={isPending}>Like ({optimisticLikes})</button>
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+```
+```text
+Start with 10 likes, click, server OK     -> 11 right away, stays 11
+Start with 10 likes, click, server fails  -> 11 right away, back to 10 + "Could not save"
+```
+**Why it matters:** it removes the "set it back" code that is easy to forget. It needs React 19.
+
+### Example 5 — Immer inside a reducer: nested updates without spreads
+The note shows `produce` with `useState`. Combining it with `useReducer` keeps all update logic in one place and lets you write `push` and assignments safely.
+```tsx
+import { produce } from "immer";
+import { useReducer } from "react";
+
+type Task = { id: number; title: string; done: boolean };
+type State = { project: { name: string; tasks: Task[] } };
+type Action =
+  | { type: "add"; title: string }
+  | { type: "toggle"; id: number }
+  | { type: "rename"; name: string };
+
+// produce(recipe) with one argument returns a reducer-shaped function
+const reducer = produce((draft: State, action: Action) => {
+  switch (action.type) {
+    case "add":
+      draft.project.tasks.push({ id: Date.now(), title: action.title, done: false });
+      break;
+    case "toggle": {
+      const task = draft.project.tasks.find(t => t.id === action.id);
+      if (task) task.done = !task.done;
+      break;
+    }
+    case "rename":
+      draft.project.name = action.name;
+      break;
+  }
+});
+
+const initial: State = { project: { name: "Website", tasks: [] } };
+
+export function Project() {
+  const [state, dispatch] = useReducer(reducer, initial);
+  return (
+    <>
+      <h2>{state.project.name}</h2>
+      <button onClick={() => dispatch({ type: "add", title: "Write tests" })}>Add task</button>
+      <ul>
+        {state.project.tasks.map(t => (
+          <li key={t.id} onClick={() => dispatch({ type: "toggle", id: t.id })}>
+            {t.done ? "[x]" : "[ ]"} {t.title}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+```
+> [!WARNING]
+> Inside a recipe, either change the draft or return a new value, never both. Also do not use the draft after the recipe has finished.
+
+**Why it matters:** the same style is used inside Redux Toolkit slices, so the skill transfers.
+
+### Practice
+1. In Example 1, how would you make the HOC version safe without hooks?
+   **Answer:** Give each HOC a different prop name (`user`, `orders`). The collision only exists because both used `data`.
+2. In Example 2, why is `initialValue` read in a function passed to `useState` and not directly?
+   **Answer:** `useState(fn)` runs `fn` only on the first render, so `localStorage` is not read (and parsed) on every re-render.
+3. Add a test to Example 3 that checks the error message disappears after the user clicks again and the server succeeds.
+   **Answer:** Use `likePost = vi.fn().mockRejectedValueOnce(new Error("500")).mockResolvedValue(undefined)`, click twice (the second click is on the "Like" button), then `await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument())`.
+<!-- examples:end -->

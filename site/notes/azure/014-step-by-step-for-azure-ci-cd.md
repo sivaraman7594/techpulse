@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Step by step for Azure CI/CD
+<!-- part: CI/CD Pipelines & Deployment -->
+# Azure CI/CD with GitHub Actions — App Service, Slots, Secrets & Troubleshooting
 > From your notes · CI/CD · updated 23 Jan 2026
 
 <!-- visual:start -->
@@ -33,7 +33,7 @@ az group create -n rg-demo -l centralindia
 az appservice plan create -g rg-demo -n plan-demo --is-linux --sku B1
 az webapp create -g rg-demo -p plan-demo -n my-dotnet-app-123 --runtime "DOTNETCORE:8.0"
 az webapp deployment slot create -g rg-demo -n my-dotnet-app-123 --slot staging
-# Slot URL: https://my-dotnet-app-123-staging.azurewebsites.net
+# Azure CI/CD with GitHub Actions — App Service, Slots, Secrets & Troubleshooting
 ```
 
 > [!TIP]
@@ -338,3 +338,166 @@ jobs:
 Commit this, monitor in Actions tab.
 
 Would you like me to expand on a specific topic (e.g., Key Vault integration) or provide a variant for Azure Functions / Static Web Apps?
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains slots, app settings and container deployment mostly as portal steps. These examples turn them into pipeline and CLI code: a staging deploy with a health check and swap, settings and connection strings from the CLI, a passwordless container deployment, and the commands for reading logs when a deploy breaks.
+
+### Example 1 — Deploy to the staging slot, check health, then swap (with rollback)
+The note shows only the swap command. Here the pipeline deploys to `staging`, waits until the app answers, swaps, and swaps back if the production check fails.
+```yaml
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: app-publish, path: ./publish }
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy to staging slot
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: my-dotnet-app-123
+          slot-name: staging
+          package: ./publish
+
+      - name: Warm up and check staging
+        run: |
+          for i in $(seq 1 10); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" https://my-dotnet-app-123-staging.azurewebsites.net/health)
+            echo "attempt $i -> $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 10
+          done
+          echo "Staging never became healthy"; exit 1
+
+      - name: Swap staging into production
+        run: |
+          az webapp deployment slot swap -g rg-demo -n my-dotnet-app-123 \
+            --slot staging --target-slot production
+
+      - name: Verify production, roll back if bad
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" https://my-dotnet-app-123.azurewebsites.net/health)
+          if [ "$code" != "200" ]; then
+            echo "Production unhealthy, swapping back"
+            az webapp deployment slot swap -g rg-demo -n my-dotnet-app-123 \
+              --slot staging --target-slot production
+            exit 1
+          fi
+```
+```text
+attempt 1 -> 503
+attempt 2 -> 200
+```
+After a swap the old production code sits in the `staging` slot, so a second swap is an instant rollback.
+
+**Why it matters:** the swap only happens after the new code proved it can start, so users never hit a cold, broken instance.
+
+> [!TIP]
+> Settings that must NOT travel with the code (for example the production database string) are marked slot-specific with `az webapp config appsettings set --slot-settings "Key=value"`.
+
+### Example 2 — App settings and connection strings from the CLI
+Topic 4 describes the portal. This sets the same values from a script, and shows how ASP.NET Core receives them.
+```bash
+az webapp config appsettings set -g rg-demo -n my-dotnet-app-123 \
+  --settings ASPNETCORE_ENVIRONMENT=Production "Features__NewCheckout=true"
+
+az webapp config connection-string set -g rg-demo -n my-dotnet-app-123 \
+  --connection-string-type SQLAzure \
+  --settings Default="Server=tcp:myserver.database.windows.net;Database=myDb;Authentication=Active Directory Managed Identity;"
+```
+```csharp
+// Program.cs
+var builder = WebApplication.CreateBuilder(args);
+
+// App Service exposes the connection string as env var SQLAZURECONNSTR_Default.
+// The built-in configuration provider maps it to ConnectionStrings:Default.
+var sql = builder.Configuration.GetConnectionString("Default");
+
+// "Features__NewCheckout" becomes the key "Features:NewCheckout"
+bool newCheckout = builder.Configuration.GetValue<bool>("Features:NewCheckout");
+
+var app = builder.Build();
+app.MapGet("/config", () => new { HasSql = sql is not null, newCheckout });
+app.Run();
+```
+```json
+{ "hasSql": true, "newCheckout": true }
+```
+Notice the connection string above has no password: the web app's managed identity signs in. For values that are real secrets, use a Key Vault reference as the setting value:
+```bash
+az webapp config appsettings set -g rg-demo -n my-dotnet-app-123 \
+  --settings "ApiKey=@Microsoft.KeyVault(VaultName=kv-demo;SecretName=PartnerApiKey)"
+```
+**Why it matters:** the repo holds no environment values, and the secrets never appear in GitHub or in the pipeline file.
+
+### Example 3 — Container deployment with no registry password
+Topic 6.1 logs in to ACR with a username and password secret. With OIDC login, ACR can build the image, and the web app can pull it with its own identity.
+```yaml
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build image inside ACR
+        run: az acr build -r myacr -t my-dotnet-app:${{ github.sha }} .
+
+      - name: Deploy image to the web app
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: my-dotnet-app-123
+          images: myacr.azurecr.io/my-dotnet-app:${{ github.sha }}
+```
+One-time setup so the web app can pull without credentials:
+```bash
+PRINCIPAL_ID=$(az webapp identity assign -g rg-demo -n my-dotnet-app-123 --query principalId -o tsv)
+ACR_ID=$(az acr show -n myacr --query id -o tsv)
+
+az role assignment create --assignee-object-id "$PRINCIPAL_ID" \
+  --assignee-principal-type ServicePrincipal --role AcrPull --scope "$ACR_ID"
+
+az webapp config set -g rg-demo -n my-dotnet-app-123 \
+  --generic-configurations '{"acrUseManagedIdentityCreds": true}'
+```
+**Why it matters:** the image tag is the commit SHA, so every deployment is traceable and never uses a moving `latest` tag. The pipeline identity needs the `AcrPush` role (or Contributor) on the registry for `az acr build`.
+
+### Example 4 — Find out why the deployed app does not start
+Topic 7 says "check the logs". These are the exact commands, with a typical result.
+```bash
+# Turn on file logging, then stream it
+az webapp log config -g rg-demo -n my-dotnet-app-123 \
+  --application-logging filesystem --level information
+az webapp log tail -g rg-demo -n my-dotnet-app-123
+
+# Check which runtime the app is configured for
+az webapp config show -g rg-demo -n my-dotnet-app-123 --query linuxFxVersion -o tsv
+```
+```text
+2026-01-23T09:14:02  Application: Unhandled exception. System.InvalidOperationException:
+  Unable to resolve service for type 'MyApp.Data.AppDbContext'...
+DOTNETCORE|8.0
+```
+Here the runtime is fine (`DOTNETCORE|8.0`); the real cause is a missing setting or a dependency-injection error, which the log shows in plain text.
+
+**Why it matters:** a green pipeline only proves the upload worked. The log stream proves the app started.
+
+### Practice
+1. Create a Linux web app on .NET 8 and add a `staging` slot with the CLI. What plan tier must you pick?
+   **Answer:** `az appservice plan create -g rg-demo -n plan-demo --is-linux --sku S1`, then `az webapp create ... --runtime "DOTNETCORE:8.0"` and `az webapp deployment slot create ... --slot staging`. Slots need Standard (S1) or higher; B1 does not support them.
+2. A setting named `Features__NewCheckout` is set in Azure. What key do you read in C#?
+   **Answer:** `builder.Configuration["Features:NewCheckout"]`. The double underscore becomes a colon.
+3. Why does the swap in Example 1 give you an instant rollback?
+   **Answer:** a swap exchanges the two slots, so the previous production code is now running in `staging`. Swapping again puts it back without a new deployment.
+<!-- examples:end -->

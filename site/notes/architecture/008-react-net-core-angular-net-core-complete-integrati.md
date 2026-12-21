@@ -1,4 +1,4 @@
-<!-- part: Complete guides -->
+<!-- part: Frontend and Backend Integration -->
 # React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 > From your notes · Claude · updated 4 Aug 2026
 
@@ -50,7 +50,7 @@ End-to-end coverage of how a .NET Core backend and a React/Angular frontend actu
 
 ---
 
-# 1. The Fundamental Architecture Shift — Why "Separate Frontend/Backend" Became Standard
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 **The old way (and why it's now considered legacy for new projects):** Classic ASP.NET MVC rendered HTML on the server — every page navigation was a full server round-trip that generated and returned complete HTML. This worked, but the UI logic was tangled with server-side code, and building rich, app-like interactivity (instant updates without page reloads) was awkward and required heavy JavaScript bolted on top of server-rendered pages.
 
@@ -66,7 +66,7 @@ End-to-end coverage of how a .NET Core backend and a React/Angular frontend actu
 
 ---
 
-# 2. Project Structure Options — How Teams Actually Organize This
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 ## 2.1 Separate Repositories (most common in real teams)
 
@@ -104,7 +104,7 @@ A: Because they have fundamentally different build tools, dependency ecosystems,
 
 ---
 
-# 3. Communication Method #1 — REST API (The Usual, Default Way)
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 **Why REST is the default choice:** It's simple, uses standard HTTP semantics everyone already understands (GET/POST/PUT/DELETE, status codes), works everywhere without special client libraries, and is easy to test with tools like Postman/Swagger. For the vast majority of "frontend needs to fetch and modify data" scenarios, REST is the right, boring, reliable default.
 
@@ -159,7 +159,7 @@ async function getEmployees() {
 
 ---
 
-# 4. Communication Method #2 — SignalR (The "Better Way" for Real-Time Scenarios)
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 **The problem REST can't solve well:** If you need the UI to update the INSTANT something changes on the server (a chat message arrives, a stock price updates, another user's edit appears live), REST alone forces you into **polling** — repeatedly asking "anything new?" every few seconds. Polling wastes bandwidth/server resources on mostly-empty responses, and introduces a delay (you only find out about a change on your NEXT poll, not immediately).
 
@@ -213,7 +213,7 @@ A: Polling wastes resources (most poll requests return "nothing changed") and in
 
 ---
 
-# 5. Communication Method #3 — GraphQL (An Alternative to REST, Not a Replacement)
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 **The problem GraphQL addresses that REST sometimes has:** With REST, an endpoint returns a FIXED shape of data — if your UI only needs an employee's name and email, but the endpoint returns the full object (department, salary history, manager info...), you've over-fetched. Conversely, if you need data spanning multiple REST endpoints (employee + their department + their recent orders), you might need SEVERAL round trips (under-fetching per single request), unless the backend team builds a custom composite endpoint for that exact screen.
 
@@ -243,7 +243,7 @@ A: When you have multiple different frontends/clients (web, mobile, third-party 
 
 ---
 
-# 6. Development Workflow — CORS & the Proxy Pattern
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 **The problem:** During development, your Angular/React dev server typically runs on one port (e.g., `localhost:4200` for Angular, `localhost:5173` for Vite/React) while your .NET Core API runs on another (`localhost:5001`). Browsers block requests between different origins (different port = different origin) by default — this is CORS (Cross-Origin Resource Sharing) protection, and without configuring it, your frontend's API calls will fail in the browser console with a CORS error.
 
@@ -288,7 +288,7 @@ A: CORS is a BROWSER security mechanism, not a server-side restriction on who ca
 
 ---
 
-# 7. Authentication End-to-End Across the Stack
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 *(Full deep-dive with complete code already exists in your dedicated API/JWT auth guide — summarized here in the context of the overall architecture.)*
 
@@ -303,7 +303,7 @@ A: The API is meant to be stateless and independently scalable — JWTs carry al
 
 ---
 
-# 8. Deployment Models — How the Two Pieces Actually Get Hosted
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 ## 8.1 Fully Separate Hosting (most common, most flexible)
 
@@ -333,13 +333,13 @@ app.MapFallbackToFile("index.html");   // any unmatched route serves the SPA's i
 ## 8.3 Containerized (Docker) — Each Piece as Its Own Container
 
 ```dockerfile
-# API Dockerfile
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 FROM mcr.microsoft.com/dotnet/aspnet:8.0
 COPY . /app
 ENTRYPOINT ["dotnet", "MyApi.dll"]
 ```
 ```dockerfile
-# Frontend Dockerfile (multi-stage: build then serve via Nginx)
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 FROM node:20 AS build
 COPY . .
 RUN npm run build
@@ -356,7 +356,7 @@ A: Combined hosting is simpler operationally (one deployable, no CORS to configu
 
 ---
 
-# 9. Pros & Cons Summary — Communication Methods
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 | Method | Pros | Cons | Best For |
 |---|---|---|---|
@@ -365,7 +365,7 @@ A: Combined hosting is simpler operationally (one deployable, no CORS to configu
 | GraphQL | Flexible per-client data shape, fewer round trips | Learning curve, complex caching, schema overhead | Multiple diverse clients, complex nested data |
 | gRPC (mentioned for completeness) | Very fast (binary, HTTP/2), strongly typed contracts | Limited direct browser support (needs gRPC-Web + proxy), less human-readable | Service-to-service, not typically browser-facing |
 
-# 10. Pros & Cons — Deployment Models
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 | Model | Pros | Cons |
 |---|---|---|
@@ -375,7 +375,7 @@ A: Combined hosting is simpler operationally (one deployable, no CORS to configu
 
 ---
 
-# 11. Performance Best Practices Across the Stack
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 **Why these matter together, not just individually:** A fast API with a slow, bloated frontend (or vice versa) still gives users a slow experience — full-stack performance requires attention on both sides.
 
@@ -390,7 +390,7 @@ A: First check the API response time directly (via browser DevTools Network tab 
 
 ---
 
-# 12. Error Handling — End to End
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 **Why a consistent error CONTRACT matters:** If your API returns errors in inconsistent shapes (sometimes a string, sometimes an object, sometimes just a status code with no body), the frontend can't handle errors uniformly — every API call needs bespoke error-parsing logic, which is fragile and inconsistent across a large app.
 
@@ -445,7 +445,7 @@ A: Without centralization, every single component/service making an API call nee
 
 ---
 
-# 13. Testing the Full Stack
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 **Why you need different testing strategies at different layers:** A single "does the app work" test approach doesn't give you fast enough feedback OR sufficient coverage — you need fast, isolated unit tests for logic, and slower, broader integration/E2E tests to verify the pieces genuinely work together.
 
@@ -460,7 +460,7 @@ A: E2E tests are slow (spinning up a real browser, real backend, real database) 
 
 ---
 
-# 14. Putting It All Together — A Realistic Production Architecture
+# React + .NET Core & Angular + .NET Core — Complete Integration Guide (Claude)
 
 ```
 1. User visits myapp.com → served by Azure Static Web Apps / CDN (Angular or React build)
@@ -483,3 +483,355 @@ A: E2E tests are slow (spinning up a real browser, real backend, real database) 
 2. Be ready to trace **one complete request end-to-end** from a button click in Angular/React through the HTTP call, .NET Core's middleware pipeline, EF Core, and back — this "walk me through what happens when a user clicks Save" question is extremely common and tests whether you understand the FULL stack, not just one side of it.
 3. Know **why CORS exists and where it lives** (browser-enforced, not server-enforced) — a very common "gotcha" question.
 4. Have a clear, confident answer for **"how would you handle authentication across this stack"** — walk through JWT issuance, storage, interceptor attachment, and refresh, referencing your dedicated auth guide for full code.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note describes REST errors, SignalR, deployment and testing mostly as concepts and short snippets. These examples add a standard error contract, a typed SignalR push from a REST action, a same-origin Docker setup, a token refresh interceptor, and tests on both sides.
+
+### Example 1 — One error contract: ProblemDetails from .NET to the Angular interceptor
+The note returns `{ error: "..." }` for server errors and `ModelState` for validation, which are two different shapes. ASP.NET Core 8 can return the standard `ProblemDetails` shape for both, and the frontend reads one shape.
+```csharp
+// Program.cs
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddControllers();            // [ApiController] returns ValidationProblemDetails for invalid models
+
+var app = builder.Build();
+app.UseExceptionHandler();
+app.MapControllers();
+
+public class GlobalExceptionHandler(IProblemDetailsService problems, ILogger<GlobalExceptionHandler> log)
+    : IExceptionHandler
+{
+    public async ValueTask<bool> TryHandleAsync(HttpContext ctx, Exception ex, CancellationToken ct)
+    {
+        log.LogError(ex, "Unhandled exception for {Path}", ctx.Request.Path);
+
+        var status = ex is KeyNotFoundException ? StatusCodes.Status404NotFound : StatusCodes.Status500InternalServerError;
+        ctx.Response.StatusCode = status;
+
+        return await problems.TryWriteAsync(new ProblemDetailsContext
+        {
+            HttpContext = ctx,
+            ProblemDetails = new ProblemDetails
+            {
+                Status = status,
+                Title = status == 404 ? "Resource not found" : "An unexpected error occurred"
+                // never put ex.Message here: it can leak internals
+            }
+        });
+    }
+}
+```
+```json
+// POST /api/employees with a bad e-mail -> 400 (some fields trimmed)
+{
+  "title": "One or more validation errors occurred.",
+  "status": 400,
+  "errors": { "Email": ["The Email field is not a valid e-mail address."] }
+}
+```
+```ts
+// Angular: one interceptor understands every error
+interface ProblemDetails { title?: string; status?: number; errors?: Record<string, string[]>; }
+
+export const errorInterceptor: HttpInterceptorFn = (req, next) => {
+  const notify = inject(NotificationService);   // your own toast service
+
+  return next(req).pipe(
+    catchError((err: HttpErrorResponse) => {
+      const problem = err.error as ProblemDetails | null;
+      let message = problem?.title ?? 'Something went wrong';
+      if (problem?.errors) message = Object.values(problem.errors).flat().join(' ');
+      if (err.status === 0) message = 'Cannot reach the server';
+
+      if (err.status !== 401) notify.showError(message);   // 401 is handled by the auth interceptor
+      return throwError(() => err);
+    }));
+};
+```
+**Why it matters:** Validation errors, server errors and not-found errors now follow one documented shape, so the interceptor needs no special cases per endpoint.
+
+### Example 2 — Push to other users when a REST call changes data
+The note's hub only echoes messages. The common real need is different: user A saves an employee over REST, and everyone else's screen updates. A typed hub and `IHubContext` give compile-time checked method names.
+```csharp
+public interface INotificationClient
+{
+    Task EmployeeCreated(EmployeeDto employee);       // client method name = "EmployeeCreated"
+    Task ReceiveNotification(string message);
+}
+
+public class NotificationHub : Hub<INotificationClient>
+{
+    public Task SendNotification(string message) => Clients.Others.ReceiveNotification(message);
+}
+
+[ApiController]
+[Route("api/[controller]")]
+public class EmployeesController(IEmployeeService service, IHubContext<NotificationHub, INotificationClient> hub)
+    : ControllerBase
+{
+    [HttpPost]
+    public async Task<IActionResult> Create(CreateEmployeeDto dto)
+    {
+        var created = await service.CreateAsync(dto);
+
+        await hub.Clients.All.EmployeeCreated(created);          // everyone connected hears about it
+        return CreatedAtAction(nameof(GetAll), new { id = created.Id }, created);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GetAll() => Ok(await service.GetAllAsync());
+}
+```
+```tsx
+// React hook (TypeScript)
+import { useEffect, useState } from 'react';
+import { HubConnectionBuilder } from '@microsoft/signalr';
+
+interface Employee { id: number; name: string; }
+
+export function useEmployeeFeed() {
+  const [newcomers, setNewcomers] = useState<Employee[]>([]);
+
+  useEffect(() => {
+    const connection = new HubConnectionBuilder()
+      .withUrl('/notificationHub')            // relative URL, goes through the dev proxy
+      .withAutomaticReconnect()
+      .build();
+
+    connection.on('EmployeeCreated', (e: Employee) => setNewcomers(prev => [e, ...prev]));
+    connection.start().catch(err => console.error('SignalR failed', err));
+
+    return () => { void connection.stop(); };
+  }, []);
+
+  return newcomers;
+}
+```
+```ts
+// vite.config.ts: WebSockets need ws: true on the proxy
+export default defineConfig({
+  server: { proxy: {
+    '/api': { target: 'https://localhost:5001', changeOrigin: true, secure: false },
+    '/notificationHub': { target: 'https://localhost:5001', ws: true, changeOrigin: true, secure: false },
+  } },
+});
+```
+**Why it matters:** The user who clicked Save gets the normal REST response. Everyone else gets the update through SignalR, which is exactly the case the note says justifies SignalR.
+
+### Example 3 — Same-origin production with Nginx, so no CORS
+Section 8.3 says Nginx can route `/api/*` to the backend container. Here is the config, the API Dockerfile and a compose file that run both together.
+```nginx
+# frontend/nginx.conf
+server {
+  listen 80;
+  root /usr/share/nginx/html;
+  index index.html;
+
+  location /api/ {                       # REST goes to the API container
+    proxy_pass http://api:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+
+  location /notificationHub {            # SignalR needs the WebSocket upgrade headers
+    proxy_pass http://api:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+  }
+
+  location ~* \.(js|css|woff2)$ {        # hashed build files can be cached for a year
+    add_header Cache-Control "public, max-age=31536000, immutable";
+  }
+
+  location / {                           # SPA routes fall back to index.html
+    try_files $uri $uri/ /index.html;
+  }
+}
+```
+```dockerfile
+# backend/Dockerfile: build with the SDK image, run with the small runtime image
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+COPY MyApi.csproj .
+RUN dotnet restore
+COPY . .
+RUN dotnet publish -c Release -o /app --no-restore
+
+FROM mcr.microsoft.com/dotnet/aspnet:8.0
+WORKDIR /app
+COPY --from=build /app .
+ENTRYPOINT ["dotnet", "MyApi.dll"]     # .NET 8 images listen on port 8080
+```
+```yaml
+# docker-compose.yml
+services:
+  api:
+    build: ./backend
+    environment:
+      ConnectionStrings__Default: "Server=db;Database=App;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
+    depends_on: [db]
+  web:
+    build: ./frontend          # multi-stage: npm ci, npm run build, copy the dist folder and nginx.conf into nginx
+    ports: ["8080:80"]
+    depends_on: [api]
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD}
+```
+```text
+Browser -> http://localhost:8080/employees       -> index.html (SPA route)
+Browser -> http://localhost:8080/api/employees   -> Nginx -> api:8080 (same origin, no CORS)
+```
+**Why it matters:** The frontend calls `/api/...` in dev (Vite proxy) and in production (Nginx), so no environment-specific base URL or CORS policy is needed.
+
+### Example 4 — Refreshing an expired JWT once, even when many requests fail together
+The note says an interceptor "auto-refreshes on 401 and retries". The tricky part is five requests failing at once, which must trigger one refresh, not five.
+```ts
+// auth.interceptor.ts
+let refreshing$: Observable<string> | null = null;   // shared between all failed requests
+
+const withToken = (req: HttpRequest<unknown>, token: string | null) =>
+  token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
+
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  const auth = inject(AuthService);   // your service: accessToken(): string | null, refresh(): Observable<string>
+
+  return next(withToken(req, auth.accessToken())).pipe(
+    catchError((err: HttpErrorResponse) => {
+      if (err.status !== 401 || req.url.includes('/auth/')) return throwError(() => err);
+
+      // The first 401 starts the refresh; later ones reuse the same in-flight call
+      refreshing$ ??= auth.refresh().pipe(
+        finalize(() => (refreshing$ = null)),
+        shareReplay(1));
+
+      return refreshing$.pipe(
+        switchMap(newToken => next(withToken(req, newToken))));   // retry the original request once
+    }));
+};
+```
+```text
+5 requests -> 5 x 401
+1 x POST /api/auth/refresh
+5 x retried with the new token -> 200
+```
+> [!WARNING]
+> If the refresh call itself fails, log the user out. The `/auth/` check stops the interceptor from refreshing in a loop.
+
+**Why it matters:** Without the shared `refreshing$`, parallel refreshes can invalidate each other's refresh tokens, and the user is logged out at random.
+
+### Example 5 — Integration test of the real HTTP pipeline with WebApplicationFactory
+Section 13 mentions `WebApplicationFactory`. This test sends real HTTP requests through routing, model validation and the controller, with an in-memory database instead of SQL Server.
+```csharp
+// Program.cs, last line, so the test project can see the entry point class
+public partial class Program { }
+
+// Tests
+public class EmployeesApiTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+{
+    private readonly HttpClient _client = factory.WithWebHostBuilder(builder =>
+        builder.ConfigureServices(services =>
+        {
+            // Swap SQL Server for an in-memory database
+            services.Remove(services.Single(d => d.ServiceType == typeof(DbContextOptions<AppDbContext>)));
+            services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase("employees-tests"));
+        })).CreateClient();
+
+    [Fact]
+    public async Task Create_with_invalid_email_returns_400_with_field_errors()
+    {
+        var response = await _client.PostAsJsonAsync("/api/employees", new { name = "Asha", email = "not-an-email" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
+        Assert.Contains(problem!.Errors.Keys, k => k.Equals("email", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Create_then_list_returns_the_new_employee()
+    {
+        var created = await _client.PostAsJsonAsync("/api/employees", new { name = "Ravi", email = "ravi@example.com" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        var list = await _client.GetFromJsonAsync<List<EmployeeDto>>("/api/employees");
+        Assert.Contains(list!, e => e.Name == "Ravi");
+    }
+}
+```
+```text
+Passed!  - Failed: 0, Passed: 2, Skipped: 0, Total: 2
+```
+**Why it matters:** This test catches routing, JSON naming and validation problems that a plain unit test of the service class never sees.
+
+### Example 6 — Testing the Angular service without a real API
+The note says the HTTP layer should be mocked in frontend unit tests. Angular's `HttpTestingController` checks the exact request and lets the test choose the response, including an error.
+```ts
+import { TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+
+describe('EmployeeService', () => {
+  let service: EmployeeService;
+  let http: HttpTestingController;
+  const url = 'https://localhost:5001/api/employees';
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    service = TestBed.inject(EmployeeService);
+    http = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => http.verify());            // fails the test if an unexpected request was made
+
+  it('gets all employees', () => {
+    let result: Employee[] | undefined;
+    service.getAll().subscribe(e => (result = e));
+
+    const req = http.expectOne(url);
+    expect(req.request.method).toBe('GET');
+    req.flush([{ id: 1, name: 'Asha' }]);
+
+    expect(result).toEqual([{ id: 1, name: 'Asha' }]);
+  });
+
+  it('posts a new employee and surfaces a 400', () => {
+    let status = 0;
+    service.create({ name: '', email: 'x' } as Employee).subscribe({ error: e => (status = e.status) });
+
+    const req = http.expectOne(url);
+    expect(req.request.method).toBe('POST');
+    req.flush({ title: 'Invalid' }, { status: 400, statusText: 'Bad Request' });
+
+    expect(status).toBe(400);
+  });
+});
+```
+**Why it matters:** These tests run in milliseconds with no server, and they fail if someone changes the URL or HTTP method by accident.
+
+### Practice
+1. In Example 2, change the controller so a user who created the employee does not get the SignalR message. Which `Clients` property do you use?
+   **Answer:** Use `Clients.AllExcept(connectionId)` with the caller's connection id, which the client must send (for example in a header). In a hub method itself, `Clients.Others` does this directly.
+2. Why does Example 3's Nginx config need a separate `location /notificationHub` block?
+   **Answer:** WebSockets need `proxy_http_version 1.1` and the `Upgrade` and `Connection` headers. Without them the connection falls back to slower transports or fails.
+3. Write a third `WebApplicationFactory` test: GET `/api/employees` on an empty database returns `200` and an empty list.
+   **Answer:**
+   ```csharp
+   [Fact]
+   public async Task List_on_empty_database_returns_empty_array()
+   {
+       var response = await _client.GetAsync("/api/employees");
+       Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+       var list = await response.Content.ReadFromJsonAsync<List<EmployeeDto>>();
+       Assert.Empty(list!);
+   }
+   ```
+   (Use a fresh in-memory database name per test class if other tests add rows.)
+<!-- examples:end -->

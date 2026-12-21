@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Azure — Complete Guide With Full Explanations, Config & Interview Q&A (Claude)
+<!-- part: Azure Fundamentals & Service Overviews -->
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 > From your notes · Claude · updated 4 Aug 2026
 
 <!-- visual:start -->
@@ -34,12 +34,12 @@ flowchart TD
 
 ### Quick example
 ```bash
-# One resource group per environment keeps blast radius and RBAC clean
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 az group create --name rg-shop-dev --location centralindia
 az group create --name rg-shop-prod --location centralindia
 az group list --query "[].name" -o tsv
-# rg-shop-dev
-# rg-shop-prod
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 ```
 
 > [!TIP]
@@ -52,7 +52,7 @@ Same explanatory depth as your Angular/React guides: **what it is → why it exi
 
 ---
 
-# 1. Azure Fundamentals — The Building Blocks
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **What it is:** Azure organizes everything into a hierarchy: **Management Group → Subscription → Resource Group → Resource**.
 
@@ -72,7 +72,7 @@ A: Because Resource Groups are the natural unit for lifecycle management and acc
 
 ---
 
-# 2. IaaS vs PaaS vs SaaS — Why the Distinction Matters
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **What it is:** Three levels of how much infrastructure Azure manages for you vs. how much you manage yourself.
 
@@ -85,7 +85,7 @@ A: When you need OS-level control that PaaS doesn't expose — custom Windows se
 
 ---
 
-# 3. Azure App Service — Why It's the Default Choice for .NET Web Apps
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **What it is:** A fully managed PaaS for hosting web apps and APIs.
 
@@ -113,7 +113,7 @@ A: Scaling UP means moving to a more powerful App Service Plan tier (more CPU/RA
 
 ---
 
-# 4. Azure Functions — Why "Serverless" Exists as a Distinct Model From App Service
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **What it is:** Event-driven, serverless compute — code that runs in response to a trigger (HTTP request, queue message, timer) without you managing any running server at all.
 
@@ -140,7 +140,7 @@ A: On the Consumption plan, Azure deallocates your function's instance after a p
 
 ---
 
-# 5. Azure Kubernetes Service (AKS) & Container Apps — Why Two "Container" Options Exist
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **What it is:** Both run containerized applications, but at very different levels of complexity and control.
 
@@ -159,7 +159,7 @@ A: "More powerful" comes with real operational cost — someone on the team need
 
 ---
 
-# 6. Azure Storage — Why Four Different Storage Types Exist
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **What it is:** Blob (unstructured files), Table (NoSQL key-value), Queue (messaging), and File (SMB shares) storage, all under one "Storage Account" resource.
 
@@ -184,7 +184,7 @@ A: Archive tier is for data you need to RETAIN (compliance, long-term backups) b
 
 ---
 
-# 7. Azure SQL Database vs Cosmos DB — Why Both Exist
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **What it is:** Azure SQL is a managed relational database (SQL Server compatible); Cosmos DB is a globally distributed NoSQL database.
 
@@ -213,7 +213,7 @@ A: It's the classic distributed-systems trade-off between consistency and latenc
 
 ---
 
-# 8. Microsoft Entra ID (Azure AD) & Managed Identity — Why "No Secrets in Code" Became the Default Recommendation
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **What it is:** Entra ID is Azure's identity provider for authenticating users AND applications. Managed Identity is a feature that gives an Azure resource (like an App Service or Function) its own identity in Entra ID, WITHOUT you managing any credentials for it.
 
@@ -238,7 +238,7 @@ A: When multiple resources need to share the exact same set of permissions — f
 
 ---
 
-# 9. Azure Key Vault — Why It's Separate From "Just Storing Secrets in a Database"
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **What it is:** A managed service for storing secrets, encryption keys, and certificates securely.
 
@@ -261,7 +261,7 @@ A: Centralized, auditable access control (you can see exactly which identity acc
 
 ---
 
-# 10. Virtual Networks (VNet) & Private Endpoints — Why "Just Use the Public Internet" Isn't Always Acceptable
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **What it is:** A VNet is an isolated private network within Azure; Private Endpoints give an Azure service (like a database) a PRIVATE IP address inside your VNet, instead of only being reachable via its public internet endpoint.
 
@@ -278,7 +278,7 @@ A: A Service Endpoint keeps traffic on Azure's backbone network (not the public 
 
 ---
 
-# 11. Azure Service Bus vs Event Grid vs Event Hub — Why Three Different Messaging Services Exist
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **Why one "messaging service" isn't enough:** These solve genuinely different problems, and picking the wrong one causes real architectural pain.
 
@@ -304,7 +304,7 @@ A: Service Bus is optimized for reliable, ordered delivery of discrete business 
 
 ---
 
-# 12. Application Insights — Why "Just Use Logging" Isn't Enough
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **What it is:** An Application Performance Monitoring (APM) service that automatically tracks requests, dependencies, exceptions, and performance metrics for your app.
 
@@ -326,7 +326,7 @@ A: It automatically captures the timing breakdown of a request — how long the 
 
 ---
 
-# 13. Azure DevOps / GitHub Actions & CI/CD — Why Automating Deployment Matters Beyond "Convenience"
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **Why CI/CD pipelines exist as a discipline, not just a nice-to-have:** Manual deployment (someone RDPs into a server or manually zips and uploads a build) is slow, inconsistent (easy to forget a step), and doesn't scale as a team grows — different people might deploy slightly differently, and there's no reliable audit trail of exactly what code is running in production and how it got there. A CI/CD pipeline makes deployment a repeatable, automated, auditable process: every deployment goes through the SAME steps (build, test, deploy), reducing human error, and — critically — makes it FAST and SAFE enough to deploy frequently (many small changes) rather than rarely (big, risky releases), which is strongly correlated with fewer production incidents in practice.
 
@@ -348,7 +348,7 @@ A: Combining CI/CD with deployment slots gives you an automated pipeline that AL
 
 ---
 
-# 14. ARM Templates vs Bicep vs Terraform — Why Infrastructure as Code Matters
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **Why defining infrastructure in CODE, rather than clicking through the Portal, matters:** Manually configuring resources in the Azure Portal isn't repeatable, isn't version-controlled, and isn't reviewable — if a critical firewall rule or setting was configured by hand months ago, there's no record of WHY, and recreating an identical environment (for disaster recovery, or a new region) means manually redoing every click, which is slow and error-prone. Infrastructure as Code (IaC) treats your infrastructure definition like application code — checked into source control, reviewed via pull requests, and deployed repeatably and identically every time.
 
@@ -369,7 +369,7 @@ A: Bicep is Azure-specific and has the tightest, most immediate integration with
 
 ---
 
-# 15. Autoscaling — Why It's Not Just "More Servers = Better"
+# Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)
 
 **Why autoscaling exists as a configured RULE rather than just "always run at max capacity":** Running at maximum capacity 24/7 "just in case" wastes money on unused capacity during low-traffic periods (nights, weekends) — but manually scaling up/down on a schedule doesn't handle UNEXPECTED spikes (a sudden traffic surge from a marketing campaign or viral moment). Autoscale rules solve both: they scale OUT automatically when a metric (CPU, queue length, request count) crosses a threshold, and scale back IN when demand drops, so you pay roughly proportional to actual demand while still handling unexpected spikes without manual intervention.
 

@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# AWS vs Azure for .NET Core: Complete Guide with Challenges and Solutions (Deepseek)
+<!-- part: Interview Q&A & Cloud Comparisons -->
+# AWS vs Azure for .NET Core — Platform Differences, Challenges & Migration (Deepseek)
 > From your notes · Deepseek · updated 13 Aug 2026
 
 <!-- visual:start -->
@@ -253,16 +253,16 @@ public class S3Service
 
 *Option 1: Use AWS App2Container (Recommended)*
 ```bash
-# 1. Install App2Container
+# AWS vs Azure for .NET Core — Platform Differences, Challenges & Migration (Deepseek)
 sudo yum install -y app2container
 
-# 2. Scan and discover applications
+# AWS vs Azure for .NET Core — Platform Differences, Challenges & Migration (Deepseek)
 app2container discover --type dotnet --server-id myserver
 
-# 3. Containerize the application
+# AWS vs Azure for .NET Core — Platform Differences, Challenges & Migration (Deepseek)
 app2container containerize --application-id myapp
 
-# 4. Deploy to ECS
+# AWS vs Azure for .NET Core — Platform Differences, Challenges & Migration (Deepseek)
 app2container deploy --application-id myapp --target ecs
 ```
 
@@ -341,7 +341,7 @@ builder.Logging.AddAWSLogging(new AWSLoggingConfig
 
 **Solution Architecture**:
 ```yaml
-# Use Graviton (ARM64) instances for better price/performance in SAM template
+# AWS vs Azure for .NET Core — Platform Differences, Challenges & Migration (Deepseek)
 Globals:
   Function:
     Architectures:
@@ -470,7 +470,7 @@ public class AWSService
 
 ### 5.2 Deployment Best Practices
 ```yaml
-# SAM template for serverless deployment
+# AWS vs Azure for .NET Core — Platform Differences, Challenges & Migration (Deepseek)
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 
@@ -543,3 +543,239 @@ Resources:
 | Key Vault | Secrets Manager | Secret Management |
 | Entra ID | Cognito + IAM | Identity Management |
 | Application Insights | CloudWatch + X-Ray | Observability |
+
+<!-- examples:start -->
+## More examples & practice
+
+The note maps Azure services to AWS services in tables and shows migration snippets. These examples show what the mapping looks like in working code: a storage interface that hides the cloud, a message consumer on each side, config and secret sources, a Lambda-hosted minimal API, and storage lifecycle rules.
+
+### Example 1 — Keep the cloud behind one interface (the lock-in answer)
+The note says to reduce lock-in. The simplest tool is a small interface of your own, with one implementation per cloud, chosen by configuration.
+```csharp
+public interface IFileStore
+{
+    Task SaveAsync(string name, Stream content, CancellationToken ct = default);
+}
+
+// Azure implementation (Azure.Storage.Blobs + Azure.Identity)
+public class BlobFileStore(BlobServiceClient client) : IFileStore
+{
+    public async Task SaveAsync(string name, Stream content, CancellationToken ct = default)
+    {
+        var container = client.GetBlobContainerClient("uploads");
+        await container.GetBlobClient(name).UploadAsync(content, overwrite: true, ct);
+    }
+}
+
+// AWS implementation (AWSSDK.S3)
+public class S3FileStore(IAmazonS3 s3) : IFileStore
+{
+    public async Task SaveAsync(string name, Stream content, CancellationToken ct = default)
+    {
+        await s3.PutObjectAsync(new PutObjectRequest
+        {
+            BucketName = "uploads",
+            Key = name,
+            InputStream = content
+        }, ct);
+    }
+}
+
+// Program.cs - pick the cloud with one setting: "Cloud": "Azure" or "Aws"
+if (builder.Configuration["Cloud"] == "Aws")
+{
+    builder.Services.AddAWSService<IAmazonS3>();
+    builder.Services.AddSingleton<IFileStore, S3FileStore>();
+}
+else
+{
+    builder.Services.AddSingleton(new BlobServiceClient(
+        new Uri(builder.Configuration["Storage:Url"]!), new DefaultAzureCredential()));
+    builder.Services.AddSingleton<IFileStore, BlobFileStore>();
+}
+
+app.MapPost("/upload/{name}", async (string name, HttpRequest req, IFileStore store) =>
+{
+    await store.SaveAsync(name, req.Body);
+    return Results.Created($"/files/{name}", null);
+});
+```
+The controllers and handlers only know `IFileStore`. Moving clouds means writing one new class, not touching business code.
+
+**Why it matters:** this gives an honest answer to the lock-in question. You pay a small abstraction cost only at the edges where the clouds really differ (storage, messaging, secrets).
+
+### Example 2 — The same worker on Service Bus and on SQS
+Service Bus pushes messages to a processor. SQS has no push model in the SDK; you poll, process, then delete. Seeing both side by side shows the real difference in delivery handling.
+```csharp
+// Azure: processor pushes messages, you complete or abandon
+var processor = client.CreateProcessor("orders", new ServiceBusProcessorOptions
+{
+    AutoCompleteMessages = false,
+    MaxConcurrentCalls = 4
+});
+processor.ProcessMessageAsync += async args =>
+{
+    await HandleAsync(args.Message.Body.ToString());
+    await args.CompleteMessageAsync(args.Message);      // otherwise it is redelivered
+};
+processor.ProcessErrorAsync += args => { logger.LogError(args.Exception, "SB error"); return Task.CompletedTask; };
+await processor.StartProcessingAsync();
+```
+```csharp
+// AWS: long-poll the queue, delete after success (AWSSDK.SQS)
+public class OrdersWorker(IAmazonSQS sqs, ILogger<OrdersWorker> logger) : BackgroundService
+{
+    private const string QueueUrl = "https://sqs.us-east-1.amazonaws.com/123456789012/orders";
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            var response = await sqs.ReceiveMessageAsync(new ReceiveMessageRequest
+            {
+                QueueUrl = QueueUrl,
+                MaxNumberOfMessages = 10,
+                WaitTimeSeconds = 20          // long polling, fewer empty calls
+            }, ct);
+
+            foreach (var m in response.Messages)
+            {
+                try
+                {
+                    await HandleAsync(m.Body);
+                    await sqs.DeleteMessageAsync(QueueUrl, m.ReceiptHandle, ct);
+                }
+                catch (Exception ex)
+                {
+                    // no delete: the message reappears after the visibility timeout
+                    logger.LogError(ex, "Failed {MessageId}", m.MessageId);
+                }
+            }
+        }
+    }
+}
+```
+| Concept | Service Bus | SQS |
+| --- | --- | --- |
+| Receive | Push to processor | You poll (long polling) |
+| Acknowledge | `CompleteMessageAsync` | `DeleteMessageAsync` |
+| Failed message returns after | Lock expires | Visibility timeout ends |
+| Dead letters | Built-in DLQ after `MaxDeliveryCount` | Dead-letter queue via redrive policy (`maxReceiveCount`) |
+
+**Why it matters:** both are at-least-once, so the handler must be idempotent on either cloud. The note's "feature parity" challenge is mostly about ordering (sessions vs FIFO queues) and topics (Service Bus topics vs SNS + SQS).
+
+### Example 3 — Config and secrets: Azure vs AWS providers
+Secrets are one of the places where code really changes during migration. Both clouds can feed `IConfiguration`, so the rest of the app keeps reading `Configuration["..."]`.
+```csharp
+// Azure: Key Vault as a configuration source (Azure.Extensions.AspNetCore.Configuration.Secrets)
+builder.Configuration.AddAzureKeyVault(
+    new Uri("https://my-vault.vault.azure.net/"),
+    new DefaultAzureCredential());
+
+// AWS: Parameter Store as a configuration source (Amazon.Extensions.Configuration.SystemsManager)
+builder.Configuration.AddSystemsManager("/myapp/prod");
+```
+```text
+Key Vault secret name:      ConnectionStrings--Default
+Parameter Store parameter:  /myapp/prod/ConnectionStrings/Default
+Both surface as:            Configuration["ConnectionStrings:Default"]
+```
+Key Vault does not allow `:` in names, so it uses `--`, which the provider turns into `:`. Parameter Store uses `/` after the prefix.
+
+**Why it matters:** in both cases the compute identity (Managed Identity or IAM role) is the credential. No password lives in the app.
+
+### Example 4 — An ASP.NET Core minimal API on AWS Lambda
+The note discusses Lambda cold starts. The code change to run a normal minimal API on Lambda is only one line.
+```csharp
+// dotnet add package Amazon.Lambda.AspNetCoreServer.Hosting
+var builder = WebApplication.CreateBuilder(args);
+
+// Runs on Kestrel locally, and as a Lambda handler when hosted by API Gateway HTTP API
+builder.Services.AddAWSLambdaHosting(LambdaEventSource.HttpApi);
+
+var app = builder.Build();
+app.MapGet("/hello/{name}", (string name) => Results.Ok(new { message = $"Hello {name}" }));
+app.Run();
+```
+```yaml
+# template.yaml (AWS SAM)
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Resources:
+  Api:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: dotnet8
+      Architectures: [ arm64 ]
+      MemorySize: 1024
+      Timeout: 15
+      Handler: MyApi            # for minimal APIs the handler is the assembly name
+      CodeUri: ./src/MyApi/
+      Events:
+        Http:
+          Type: HttpApi
+```
+```text
+GET /hello/Asha  ->  200  {"message":"Hello Asha"}
+```
+Cold start is the first-call penalty. ReadyToRun compilation (`<PublishReadyToRun>true</PublishReadyToRun>`) and a larger memory size (more CPU) both shorten it; Native AOT shortens it more but limits reflection.
+
+**Why it matters:** the same `Program.cs` runs locally and on Lambda, so you can compare cost and latency with Azure Functions or Container Apps using one codebase.
+
+### Example 5 — Storage lifecycle rules on both clouds
+The note shows a CDK `LifecycleRule`. Most teams set the same cost policy with the CLI and a JSON file. Both rules below do the same thing: move to a cheaper tier at 30 days, to archive at 90, delete at 365.
+```json
+{
+  "Rules": [
+    {
+      "ID": "CostOptimization",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "logs/" },
+      "Transitions": [
+        { "Days": 30, "StorageClass": "STANDARD_IA" },
+        { "Days": 90, "StorageClass": "GLACIER" }
+      ],
+      "Expiration": { "Days": 365 }
+    }
+  ]
+}
+```
+```bash
+aws s3api put-bucket-lifecycle-configuration \
+  --bucket my-bucket --lifecycle-configuration file://lifecycle.json
+```
+```json
+{
+  "rules": [
+    {
+      "enabled": true,
+      "name": "cost-optimization",
+      "type": "Lifecycle",
+      "definition": {
+        "filters": { "blobTypes": [ "blockBlob" ], "prefixMatch": [ "logs/" ] },
+        "actions": {
+          "baseBlob": {
+            "tierToCool": { "daysAfterModificationGreaterThan": 30 },
+            "tierToArchive": { "daysAfterModificationGreaterThan": 90 },
+            "delete": { "daysAfterModificationGreaterThan": 365 }
+          }
+        }
+      }
+    }
+  ]
+}
+```
+```bash
+az storage account management-policy create \
+  --account-name mystorageacct --resource-group rg-demo --policy @policy.json
+```
+**Why it matters:** the concepts match one to one (Standard-IA is Cool, Glacier is Archive), but the file formats and names differ, which is what you hit during migration.
+
+### Practice
+1. Add a new `GcsFileStore` to Example 1. What must change in the controllers?
+   **Answer:** nothing. Write the class that implements `IFileStore` and register it in `Program.cs`.
+2. In the SQS worker, a message handler throws. When does the message come back, and what stops it looping forever?
+   **Answer:** it returns when its visibility timeout expires. A redrive policy with `maxReceiveCount` (for example 5) moves it to a dead-letter queue after that many receives.
+3. Which setting turns a minimal API into a Lambda-compatible app, and what is the SAM `Handler` value?
+   **Answer:** `builder.Services.AddAWSLambdaHosting(LambdaEventSource.HttpApi)`; the handler is the project's assembly name.
+<!-- examples:end -->

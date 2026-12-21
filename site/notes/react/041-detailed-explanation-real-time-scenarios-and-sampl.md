@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# detailed explanation, real-time scenarios, and sample code for the remaining specific topics that require d…
+<!-- part: Real-Time Scenarios & Challenges -->
+# React Interview Scenarios Continued — Detailed Answers, Part A
 > From your notes · React · updated 4 Mar 2026
 
 <!-- visual:start -->

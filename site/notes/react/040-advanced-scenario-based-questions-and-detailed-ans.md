@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# advanced scenario-based questions and detailed answers regarding Token Handling in a React/.NET application
+<!-- part: React with a .NET Backend -->
+# React and .NET Token Handling Scenarios — Security, UX, Architecture & Errors
 > From your notes · React · updated 4 Mar 2026
 
 <!-- visual:start -->

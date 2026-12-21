@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# System Design Interview
+<!-- part: System Design Interviews -->
+# System Design Interview Set 1 — Architect-Level .NET Questions & Patterns
 > From your notes · System Design Interview · updated 24 Jan 2026
 
 <!-- visual:start -->
@@ -124,3 +124,270 @@ Architect-level interviews often include system design scenarios. Here's a key o
     This design ensures robustness for a full stack .NET app, drawing from real-world patterns in high-traffic systems.
 
 For more questions, explore trends like serverless (Azure Functions) or ML integration (ML.NET) in .NET architectures.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note answers most questions in words only. These examples turn five of those answers into code you could sketch in an interview: seat holds, API security, resilient HTTP calls, CQRS handlers and a blue-green pipeline.
+
+### Example 1 — Hold several seats atomically in Redis (Q11, step 3)
+A user picks 3 seats. Either all 3 must be held for 10 minutes or none. Doing three separate `SET NX` calls can leave a half-held booking, so a small Lua script does the check and the writes in one atomic step.
+```csharp
+using StackExchange.Redis;
+
+public sealed class SeatHoldService(IConnectionMultiplexer redis)
+{
+    // KEYS = one key per seat, ARGV[1] = user id, ARGV[2] = ttl in seconds
+    private const string HoldScript = """
+        for i = 1, #KEYS do
+          if redis.call('EXISTS', KEYS[i]) == 1 then return 0 end
+        end
+        for i = 1, #KEYS do
+          redis.call('SET', KEYS[i], ARGV[1], 'EX', ARGV[2])
+        end
+        return 1
+        """;
+
+    public async Task<bool> TryHoldAsync(int showId, IEnumerable<string> seats, Guid userId, TimeSpan ttl)
+    {
+        var db = redis.GetDatabase();
+
+        // {show:42} is a hash tag: all seats of one show land in the same Redis Cluster slot
+        RedisKey[] keys = seats.Select(s => (RedisKey)$"hold:{{show:{showId}}}:seat:{s}").ToArray();
+        RedisValue[] args = { userId.ToString(), (int)ttl.TotalSeconds };
+
+        var result = await db.ScriptEvaluateAsync(HoldScript, keys, args);
+        return (int)result == 1;
+    }
+}
+
+// Usage in an endpoint
+// var ok = await holds.TryHoldAsync(42, new[] { "A1", "A2", "A3" }, userId, TimeSpan.FromMinutes(10));
+// return ok ? Results.Ok() : Results.Conflict(new { error = "One or more seats were just taken" });
+```
+```text
+User 1 holds A1,A2,A3 -> true   (3 keys created, each expires in 600 s)
+User 2 holds A3,A4    -> false  (A3 exists, nothing is written, A4 stays free)
+```
+**Why it matters:** the Redis hold only reserves seats for a short time. The final booking must still be written to SQL Server with a row version, as in the note's concurrency answer.
+
+### Example 2 — Secure the booking API with JWT and a scope policy (Q3)
+The note says "JWT tokens and claims-based policies". Here is the minimal API setup. The scope claim from OAuth2 is usually one space-separated string, so a plain `RequireClaim("scope", "booking.write")` would fail for `"openid booking.write"`. An assertion handles it.
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(o =>
+    {
+        o.Authority = builder.Configuration["Auth:Authority"];  // identity provider
+        o.Audience  = "booking-api";
+    });
+
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy("CanBook", p => p
+        .RequireAuthenticatedUser()
+        .RequireAssertion(ctx =>
+            ctx.User.FindFirst("scope")?.Value.Split(' ').Contains("booking.write") == true))
+    .AddPolicy("AdminOnly", p => p.RequireRole("Admin"));
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapPost("/bookings", (BookingRequest req, ClaimsPrincipal user) =>
+    Results.Created($"/bookings/{Guid.NewGuid()}", new { user = user.FindFirstValue("sub"), req.ShowId }))
+   .RequireAuthorization("CanBook");
+
+app.MapDelete("/shows/{id:int}", (int id) => Results.NoContent())
+   .RequireAuthorization("AdminOnly");
+
+app.Run();
+record BookingRequest(int ShowId, string[] Seats);
+```
+| Request | Status |
+|---|---|
+| No `Authorization` header | 401 Unauthorized |
+| Valid token without `booking.write` scope | 403 Forbidden |
+| Valid token with `booking.write` | 201 Created |
+
+**Why it matters:** 401 means "who are you?", 403 means "I know you, but you may not do this". Interviewers like hearing that difference.
+
+### Example 3 — Resilient payment client without hand-written Polly code (Q5)
+The note mentions Polly retries and circuit breakers. In .NET 8 the `Microsoft.Extensions.Http.Resilience` package gives you a ready pipeline. A payment call is not safe to retry blindly, so unsafe methods such as POST are excluded.
+```csharp
+using Polly;
+
+builder.Services
+    .AddHttpClient<IPaymentClient, PaymentClient>(c =>
+        c.BaseAddress = new Uri(builder.Configuration["Payments:BaseUrl"]!))
+    .AddStandardResilienceHandler(o =>
+    {
+        o.Retry.MaxRetryAttempts = 3;
+        o.Retry.BackoffType = DelayBackoffType.Exponential;
+        o.Retry.Delay = TimeSpan.FromMilliseconds(200);
+        o.Retry.DisableForUnsafeHttpMethods();          // no automatic retry of POST/PUT/PATCH/DELETE
+
+        o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(3);
+        o.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(10);
+
+        o.CircuitBreaker.FailureRatio = 0.5;             // open at 50% failures...
+        o.CircuitBreaker.MinimumThroughput = 10;         // ...once there are at least 10 calls
+        o.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(30);
+        o.CircuitBreaker.BreakDuration = TimeSpan.FromSeconds(15);
+    });
+```
+```text
+GET  /status  -> 503 -> retry after 200 ms -> 503 -> retry after 400 ms -> 200 OK
+POST /charge  -> 503 -> returned to the caller at once (no retry, to avoid a double charge)
+Circuit open  -> calls fail immediately with BrokenCircuitException for 15 s
+```
+**Why it matters:** retries protect against short glitches, the circuit breaker protects the failing service from a retry storm. Say both.
+
+### Example 4 — CQRS with MediatR: one command, one query (Q7)
+The note describes CQRS in words. This shows the split: the command changes state and uses optimistic concurrency, the query reads a flat DTO with no tracking (it could later point at Redis or Cosmos DB without touching the command side).
+```csharp
+public enum SeatStatus { Available, Booked }
+public class Seat
+{
+    public int Id { get; set; }
+    public int ShowId { get; set; }
+    public string Label { get; set; } = "";
+    public SeatStatus Status { get; set; }
+    [Timestamp] public byte[] RowVersion { get; set; } = [];
+}
+public class SeatUnavailableException : Exception { }
+
+// ---- Command (write side)
+public record BookSeats(int ShowId, int[] SeatIds, Guid UserId) : IRequest<Guid>;
+
+public class BookSeatsHandler(BookingDb db) : IRequestHandler<BookSeats, Guid>
+{
+    public async Task<Guid> Handle(BookSeats cmd, CancellationToken ct)
+    {
+        var seats = await db.Seats
+            .Where(s => s.ShowId == cmd.ShowId && cmd.SeatIds.Contains(s.Id))
+            .ToListAsync(ct);
+
+        if (seats.Count != cmd.SeatIds.Length || seats.Any(s => s.Status != SeatStatus.Available))
+            throw new SeatUnavailableException();
+
+        foreach (var s in seats) s.Status = SeatStatus.Booked;
+        var booking = new Booking { Id = Guid.NewGuid(), UserId = cmd.UserId, ShowId = cmd.ShowId };
+        db.Bookings.Add(booking);
+
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { throw new SeatUnavailableException(); }
+        return booking.Id;
+    }
+}
+
+// ---- Query (read side)
+public record SeatDto(int Id, string Label, bool Available);
+public record GetShowSeats(int ShowId) : IRequest<IReadOnlyList<SeatDto>>;
+
+public class GetShowSeatsHandler(BookingDb db) : IRequestHandler<GetShowSeats, IReadOnlyList<SeatDto>>
+{
+    public async Task<IReadOnlyList<SeatDto>> Handle(GetShowSeats q, CancellationToken ct) =>
+        await db.Seats.AsNoTracking()
+            .Where(s => s.ShowId == q.ShowId)
+            .OrderBy(s => s.Label)
+            .Select(s => new SeatDto(s.Id, s.Label, s.Status == SeatStatus.Available))
+            .ToListAsync(ct);
+}
+
+// ---- Wiring (Program.cs)
+builder.Services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblyContaining<Program>());
+
+app.MapGet("/shows/{id:int}/seats", (int id, ISender mediator) => mediator.Send(new GetShowSeats(id)));
+app.MapPost("/bookings", async (BookSeats cmd, ISender mediator) =>
+{
+    try { return Results.Created("/bookings", new { id = await mediator.Send(cmd) }); }
+    catch (SeatUnavailableException) { return Results.Conflict(new { error = "Seat already booked" }); }
+});
+```
+Response of `GET /shows/7/seats`:
+```json
+[
+  { "id": 1, "label": "A1", "available": false },
+  { "id": 2, "label": "A2", "available": true }
+]
+```
+**Why it matters:** because commands and queries are separate classes, the read side can be scaled or moved to another store with no change to the booking rules.
+
+### Example 5 — Blue-green deployment with GitHub Actions and an App Service slot (Q9)
+The note says "blue-green for zero downtime". On Azure App Service the staging slot is the green environment: deploy there, smoke-test it, then swap. Swapping back is the rollback.
+```yaml
+name: ci-cd
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write      # for OIDC login to Azure, no stored password
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: web/package-lock.json }
+
+      - run: dotnet build -c Release
+      - run: dotnet test -c Release --no-build
+
+      - run: npm ci && npm run build
+        working-directory: web
+      - run: dotnet publish src/Booking.Api -c Release -o publish
+      - run: cp -r web/dist/booking-web/browser publish/wwwroot
+
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: publish }
+
+  deploy:
+    needs: build-test
+    runs-on: ubuntu-latest
+    environment: production          # add required reviewers here for a manual gate
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: app }
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: booking-api
+          slot-name: staging
+          package: app
+
+      - name: Smoke test the staging slot
+        run: curl --fail --retry 5 --retry-delay 5 "${{ vars.STAGING_URL }}/health"
+
+      - name: Swap staging into production
+        run: az webapp deployment slot swap -g booking-rg -n booking-api --slot staging --target-slot production
+```
+**Why it matters:** if errors rise after the swap, run the same swap command again and the previous version is live in seconds. Database changes must stay backward compatible for this to be safe (the note's "idempotent migrations" point).
+
+### Practice
+1. A user's payment fails after their seats were held in Redis. Write the safest way to release the hold so you never delete another user's hold.
+   **Answer:** delete only if the stored value is still this user's id, atomically in Lua.
+   ```csharp
+   const string Release = """
+       if redis.call('GET', KEYS[1]) == ARGV[1] then
+         return redis.call('DEL', KEYS[1])
+       end
+       return 0
+       """;
+   await db.ScriptEvaluateAsync(Release, new RedisKey[] { key }, new RedisValue[] { userId.ToString() });
+   ```
+2. Which HTTP status should the booking endpoint return when `DbUpdateConcurrencyException` is thrown, and what should the UI do?
+   **Answer:** 409 Conflict. The UI reloads the seat map and asks the user to choose another seat.
+3. How do you produce an EF Core migration script that is safe to run twice during a deployment?
+   **Answer:** `dotnet ef migrations script --idempotent -o migrate.sql` creates a script that checks `__EFMigrationsHistory` before each step.
+<!-- examples:end -->

@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 4 - Navigation: Conditional Rendering vs. Declarative Routing,Overlays: Z-Index Wars vs. Portals,…
+<!-- part: Sets 2–9 — Core Patterns, Basic vs Advanced -->
+# React Interview Set 4 — Declarative Routing, Portals & Folder-by-Feature
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -253,3 +253,254 @@ src/
 2.  **Advanced** focuses on "How do I make this maintainable?" (Hooks, Compound Components, Portals, Modular Architecture).
 
 In all these cases, the "Advanced" version isn't just harder—it's actually **simpler** to maintain, debug, and scale because it aligns your code structure closer to the actual business logic and user behavior.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note shows two-page routing, a basic portal modal and a folder tree. These examples go further: a layout with nested routes and a 404, filters stored in the URL, a modal portal that handles Escape and scrolling, proof that events bubble through a portal, and a feature folder with a public API.
+
+### Example 1 — Layout route, nested routes, route params and a 404
+The note's router has two flat routes. Real apps have a shared layout (header and menu) with pages rendered inside it through `Outlet`. This uses the data router API recommended by React Router 6.4+.
+```tsx
+import { createBrowserRouter, Link, NavLink, Outlet, RouterProvider, useParams } from "react-router-dom";
+
+function RootLayout() {
+  return (
+    <>
+      <header>
+        <NavLink to="/" end>Home</NavLink>{" "}
+        <NavLink to="/users">Users</NavLink>
+      </header>
+      <main>
+        <Outlet />   {/* the matched child route renders here */}
+      </main>
+    </>
+  );
+}
+
+const Home = () => <h1>Home</h1>;
+const NotFound = () => <h1>404 - page not found</h1>;
+const ErrorPage = () => <h1>Something went wrong</h1>;
+
+function Users() {
+  return (
+    <ul>
+      <li><Link to="/users/1">Ada</Link></li>
+      <li><Link to="/users/2">Linus</Link></li>
+    </ul>
+  );
+}
+
+function UserDetail() {
+  const { userId } = useParams<{ userId: string }>();
+  return <h1>User #{userId}</h1>;
+}
+
+const router = createBrowserRouter([
+  {
+    path: "/",
+    element: <RootLayout />,
+    errorElement: <ErrorPage />,          // render errors in any child
+    children: [
+      { index: true, element: <Home /> },
+      { path: "users", element: <Users /> },
+      { path: "users/:userId", element: <UserDetail /> },
+      { path: "*", element: <NotFound /> },
+    ],
+  },
+]);
+
+export default function App() {
+  return <RouterProvider router={router} />;
+}
+```
+```text
+/               -> header + "Home"
+/users          -> header + list of users
+/users/2        -> header + "User #2"
+/nothing-here   -> header + "404 - page not found"
+```
+**Why it matters:** the header is written once, the back button and bookmarks work, and adding a page is one line in the route list.
+
+### Example 2 — Keep filters in the URL with useSearchParams
+The note says the URL is the source of truth for navigation. The same idea works for filters and paging: a shared link then opens the same view.
+```tsx
+import { useSearchParams } from "react-router-dom";
+
+const products = [
+  { id: 1, name: "Keyboard", category: "tech" },
+  { id: 2, name: "Desk", category: "home" },
+  { id: 3, name: "Monitor", category: "tech" },
+];
+
+export function ProductList() {
+  const [params, setParams] = useSearchParams();
+  const category = params.get("category") ?? "all";
+  const page = Number(params.get("page") ?? 1);
+
+  const visible = products.filter(p => category === "all" || p.category === category);
+
+  function chooseCategory(next: string) {
+    // replace: filter changes should not fill the back-button history
+    setParams({ category: next, page: "1" }, { replace: true });
+  }
+
+  return (
+    <>
+      <select value={category} onChange={e => chooseCategory(e.target.value)}>
+        <option value="all">All</option>
+        <option value="tech">Tech</option>
+        <option value="home">Home</option>
+      </select>
+      <ul>{visible.map(p => <li key={p.id}>{p.name}</li>)}</ul>
+      <button onClick={() => setParams({ category, page: String(page + 1) })}>Next page ({page})</button>
+    </>
+  );
+}
+```
+```text
+Choose "Tech"  -> URL becomes /products?category=tech&page=1  -> Keyboard, Monitor
+Reload or share that URL -> the same filtered list appears
+```
+**Why it matters:** with `useState` the filter would be lost on reload and could not be shared.
+
+### Example 3 — A modal portal that handles Escape and page scrolling
+The note's portal modal renders correctly but a real user also expects Escape to close it and the page behind it not to scroll. The effect below adds both and cleans up.
+```tsx
+import { ReactNode, useEffect } from "react";
+import { createPortal } from "react-dom";
+
+type ModalProps = { open: boolean; onClose: () => void; title: string; children: ReactNode };
+
+export function Modal({ open, onClose, title, children }: ModalProps) {
+  useEffect(() => {
+    if (!open) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";            // lock background scroll
+
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;   // always restore
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return createPortal(
+    <div className="overlay" onClick={onClose}>
+      <div
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={e => e.stopPropagation()}   // clicks inside do not close
+      >
+        <h2>{title}</h2>
+        {children}
+        <button onClick={onClose}>Close</button>
+      </div>
+    </div>,
+    document.body                            // no #modal-root needed
+  );
+}
+```
+> [!TIP]
+> If the parent passes a new `onClose` function each render, the effect re-subscribes each time. It still works. Wrap `onClose` in `useCallback` if that bothers you.
+
+**Why it matters:** the portal solves the z-index problem, and the effect cleanup prevents a page that stays locked after the modal closes.
+
+### Example 4 — Events bubble through the React tree, not the DOM tree
+The note's table says portal events follow the React tree. This small demo proves it: the modal is in `document.body`, yet a click inside it reaches its React parent.
+```tsx
+import { useState } from "react";
+import { createPortal } from "react-dom";
+
+export function Parent() {
+  const [log, setLog] = useState<string[]>([]);
+
+  return (
+    <div
+      className="card"
+      style={{ overflow: "hidden" }}
+      onClick={() => setLog(l => [...l, "Parent heard a click"])}
+    >
+      <p>Card (overflow hidden)</p>
+      {createPortal(
+        <button onClick={() => setLog(l => [...l, "Portal button clicked"])}>
+          I live in document.body
+        </button>,
+        document.body
+      )}
+      <ul>{log.map((m, i) => <li key={i}>{m}</li>)}</ul>
+    </div>
+  );
+}
+```
+```text
+Click the portal button:
+Portal button clicked
+Parent heard a click      <- bubbled to the React parent even though the DOM parent is <body>
+```
+**Why it matters:** analytics wrappers, "click outside" logic and error boundaries all keep working for portal content. Call `e.stopPropagation()` if you do not want that.
+
+### Example 5 — Folder-by-feature with a public API (`index.ts`) and an alias
+The note's tree has an `index.js` per feature. This shows what goes in it, how to import without long `../../` paths, and the rule that makes the structure pay off.
+```text
+src/
+  features/
+    orders/
+      OrderList.tsx
+      OrderRow.tsx          <- internal, not exported
+      useOrders.ts
+      ordersApi.ts
+      index.ts              <- the public API of the feature
+  shared/
+    ui/Button.tsx
+```
+```ts
+// src/features/orders/index.ts
+export { OrderList } from "./OrderList";
+export { useOrders } from "./useOrders";
+export type { Order } from "./ordersApi";
+// OrderRow and ordersApi are NOT exported: they are private details
+```
+```ts
+// vite.config.ts
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import path from "node:path";
+
+export default defineConfig({
+  plugins: [react()],
+  resolve: { alias: { "@": path.resolve(__dirname, "src") } },
+});
+```
+```json
+// tsconfig.json (compilerOptions)
+{
+  "baseUrl": ".",
+  "paths": { "@/*": ["src/*"] }
+}
+```
+```tsx
+// src/pages/OrdersPage.tsx
+import { OrderList } from "@/features/orders";   // good: public API
+import { Button } from "@/shared/ui/Button";
+// import { OrderRow } from "@/features/orders/OrderRow";   // avoid: reaches into internals
+```
+**Why it matters:** other code can only depend on what the feature chooses to export, so you can rewrite the inside of `orders/` without touching the rest of the app.
+
+### Practice
+1. In Example 1, how do you make `/users/:userId` show "User not found" for ids that are not numbers?
+   **Answer:** Read `userId` with `useParams`, check `Number.isInteger(Number(userId))`, and return `<NotFound />` (or `<Navigate to="/404" replace />`) if it fails.
+2. In Example 2, why is `replace: true` used only in `chooseCategory` and not in the "Next page" button?
+   **Answer:** Each page is a place the user may want to go back to, but a filter change usually should not add a history entry per click.
+3. Why does the modal in Example 3 return a cleanup function from `useEffect`?
+   **Answer:** To remove the keydown listener and restore `body` scrolling when the modal closes or unmounts, otherwise the listener leaks and the page stays locked.
+<!-- examples:end -->

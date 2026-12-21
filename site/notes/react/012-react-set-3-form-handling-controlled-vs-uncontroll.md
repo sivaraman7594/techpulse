@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 3 - Form Handling: Controlled vs. Uncontrolled,Prop Drilling vs. Compound Components,Server State…
+<!-- part: Sets 2–9 — Core Patterns, Basic vs Advanced -->
+# React Interview Set 3 — Controlled Forms, Compound Components & React Query
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -319,3 +319,276 @@ const ShoppingCart = () => {
 };
 ```
 **Why it simplifies:** You eliminate an entire class of bugs (state synchronization). You write less code because the computer does the math for you, rather than you manually managing the relationships between variables.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note shows the "simple" version of each advanced pattern. These examples add what you need in a real app: schema validation with React Hook Form, a working compound component, an optimistic update with React Query, a derived-state bug and a React 19 form action.
+
+### Example 1 — React Hook Form with Zod validation and error messages
+The note says "built-in schema validation (Zod/Yup)" but only shows `register`. This form validates with Zod and shows field errors and a submitting state.
+```tsx
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+
+const schema = z.object({
+  email: z.string().email("Enter a valid email"),
+  password: z.string().min(8, "At least 8 characters"),
+  age: z.coerce.number().int().min(18, "You must be 18 or older"), // input gives a string
+});
+
+type FormValues = z.infer<typeof schema>;   // the TS type comes from the schema
+
+export function SignupForm() {
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<FormValues>({ resolver: zodResolver(schema) });
+
+  const onSubmit = async (values: FormValues) => {
+    await fetch("/api/signup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(values),
+    });
+  };
+
+  return (
+    <form onSubmit={handleSubmit(onSubmit)} noValidate>
+      <input placeholder="Email" {...register("email")} />
+      {errors.email && <small role="alert">{errors.email.message}</small>}
+
+      <input type="password" placeholder="Password" {...register("password")} />
+      {errors.password && <small role="alert">{errors.password.message}</small>}
+
+      <input type="number" placeholder="Age" {...register("age")} />
+      {errors.age && <small role="alert">{errors.age.message}</small>}
+
+      <button disabled={isSubmitting}>{isSubmitting ? "Saving..." : "Sign up"}</button>
+    </form>
+  );
+}
+```
+```text
+Submit with email "abc", password "123", age "16":
+  Enter a valid email
+  At least 8 characters
+  You must be 18 or older
+(onSubmit is not called until all rules pass)
+```
+**Why it matters:** the rules live in one schema, and the same schema can validate on the server.
+
+### Example 2 — Compound components: a Tabs component that shares state
+The note's `Modal.Header/Body` shows the shape. Here is a version where the parent really shares state (the active tab) with its children through Context.
+```tsx
+import { createContext, ReactNode, useContext, useState } from "react";
+
+type TabsContextValue = { active: string; setActive: (id: string) => void };
+const TabsContext = createContext<TabsContextValue | null>(null);
+
+function useTabs() {
+  const ctx = useContext(TabsContext);
+  if (!ctx) throw new Error("Tabs parts must be used inside <Tabs>");
+  return ctx;
+}
+
+export function Tabs({ defaultTab, children }: { defaultTab: string; children: ReactNode }) {
+  const [active, setActive] = useState(defaultTab);
+  return <TabsContext.Provider value={{ active, setActive }}>{children}</TabsContext.Provider>;
+}
+
+Tabs.List = function TabsList({ children }: { children: ReactNode }) {
+  return <div role="tablist">{children}</div>;
+};
+
+Tabs.Tab = function Tab({ id, children }: { id: string; children: ReactNode }) {
+  const { active, setActive } = useTabs();
+  return (
+    <button role="tab" aria-selected={active === id} onClick={() => setActive(id)}>
+      {children}
+    </button>
+  );
+};
+
+Tabs.Panel = function Panel({ id, children }: { id: string; children: ReactNode }) {
+  const { active } = useTabs();
+  return active === id ? <div role="tabpanel">{children}</div> : null;
+};
+
+export const Demo = () => (
+  <Tabs defaultTab="profile">
+    <Tabs.List>
+      <Tabs.Tab id="profile">Profile</Tabs.Tab>
+      <Tabs.Tab id="billing">Billing</Tabs.Tab>
+    </Tabs.List>
+    <Tabs.Panel id="profile">Your profile form</Tabs.Panel>
+    <Tabs.Panel id="billing">Your invoices</Tabs.Panel>
+  </Tabs>
+);
+```
+```text
+Initial:             [Profile*] [Billing]   Your profile form
+Click "Billing":     [Profile] [Billing*]   Your invoices
+```
+**Why it matters:** the caller decides the order and can add their own elements between the parts, and no props are drilled.
+
+### Example 3 — Server state: an optimistic update with React Query
+The note's React Query example only reads data. Most apps also change it. This toggles a todo instantly and rolls back if the server fails (TanStack Query v5).
+```tsx
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+type Todo = { id: number; title: string; done: boolean };
+
+const fetchTodos = async (): Promise<Todo[]> => {
+  const res = await fetch("/api/todos");
+  if (!res.ok) throw new Error("Failed to load");
+  return res.json();
+};
+
+export function TodoList() {
+  const queryClient = useQueryClient();
+  const { data: todos = [], isLoading } = useQuery({ queryKey: ["todos"], queryFn: fetchTodos });
+
+  const toggle = useMutation({
+    mutationFn: async (todo: Todo) => {
+      const res = await fetch(`/api/todos/${todo.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ done: !todo.done }),
+      });
+      if (!res.ok) throw new Error("Save failed");
+    },
+    onMutate: async todo => {
+      await queryClient.cancelQueries({ queryKey: ["todos"] });          // stop in-flight refetches
+      const previous = queryClient.getQueryData<Todo[]>(["todos"]);      // snapshot for rollback
+      queryClient.setQueryData<Todo[]>(["todos"], old =>
+        old?.map(t => (t.id === todo.id ? { ...t, done: !t.done } : t))
+      );
+      return { previous };
+    },
+    onError: (_err, _todo, context) => {
+      queryClient.setQueryData(["todos"], context?.previous);           // roll back
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["todos"] }), // resync with server
+  });
+
+  if (isLoading) return <p>Loading...</p>;
+  return (
+    <ul>
+      {todos.map(t => (
+        <li key={t.id}>
+          <label>
+            <input type="checkbox" checked={t.done} onChange={() => toggle.mutate(t)} />
+            {t.title}
+          </label>
+        </li>
+      ))}
+    </ul>
+  );
+}
+```
+```text
+Click checkbox -> ticked immediately
+Server returns 500 -> box un-ticks (rollback) and the list refetches
+Server returns 200 -> box stays ticked, background refetch confirms
+```
+**Why it matters:** the cache is the single source of truth, so every component showing `["todos"]` updates at once.
+
+### Example 4 — Derived state: store the id, not a copy of the object
+The note says never copy values you can compute. A very common version of that bug is storing the selected object in state. When the list is edited, the copy goes stale.
+```tsx
+import { useMemo, useState } from "react";
+
+type Product = { id: number; name: string; price: number };
+
+const initial: Product[] = [
+  { id: 1, name: "Keyboard", price: 50 },
+  { id: 2, name: "Monitor", price: 200 },
+];
+
+export function ProductPicker() {
+  const [products, setProducts] = useState(initial);
+  const [query, setQuery] = useState("");
+
+  // BUG version: const [selected, setSelected] = useState<Product | null>(null);
+  // After a price change, `selected` still shows the OLD price.
+
+  // GOOD: keep only the id, derive the object
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const selected = products.find(p => p.id === selectedId) ?? null;
+
+  // Derived list: no extra state, recalculated when inputs change
+  const visible = useMemo(
+    () => products.filter(p => p.name.toLowerCase().includes(query.toLowerCase())),
+    [products, query]
+  );
+
+  const raisePrice = (id: number) =>
+    setProducts(prev => prev.map(p => (p.id === id ? { ...p, price: p.price + 10 } : p)));
+
+  return (
+    <>
+      <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Filter" />
+      <ul>
+        {visible.map(p => (
+          <li key={p.id}>
+            <button onClick={() => setSelectedId(p.id)}>{p.name}</button>
+            <button onClick={() => raisePrice(p.id)}>+10</button>
+          </li>
+        ))}
+      </ul>
+      {selected && <p>Selected: {selected.name} (${selected.price})</p>}
+    </>
+  );
+}
+```
+```text
+Select "Monitor":      Selected: Monitor ($200)
+Click "+10" on it:     Selected: Monitor ($210)   (a stored copy would still say $200)
+```
+**Why it matters:** one source of truth (`products`) means no `useEffect` is needed to "sync" anything.
+
+### Example 5 — React 19 form actions with useActionState
+The note contrasts controlled and uncontrolled forms. React 19 adds a third style: a form `action` function. React reads the fields from `FormData`, tracks pending state and can reset uncontrolled inputs after success.
+```tsx
+import { useActionState } from "react";
+
+type FormState = { ok: boolean; message: string };
+
+// Runs when the form is submitted: (previous state, form data) => new state
+async function subscribeAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const email = String(formData.get("email") ?? "").trim();
+  if (!email.includes("@")) return { ok: false, message: "Enter a valid email" };
+
+  const res = await fetch("/api/subscribe", { method: "POST", body: formData });
+  if (!res.ok) return { ok: false, message: "Server error, try again" };
+  return { ok: true, message: `Subscribed ${email}` };
+}
+
+export function SubscribeForm() {
+  const [state, formAction, isPending] = useActionState(subscribeAction, { ok: false, message: "" });
+
+  return (
+    <form action={formAction}>
+      <input name="email" type="email" placeholder="you@example.com" required />
+      <button disabled={isPending}>{isPending ? "Subscribing..." : "Subscribe"}</button>
+      {state.message && <p role={state.ok ? "status" : "alert"}>{state.message}</p>}
+    </form>
+  );
+}
+```
+> [!IMPORTANT]
+> `useActionState` and function values for the `action` prop on `<form>` are stable in React 19. On React 18 use controlled inputs or React Hook Form as in Example 1.
+
+**Why it matters:** no `useState` per field and no `preventDefault`, and the pending flag comes for free.
+
+### Practice
+1. In Example 1, why is `z.coerce.number()` used for age?
+   **Answer:** `<input type="number">` registered with React Hook Form still gives a string, so Zod converts it to a number before checking `int()` and `min(18)`.
+2. In Example 3, what is the purpose of `onSettled` calling `invalidateQueries`?
+   **Answer:** Whether the call succeeded or failed, it refetches from the server so the cache matches the real data (it fixes any difference between the guess and the truth).
+3. You have `const [items, setItems] = useState([...])` and `const [count, setCount] = useState(0)`. Remove `count` by deriving it.
+   **Answer:** Delete the `count` state and write `const count = items.length;` (or `useMemo` for an expensive calculation).
+<!-- examples:end -->

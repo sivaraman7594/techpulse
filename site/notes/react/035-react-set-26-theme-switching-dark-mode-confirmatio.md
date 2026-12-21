@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 26 - Theme Switching (Dark Mode), Confirmation Dialogs, Data Tables (Sorting & Filtering), Input…
+<!-- part: Sets 23–30 — UI Infrastructure, Browser APIs & PWA -->
+# React Interview Set 26 — Dark Mode, Confirm Dialogs, Data Tables & Masking
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -431,3 +431,312 @@ const Player = () => {
   );
 };
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note compares approaches in short snippets. These examples give complete, typed versions: a theme provider with a system option and no flash, a promise-based confirm dialog, a URL-driven sortable table, a phone mask and a fullscreen hook.
+
+### Example 1 — Theme provider with "system" mode and no flash on load
+The note's quick example stores only light or dark. Here the user can also choose "system", the app follows OS changes, and an inline script sets the theme before React loads.
+```html
+<!-- index.html, inside the head, before any CSS or JS bundle -->
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem("theme") || "system";
+      var dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    } catch (e) {}
+  })();
+</script>
+```
+```css
+:root { --bg: #ffffff; --fg: #111111; color-scheme: light; }
+[data-theme="dark"] { --bg: #111111; --fg: #eeeeee; color-scheme: dark; }
+body { background: var(--bg); color: var(--fg); }
+```
+```tsx
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+
+type Theme = "light" | "dark" | "system";
+type Ctx = { theme: Theme; resolved: "light" | "dark"; setTheme: (t: Theme) => void };
+const ThemeContext = createContext<Ctx | null>(null);
+const query = "(prefers-color-scheme: dark)";
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const [theme, setThemeState] = useState<Theme>(
+    () => (localStorage.getItem("theme") as Theme | null) ?? "system"
+  );
+  const [systemDark, setSystemDark] = useState(() => matchMedia(query).matches);
+
+  useEffect(() => {
+    const mq = matchMedia(query);
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  const resolved = theme === "system" ? (systemDark ? "dark" : "light") : theme;
+
+  useEffect(() => { document.documentElement.dataset.theme = resolved; }, [resolved]);
+
+  const setTheme = useCallback((t: Theme) => {
+    localStorage.setItem("theme", t);
+    setThemeState(t);
+  }, []);
+
+  const value = useMemo(() => ({ theme, resolved, setTheme }), [theme, resolved, setTheme]);
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
+
+export function useTheme() {
+  const ctx = useContext(ThemeContext);
+  if (!ctx) throw new Error("useTheme must be used inside ThemeProvider");
+  return ctx;
+}
+```
+**Why it matters:** the inline script runs before the first paint, so a dark-mode user never sees a white flash. The provider then keeps React state in sync with the attribute.
+
+### Example 2 — A promise-based confirm dialog from a context provider
+The note's `useConfirm` keeps its state in the component that calls it, and a second call would leave the first promise waiting forever. A single provider avoids both problems and can be called from any component.
+```tsx
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+
+type Options = { title: string; message: string; confirmLabel?: string };
+type ConfirmFn = (options: Options) => Promise<boolean>;
+const ConfirmContext = createContext<ConfirmFn | null>(null);
+
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const [options, setOptions] = useState<Options | null>(null);
+  const resolveRef = useRef<((ok: boolean) => void) | null>(null);
+
+  const confirm = useCallback<ConfirmFn>((opts) => {
+    resolveRef.current?.(false);                      // settle any earlier dialog
+    setOptions(opts);
+    return new Promise<boolean>((resolve) => { resolveRef.current = resolve; });
+  }, []);
+
+  const close = (result: boolean) => {
+    resolveRef.current?.(result);
+    resolveRef.current = null;
+    setOptions(null);
+  };
+
+  return (
+    <ConfirmContext.Provider value={confirm}>
+      {children}
+      {options && (
+        <div role="alertdialog" aria-modal="true" aria-label={options.title} className="overlay">
+          <div className="content">
+            <h2>{options.title}</h2>
+            <p>{options.message}</p>
+            <button onClick={() => close(false)} autoFocus>Cancel</button>
+            <button onClick={() => close(true)}>{options.confirmLabel ?? "OK"}</button>
+          </div>
+        </div>
+      )}
+    </ConfirmContext.Provider>
+  );
+}
+
+export const useConfirm = () => {
+  const ctx = useContext(ConfirmContext);
+  if (!ctx) throw new Error("useConfirm must be used inside ConfirmProvider");
+  return ctx;
+};
+
+// Usage - the logic reads top to bottom
+export function DeleteAccountButton({ deleteAccount }: { deleteAccount: () => Promise<void> }) {
+  const confirm = useConfirm();
+  const onClick = async () => {
+    const ok = await confirm({
+      title: "Delete account",
+      message: "This cannot be undone.",
+      confirmLabel: "Delete",
+    });
+    if (ok) await deleteAccount();
+  };
+  return <button onClick={onClick}>Delete account</button>;
+}
+```
+**Why it matters:** the Cancel button has focus first, so pressing Enter by accident does not destroy data. Every promise is always settled, so no `await` hangs.
+
+### Example 3 — A sortable, filterable table whose state lives in the URL
+The note's URL example always sorts with `localeCompare` (which fails for numbers) and has no direction. This version supports ascending/descending, numeric columns and a search box, and the link can be shared.
+```tsx
+import { useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
+
+type Row = { id: number; name: string; age: number };
+type SortKey = "name" | "age";
+
+export function PeopleTable({ data }: { data: Row[] }) {
+  const [params, setParams] = useSearchParams();
+
+  const rawSort = params.get("sort");
+  const sortKey: SortKey = rawSort === "age" ? "age" : "name";   // validate untrusted input
+  const dir = params.get("dir") === "desc" ? "desc" : "asc";
+  const q = params.get("q") ?? "";
+
+  const rows = useMemo(() => {
+    const sign = dir === "asc" ? 1 : -1;
+    return data
+      .filter((r) => r.name.toLowerCase().includes(q.toLowerCase()))
+      .sort((a, b) => {
+        const x = a[sortKey], y = b[sortKey];
+        const cmp = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
+        return cmp * sign;
+      });
+  }, [data, sortKey, dir, q]);
+
+  const toggle = (key: SortKey) =>
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("sort", key);
+      next.set("dir", sortKey === key && dir === "asc" ? "desc" : "asc");
+      return next;                                               // keeps the q parameter
+    });
+
+  const aria = (key: SortKey) =>
+    sortKey === key ? (dir === "asc" ? "ascending" : "descending") : "none";
+
+  return (
+    <>
+      <input
+        placeholder="Search name"
+        value={q}
+        onChange={(e) => setParams((p) => { const n = new URLSearchParams(p); n.set("q", e.target.value); return n; })}
+      />
+      <table>
+        <thead>
+          <tr>
+            <th aria-sort={aria("name")}><button onClick={() => toggle("name")}>Name</button></th>
+            <th aria-sort={aria("age")}><button onClick={() => toggle("age")}>Age</button></th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => <tr key={r.id}><td>{r.name}</td><td>{r.age}</td></tr>)}
+        </tbody>
+      </table>
+    </>
+  );
+}
+```
+```text
+URL /people?sort=age&dir=desc&q=an
+Rows: Anna (41), Ian (35), Dan (22)    (names containing "an", oldest first)
+```
+**Why it matters:** refreshing the page or sending the link keeps the same view. Sorting numbers with `x - y` avoids "10 comes before 9" text ordering.
+
+### Example 4 — Phone input: format for display, keep digits as the value
+The note's moderate version stores the formatted text, so the form submits `(123) 456-7890`. A better pattern is to store only digits and format when rendering.
+```tsx
+import { useState } from "react";
+
+export function formatPhone(digits: string): string {
+  const d = digits.replace(/\D/g, "").slice(0, 10);
+  if (d.length === 0) return "";
+  if (d.length <= 3) return `(${d}`;
+  if (d.length <= 6) return `(${d.slice(0, 3)}) ${d.slice(3)}`;
+  return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+}
+
+export function PhoneInput({ onValue }: { onValue: (digits: string) => void }) {
+  const [digits, setDigits] = useState("");
+
+  return (
+    <input
+      type="tel"
+      inputMode="numeric"
+      autoComplete="tel-national"
+      placeholder="(123) 456-7890"
+      value={formatPhone(digits)}
+      onChange={(e) => {
+        const next = e.target.value.replace(/\D/g, "").slice(0, 10);
+        setDigits(next);
+        onValue(next);                 // the form gets "1234567890"
+      }}
+    />
+  );
+}
+```
+```text
+Typed digits   Displayed        Value sent
+12             (12              12
+1234           (123) 4          1234
+1234567890     (123) 456-7890   1234567890
+```
+For correct caret handling when editing in the middle of the text, let a library do it. `react-input-mask` relies on `findDOMNode`, which was removed in React 19, so `react-imask` is a safer choice today:
+```tsx
+import { IMaskInput } from "react-imask";
+
+export function PhoneMasked({ onValue }: { onValue: (digits: string) => void }) {
+  return (
+    <IMaskInput
+      mask="(000) 000-0000"
+      unmask                              // onAccept receives only the digits
+      type="tel"
+      placeholder="(123) 456-7890"
+      onAccept={(value: string) => onValue(value)}
+    />
+  );
+}
+```
+**Why it matters:** the display format and the stored value are different things. Submitting clean digits makes validation and the API simpler.
+
+### Example 5 — A typed `useFullscreen` hook with error handling
+The note's hook returns an untyped array and ignores a rejected request. The Fullscreen API returns promises that reject when the browser blocks the request.
+```tsx
+import { useCallback, useEffect, useRef, useState } from "react";
+
+export function useFullscreen<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(document.fullscreenElement === ref.current);
+    document.addEventListener("fullscreenchange", onChange);   // also fires on Esc
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  const toggle = useCallback(async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await ref.current?.requestFullscreen();
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Fullscreen is not available.");
+    }
+  }, []);
+
+  return { ref, isFullscreen, toggle, error, supported: document.fullscreenEnabled };
+}
+
+export function Dashboard() {
+  const { ref, isFullscreen, toggle, error, supported } = useFullscreen<HTMLDivElement>();
+  return (
+    <div ref={ref} style={{ background: "var(--bg)" }}>
+      <h1>Sales dashboard</h1>
+      {supported && (
+        <button onClick={toggle}>{isFullscreen ? "Exit fullscreen" : "Fullscreen"}</button>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+```
+> [!TIP]
+> The element needs its own background color. In fullscreen, the browser shows a black backdrop behind elements with a transparent background.
+
+**Why it matters:** the `fullscreenchange` listener keeps the button label correct when the user presses Esc, and `supported` hides the button where the API does not exist (for example, non-video elements on iPhone Safari).
+
+### Practice
+1. In Example 1, what does `resolved` return when `theme` is `"system"` and the OS is in dark mode?
+   **Answer:** `"dark"`. `theme` stays `"system"` (so the preference is saved as system), but `resolved` is the actual theme applied to the page.
+2. Make the confirm dialog in Example 2 close (as "cancel") when the user presses Escape.
+   **Answer:** Add `onKeyDown={(e) => e.key === "Escape" && close(false)}` to the dialog container (and give it `tabIndex={-1}` with focus), or listen to `keydown` on `document` in an effect while `options` is set.
+3. In Example 3, why copy `prev` into a new `URLSearchParams` instead of calling `setParams({ sort: key })`?
+   **Answer:** Passing a plain object replaces all existing parameters, so the `q` search term would be lost on every sort click. Copying `prev` keeps the other parameters.
+<!-- examples:end -->

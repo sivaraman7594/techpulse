@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Complete Azure Guide for .NET Core Developers (Deepseek)
+<!-- part: Azure for .NET Core Applications -->
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 > From your notes · Deepseek · updated 13 Aug 2026
 
 <!-- visual:start -->
@@ -222,21 +222,21 @@ app.Run();
 Role Assignments for Managed Identity:
 
 ```bash
-# Assign RBAC roles to allow managed identity access to resources
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 
-# Grant Storage Blob Data Contributor to read/write blobs
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 az role assignment create \
     --assignee <managed-identity-client-id> \
     --role "Storage Blob Data Contributor" \
     --scope /subscriptions/<subscription-id>/resourceGroups/<rg>/providers/Microsoft.Storage/storageAccounts/<storage-account>
 
-# Grant Service Bus Data Sender to send messages
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 az role assignment create \
     --assignee <managed-identity-client-id> \
     --role "Azure Service Bus Data Sender" \
     --scope /subscriptions/<subscription-id>/resourceGroups/<rg>/providers/Microsoft.ServiceBus/namespaces/<namespace>
 
-# Grant Key Vault Secrets User to read secrets
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 az role assignment create \
     --assignee <managed-identity-client-id> \
     --role "Key Vault Secrets User" \
@@ -420,27 +420,27 @@ app.Run();
 Deployment Slot Strategy:
 
 ```bash
-# Create a staging slot
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 az webapp deployment slot create \
     --name myapp \
     --resource-group my-rg \
     --slot staging
 
-# Deploy to staging slot
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 az webapp deployment source config-zip \
     --name myapp \
     --resource-group my-rg \
     --slot staging \
     --src myapp.zip
 
-# Swap staging to production
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 az webapp deployment slot swap \
     --name myapp \
     --resource-group my-rg \
     --slot staging \
     --target-slot production
 
-# Swap with preview (slow swap for testing)
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 az webapp deployment slot swap \
     --name myapp \
     --resource-group my-rg \
@@ -494,30 +494,30 @@ Dapr Components Distributed Application Runtime State management, pub/sub, servi
 Dockerfile for .NET 8:
 
 ```dockerfile
-# Build stage
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src
 
-# Copy csproj and restore dependencies
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 COPY ["MyApp/MyApp.csproj", "MyApp/"]
 RUN dotnet restore "MyApp/MyApp.csproj"
 
-# Copy everything else and build
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 COPY . .
 WORKDIR "/src/MyApp"
 RUN dotnet build "MyApp.csproj" -c Release -o /app/build
 
-# Publish stage
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 FROM build AS publish
 RUN dotnet publish "MyApp.csproj" -c Release -o /app/publish
 
-# Runtime stage
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
 WORKDIR /app
 EXPOSE 8080
 EXPOSE 8081
 
-# Copy published application
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 COPY --from=publish /app/publish .
 ENTRYPOINT ["dotnet", "MyApp.dll"]
 ```
@@ -626,7 +626,7 @@ Dapr (Distributed Application Runtime) provides building blocks for microservice
 Dapr Components Configuration:
 
 ```yaml
-# dapr/components/statestore.yaml
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 apiVersion: dapr.io/v1alpha1
 kind: Component
 metadata:
@@ -645,7 +645,7 @@ spec:
   - name: containerName
     value: my-state-container
 ---
-# dapr/components/pubsub.yaml
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 apiVersion: dapr.io/v1alpha1
 kind: Component
 metadata:
@@ -2588,7 +2588,7 @@ output serviceBusConnectionString string = serviceBusNamespace.properties.servic
 16.1 Build and Deployment Pipeline
 
 ```yaml
-# .github/workflows/main.yml
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 name: Build and Deploy to Azure
 
 on:
@@ -2727,7 +2727,7 @@ jobs:
 16.2 Azure DevOps Pipeline
 
 ```yaml
-# azure-pipelines.yml
+# Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)
 trigger:
   branches:
     include:
@@ -3266,3 +3266,241 @@ Key Takeaways
     · Use dead-letter queues for failed messages
 
 This architecture provides a scalable, resilient, and observable .NET application on Azure with proper security, monitoring, and deployment practices.
+
+<!-- examples:start -->
+## More examples & practice
+
+This guide lists Entra ID flows and managed identity in tables, then shows many service samples. These examples add what the tables only name: the daemon and device-code flows, checking scopes versus app roles in an API, FIFO ordering with Service Bus sessions, identity and Key Vault access in Bicep, and slot-sticky settings.
+
+### Example 1 — Client credentials (daemon) and device code with MSAL
+The flow table mentions `ConfidentialClientApplication` and `AcquireTokenWithDeviceCode` but shows no code. A nightly job has no user, so it uses client credentials. A CLI tool on a server without a browser uses device code.
+```csharp
+// dotnet add package Microsoft.Identity.Client
+using Microsoft.Identity.Client;
+using System.Security.Cryptography.X509Certificates;
+
+// 1. Daemon / background job: no user, app permissions (roles)
+var cert = new X509Certificate2("daemon.pfx", Environment.GetEnvironmentVariable("PFX_PASSWORD"));
+
+IConfidentialClientApplication daemon = ConfidentialClientApplicationBuilder
+    .Create("11111111-aaaa-bbbb-cccc-222222222222")           // client id
+    .WithAuthority(AzureCloudInstance.AzurePublic, "<tenant-id>")
+    .WithCertificate(cert)                                     // better than a client secret
+    .Build();
+
+// ".default" means: all application permissions granted to this app for that API
+var result = await daemon
+    .AcquireTokenForClient(new[] { "api://orders-api/.default" })
+    .ExecuteAsync();
+
+using var http = new HttpClient();
+http.DefaultRequestHeaders.Authorization = new("Bearer", result.AccessToken);
+Console.WriteLine(await http.GetStringAsync("https://orders.contoso.com/api/orders"));
+
+// 2. CLI on a headless machine: the user signs in on another device
+IPublicClientApplication cli = PublicClientApplicationBuilder
+    .Create("33333333-aaaa-bbbb-cccc-444444444444")
+    .WithAuthority(AzureCloudInstance.AzurePublic, "<tenant-id>")
+    .Build();
+
+var userResult = await cli
+    .AcquireTokenWithDeviceCode(new[] { "api://orders-api/Orders.Read" }, code =>
+    {
+        Console.WriteLine(code.Message);   // tells the user where to go and what code to type
+        return Task.CompletedTask;
+    })
+    .ExecuteAsync();
+```
+```text
+To sign in, use a web browser to open the page https://microsoft.com/devicelogin
+and enter the code H7KQ2XJ9F to authenticate.
+```
+`AcquireTokenForClient` caches tokens inside the MSAL application object, so keep **one** instance for the life of the process and call it each time. It returns the cached token until it is close to expiry.
+
+**Why it matters:** the daemon token has a `roles` claim (application permission) and no user. The device-code token has an `scp` claim (delegated permission) and a user. Example 2 shows how an API tells them apart.
+
+### Example 2 — Delegated scopes versus application roles in the API
+**Problem:** the Orders API is called both by users (through a web app) and by a nightly job. Users should get the `Orders.Read` scope; the job gets the `Orders.Read.All` app role. One policy should accept either.
+```csharp
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddMicrosoftIdentityWebApi(builder.Configuration.GetSection("AzureAd"));
+
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("OrdersRead", policy => policy.RequireAssertion(ctx =>
+    {
+        // Delegated: a user is present and the "scp" claim holds space-separated scopes
+        var scopes = ctx.User.FindFirst("scp")?.Value?.Split(' ') ?? [];
+        var delegated = scopes.Contains("Orders.Read");
+
+        // Application: no user; permissions arrive as app roles in the "roles" claim
+        var application = ctx.User.IsInRole("Orders.Read.All");
+
+        return delegated || application;
+    }));
+});
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGet("/api/orders", () => new[] { new { Id = 1, Total = 59.90m } })
+   .RequireAuthorization("OrdersRead");
+
+app.Run();
+```
+| Caller | Token claims | Result |
+| --- | --- | --- |
+| User via web app | `scp: Orders.Read` | 200 OK |
+| Nightly job | `roles: Orders.Read.All` | 200 OK |
+| User with another scope | `scp: Profile.Read` | 403 Forbidden |
+| No token | none | 401 Unauthorized |
+
+**Why it matters:** 401 means "who are you?" and 403 means "I know you, but you may not". Checking only that a token is valid, without scope or role, lets any app in your tenant call the API.
+
+> [!IMPORTANT]
+> App roles are defined in the API's app registration manifest, and an admin must grant consent for the daemon's application permission. Without consent the daemon's token simply has no `roles` claim.
+
+### Example 3 — Ordered processing with Service Bus sessions
+**Problem:** a customer's "OrderPlaced", "OrderPaid", "OrderShipped" messages are processed in parallel by several consumers, so "Shipped" is sometimes handled before "Paid". Sessions give FIFO order per session id, while different customers still run in parallel.
+```bash
+# The queue must be created with sessions enabled; this cannot be turned on later
+az servicebus queue create -g rg-demo --namespace-name mynamespace \
+  --name orders-queue --enable-session true
+```
+```csharp
+await using var client = new ServiceBusClient("mynamespace.servicebus.windows.net", new DefaultAzureCredential());
+
+// Producer: SessionId is the ordering key (here, the customer)
+var sender = client.CreateSender("orders-queue");
+foreach (var step in new[] { "OrderPlaced", "OrderPaid", "OrderShipped" })
+{
+    await sender.SendMessageAsync(new ServiceBusMessage(step) { SessionId = "customer-42" });
+}
+
+// Consumer: each session is handled by one consumer at a time, in order
+var processor = client.CreateSessionProcessor("orders-queue", new ServiceBusSessionProcessorOptions
+{
+    MaxConcurrentSessions = 8,          // 8 different customers in parallel
+    MaxConcurrentCallsPerSession = 1    // one message at a time inside a customer
+});
+
+processor.ProcessMessageAsync += async args =>
+{
+    Console.WriteLine($"{args.SessionId}: {args.Message.Body}");
+    await args.CompleteMessageAsync(args.Message);
+};
+processor.ProcessErrorAsync += args =>
+{
+    Console.WriteLine(args.Exception.Message);
+    return Task.CompletedTask;
+};
+
+await processor.StartProcessingAsync();
+```
+```text
+customer-42: OrderPlaced
+customer-42: OrderPaid
+customer-42: OrderShipped
+```
+**Why it matters:** ordering is guaranteed only within a session. Every message sent to a session-enabled queue must have a `SessionId`, or the send is rejected.
+
+### Example 4 — Managed identity, Key Vault access and Key Vault references in Bicep
+The note shows `az role assignment create` and C# code, but a repeatable setup belongs in Infrastructure as Code. This Bicep gives the web app an identity, lets it read secrets, and makes a setting read a Key Vault secret without any code.
+```bicep
+param location string = resourceGroup().location
+param appName string
+param planId string
+param keyVaultName string
+
+// The vault must have enableRbacAuthorization: true
+resource kv 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
+  name: keyVaultName
+}
+
+resource web 'Microsoft.Web/sites@2023-01-01' = {
+  name: appName
+  location: location
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    serverFarmId: planId
+    httpsOnly: true
+    siteConfig: {
+      linuxFxVersion: 'DOTNETCORE|8.0'
+      minTlsVersion: '1.2'
+      appSettings: [
+        {
+          // App Service resolves this at runtime using the app's identity
+          name: 'ConnectionStrings__Default'
+          value: '@Microsoft.KeyVault(VaultName=${keyVaultName};SecretName=SqlConn)'
+        }
+      ]
+    }
+  }
+}
+
+// Built-in role "Key Vault Secrets User"
+var kvSecretsUser = '4633458b-17de-408a-b874-0445c86b69e6'
+
+resource kvAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(kv.id, web.id, kvSecretsUser)
+  scope: kv
+  properties: {
+    principalId: web.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', kvSecretsUser)
+  }
+}
+```
+```bash
+az deployment group create -g rg-demo --template-file web.bicep \
+  --parameters appName=my-dotnet-app-123 planId=<plan-resource-id> keyVaultName=kv-demo
+```
+In the app, nothing changes:
+```csharp
+var conn = builder.Configuration.GetConnectionString("Default");   // the real secret value
+```
+**Why it matters:** the secret is in Key Vault only, access is a named role on one vault, and the whole setup can be recreated for another environment by changing the parameters.
+
+### Example 5 — Slot-sticky settings and a swap with preview
+The note says settings with "slot" in the name are sticky. That is not how it works: stickiness is a flag you set on the setting. Without it, a setting travels with the code during a swap and staging can end up pointing at the production payment gateway.
+```bash
+# Production values, marked sticky so they stay on the production slot
+az webapp config appsettings set -g rg-demo -n myapp \
+  --slot-settings "Payment__Mode=Live" "ASPNETCORE_ENVIRONMENT=Production"
+
+# Staging values, sticky to the staging slot
+az webapp config appsettings set -g rg-demo -n myapp --slot staging \
+  --slot-settings "Payment__Mode=Sandbox" "ASPNETCORE_ENVIRONMENT=Staging"
+
+# Phase 1: apply production's sticky settings to staging and let it warm up
+az webapp deployment slot swap -g rg-demo -n myapp \
+  --slot staging --target-slot production --action preview
+
+# ... run smoke tests against the staging URL, which now uses production settings ...
+
+# Phase 2: complete the swap (or use --action reset to cancel)
+az webapp deployment slot swap -g rg-demo -n myapp \
+  --slot staging --target-slot production --action swap
+```
+```csharp
+// The same code reads the right value in each slot, with no WEBSITE_SLOT_NAME branching
+var mode = builder.Configuration["Payment:Mode"];
+app.MapGet("/payment-mode", () => mode);
+```
+| After the swap | Code version | Payment__Mode |
+| --- | --- | --- |
+| production slot | new build | Live |
+| staging slot | previous build | Sandbox |
+
+**Why it matters:** the code moves between slots, but sticky settings do not, so the new build immediately runs with production values. The preview phase lets you test it with those real settings before any user sees it.
+
+### Practice
+1. Which flow does an Azure Function with a timer trigger use to call a protected API as itself, and what does the token contain instead of `scp`?
+   **Answer:** client credentials (or, better, managed identity with `DefaultAzureCredential`). The token carries a `roles` claim (application permissions) and no user.
+2. Why is `MaxConcurrentCallsPerSession = 1` needed for strict ordering in Example 3?
+   **Answer:** with more than one concurrent call per session, two messages of the same customer could be handled at the same time, so order is no longer guaranteed.
+3. Give the CLI command that marks `Payment__Mode=Live` as sticky to the production slot.
+   **Answer:** `az webapp config appsettings set -g rg-demo -n myapp --slot-settings "Payment__Mode=Live"`
+<!-- examples:end -->

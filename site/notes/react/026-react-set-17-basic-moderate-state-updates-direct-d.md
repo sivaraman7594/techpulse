@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 17 - basic & moderate --- State Updates: Direct Dependency vs. Functional Updates, Conditional Re…
+<!-- part: Sets 17–22 — Everyday Patterns, Basic to Advanced -->
+# React Interview Set 17 — Functional Updates, Early Returns & Spread Props
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -316,3 +316,181 @@ const Button = ({ children, variant, ...rest }) => {
 </Button>
 ```
 **Why it simplifies:** It creates "Transparent Wrappers". Your custom components behave exactly like native HTML elements, accepting standard attributes (`id`, `autoFocus`, `aria-label`) without you having to write code for each one.
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples show the stale closure in a timer, what the `0 &&` trap really renders, why a curried handler is not a performance fix (and what is), the "rendered fewer hooks" mistake with early returns, and a typed transparent button.
+
+### Example 1 — A stale closure inside setInterval
+The quick example shows two updates in one click. The more painful version of the same bug happens in timers, where the callback keeps the value from the first render.
+```tsx
+import { useEffect, useState } from "react";
+
+// BUG: the interval callback always sees count = 0
+function BrokenCounter() {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setCount(count + 1), 1000);   // count is captured as 0
+    return () => clearInterval(id);
+  }, []);                                                       // effect runs once
+  return <p>{count}</p>;
+}
+
+// FIX: a functional update reads the latest state, so no dependency is needed
+function Counter() {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setCount(c => c + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <p>{count}</p>;
+}
+```
+```text
+BrokenCounter: 0, 1, 1, 1, 1 ...   (always sets 0 + 1)
+Counter:       0, 1, 2, 3, 4 ...
+```
+The same fix applies to objects and arrays when several updates are queued together:
+```tsx
+const [todos, setTodos] = useState<string[]>([]);
+const addTwo = () => {
+  setTodos(prev => [...prev, "A"]);
+  setTodos(prev => [...prev, "B"]);     // sees the list that already contains "A"
+};
+```
+**Why it matters:** with a functional update the effect has no dependency on `count`, so the interval is not recreated every second.
+
+### Example 2 — What `&&` renders for 0, NaN and empty strings
+React skips `false`, `null`, `undefined` and `true`, but it prints `0` and `NaN`. An empty string prints nothing visible, which can hide the problem.
+```tsx
+function Inbox({ messages }: { messages: string[] }) {
+  return (
+    <div>
+      {messages.length && <ul>{messages.map(m => <li key={m}>{m}</li>)}</ul>}
+    </div>
+  );
+}
+
+// <Inbox messages={[]} />   renders:  <div>0</div>
+```
+Three correct versions:
+```tsx
+// 1. compare explicitly (best)
+{messages.length > 0 && <MessageList items={messages} />}
+
+// 2. ternary with a real else branch
+{messages.length > 0 ? <MessageList items={messages} /> : <EmptyState />}
+
+// 3. convert to boolean
+{Boolean(messages.length) && <MessageList items={messages} />}
+```
+```text
+messages = []        -> bug version shows "0"; fixed versions show nothing (or EmptyState)
+messages = ["Hi"]    -> all versions show the list
+```
+**Why it matters:** a ternary also gives you a natural place for the empty state, which `&&` does not.
+
+### Example 3 — Curried handlers do not stop re-renders; memo plus stable callbacks do
+The note says a curried handler is "slightly better if memoized", but `handleDelete(item.id)` still creates a new function on every render. What really helps is a memoized item with a stable callback.
+```tsx
+import { memo, useCallback, useState } from "react";
+
+interface Todo { id: number; title: string }
+
+const TodoRow = memo(function TodoRow({ todo, onDelete }: { todo: Todo; onDelete: (id: number) => void }) {
+  console.log("render row", todo.id);
+  return (
+    <li>
+      {todo.title}
+      <button onClick={() => onDelete(todo.id)}>Delete</button>   {/* cheap: only created in a child that re-renders rarely */}
+    </li>
+  );
+});
+
+export function TodoList({ initial }: { initial: Todo[] }) {
+  const [todos, setTodos] = useState(initial);
+  const [filter, setFilter] = useState("");
+
+  const handleDelete = useCallback((id: number) => {
+    setTodos(prev => prev.filter(t => t.id !== id));   // functional update, so no dependency on todos
+  }, []);
+
+  return (
+    <>
+      <input value={filter} onChange={e => setFilter(e.target.value)} />
+      <ul>
+        {todos.map(t => <TodoRow key={t.id} todo={t} onDelete={handleDelete} />)}
+      </ul>
+    </>
+  );
+}
+```
+```text
+type in the filter box   -> TodoList re-renders, no "render row" logs (props did not change)
+delete todo 2            -> only the list changes; rows 1 and 3 are skipped by memo
+```
+**Why it matters:** the child gets the same `onDelete` function every time, and the id is passed by the child itself, so no curry is needed.
+
+### Example 4 — Early returns must come after all hooks
+Guard clauses make the happy path flat, but a `return` placed before a hook changes the number of hooks between renders and React throws.
+```tsx
+import { useMemo } from "react";
+
+interface Props { user: { name: string; tags: string[] } | null; loading: boolean }
+
+// BUG: useMemo is skipped while loading, so React sees fewer hooks on that render
+function ProfileBroken({ user, loading }: Props) {
+  if (loading) return <p>Loading...</p>;
+  const label = useMemo(() => user?.tags.join(", "), [user]);   // hook after a conditional return
+  return <p>{user?.name}: {label}</p>;
+}
+
+// FIX: call every hook first, then return early
+function Profile({ user, loading }: Props) {
+  const label = useMemo(() => user?.tags.join(", ") ?? "", [user]);
+
+  if (loading) return <p>Loading...</p>;
+  if (!user) return <p>No user found.</p>;
+
+  return <p>{user.name}: {label}</p>;
+}
+```
+```text
+ProfileBroken after loading finishes:
+Error: Rendered more hooks than during the previous render.
+```
+**Why it matters:** the rule is simple: hooks at the top, guards below them.
+
+### Example 5 — A transparent button with typed rest props
+Spreading `...rest` is only safe when TypeScript knows which props are valid. `ComponentPropsWithoutRef<"button">` gives the component every native button prop.
+```tsx
+import type { ComponentPropsWithoutRef } from "react";
+
+type ButtonProps = ComponentPropsWithoutRef<"button"> & {
+  variant?: "primary" | "danger";
+};
+
+export function Button({ variant = "primary", className, type = "button", ...rest }: ButtonProps) {
+  // type defaults to "button" so it does not submit forms by accident
+  // {...rest} comes last, but className is merged before it so it is not overwritten
+  return <button type={type} className={`btn btn-${variant} ${className ?? ""}`.trim()} {...rest} />;
+}
+
+// <Button variant="danger" onClick={remove} aria-label="Delete item" data-testid="del">Delete</Button>
+// <Button colour="red">     -> TypeScript error: "colour" does not exist
+```
+```text
+<button type="button" class="btn btn-danger" aria-label="Delete item" data-testid="del">Delete</button>
+```
+> [!WARNING]
+> If `{...rest}` is placed after `className=...` in the JSX, a `className` inside `rest` would replace your merged class. Pull `className` out of the props first, as above.
+
+**Why it matters:** wrapper components stay in sync with native HTML attributes automatically, and the compiler still catches typos.
+
+### Practice
+1. Predict the output after one click: `setCount(count + 1); setCount(c => c + 1); setCount(count + 1);` with `count` starting at 0.
+   **Answer:** `1`. The queue is: set to 1, then update 1 to 2, then set to 1 (it uses the old `count`, which is 0). The last update wins, so the result is 1.
+2. Rewrite `{cart.total && <Total value={cart.total} />}` so that a total of 0 shows "Free".
+   **Answer:** `{cart.total > 0 ? <Total value={cart.total} /> : <span>Free</span>}`
+<!-- examples:end -->

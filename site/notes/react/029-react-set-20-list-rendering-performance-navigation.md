@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 20 - List Rendering & Performance, Navigation & Routing, Network Layer Architecture, Error Handli…
+<!-- part: Sets 17–22 — Everyday Patterns, Basic to Advanced -->
+# React Interview Set 20 — Lists, Routing, Network Layer & Error Handling
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -391,3 +391,246 @@ const Timer = () => {
   return <div>{seconds}</div>;
 };
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The quick example shows `React.memo` and a cleanup function. These examples add the memo pitfall with callbacks, route guards with the React Router data API, a fetch wrapper with timeout and retry, error boundaries with `react-error-boundary`, and a subscription hook that survives StrictMode.
+
+### Example 1 — React.memo is defeated by an inline callback
+Wrapping `UserItem` in `memo` does nothing if the parent passes a new function on every render. A counter in the parent makes the problem visible.
+```tsx
+import { memo, useCallback, useState } from "react";
+
+interface User { id: number; name: string }
+
+const UserItem = memo(function UserItem(
+  { user, selected, onSelect }: { user: User; selected: boolean; onSelect: (id: number) => void },
+) {
+  console.log("render", user.name);
+  return (
+    <li style={{ color: selected ? "red" : "black" }} onClick={() => onSelect(user.id)}>
+      {user.name}
+    </li>
+  );
+});
+
+export function UserList({ users }: { users: User[] }) {
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [ticks, setTicks] = useState(0);                    // unrelated state, for example a timer
+
+  // useCallback keeps the same function between renders
+  const handleSelect = useCallback((id: number) => setSelectedId(id), []);
+
+  return (
+    <>
+      <button onClick={() => setTicks(t => t + 1)}>Tick {ticks}</button>
+      <ul>
+        {users.map(u => (
+          <UserItem key={u.id} user={u} selected={u.id === selectedId} onSelect={handleSelect} />
+        ))}
+      </ul>
+    </>
+  );
+}
+```
+```text
+With useCallback, 100 users:
+  click Tick            -> 0 "render" logs
+  select user 7         -> 2 logs (the previously selected row and row 7)
+With onSelect={id => setSelectedId(id)} inline:
+  click Tick            -> 100 logs (memo is useless)
+```
+**Why it matters:** `memo`, `useCallback` and stable keys work as a team. If one is missing, the others save nothing. (React Compiler can add much of this automatically.)
+
+### Example 2 — Route guards with loaders and lazy routes (React Router data API)
+A `ProtectedRoute` wrapper works, but loaders can redirect before the page renders, and `lazy` splits the code per route.
+```tsx
+import { createBrowserRouter, redirect, RouterProvider, type LoaderFunctionArgs } from "react-router-dom";
+import { isLoggedIn } from "./auth";
+
+function requireAuth({ request }: LoaderFunctionArgs) {
+  if (!isLoggedIn()) {
+    const from = new URL(request.url).pathname;
+    throw redirect(`/login?from=${encodeURIComponent(from)}`);
+  }
+  return null;
+}
+
+const router = createBrowserRouter([
+  { path: "/", Component: HomePage },
+  { path: "/login", Component: LoginPage },
+  {
+    path: "/dashboard",
+    loader: requireAuth,                                     // runs before the page renders
+    lazy: async () => {
+      const { DashboardPage } = await import("./DashboardPage");   // separate JS chunk
+      return { Component: DashboardPage };
+    },
+  },
+]);
+
+export function App() {
+  return <RouterProvider router={router} />;
+}
+```
+```text
+Anonymous user opens /dashboard   -> redirected to /login?from=%2Fdashboard (dashboard chunk is not even downloaded)
+After login, navigate(from)       -> user lands on /dashboard
+```
+> [!WARNING]
+> A client-side guard only improves the user experience. The API must check the token on every request, because anyone can change JavaScript in their own browser.
+
+**Why it matters:** the check runs once per navigation, not after the protected page already started rendering.
+
+### Example 3 — A fetch wrapper with timeout and retry for GET
+The note's interceptor reads `err.response.status`, which crashes on network errors. With plain `fetch` you can build the same safety into one function.
+```ts
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+export async function api<T>(path: string, init: RequestInit = {}, retries = 2): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(`/api${path}`, {
+        ...init,
+        headers,
+        signal: init.signal ?? AbortSignal.timeout(8000),     // give up after 8 seconds
+      });
+      if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
+      return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+    } catch (e) {
+      const aborted = e instanceof DOMException && e.name === "AbortError";   // user cancelled
+      const serverFault = !(e instanceof ApiError) || e.status >= 500;        // network or 5xx
+      const canRetry = method === "GET" && attempt < retries && serverFault && !aborted;
+      if (!canRetry) throw e;
+      await sleep(300 * 2 ** attempt);                         // 300 ms, 600 ms
+    }
+  }
+}
+
+// Usage
+try {
+  const user = await api<{ name: string }>("/users/1");
+} catch (e) {
+  if (e instanceof ApiError && e.status === 404) console.log("No such user");
+}
+```
+```text
+GET /api/users/1 -> 503, 503, 200   -> returns the user (2 retries used)
+POST /api/orders -> 503             -> throws at once (never retry a non-idempotent request blindly)
+GET /api/users/9 -> 404             -> throws ApiError at once (a retry cannot help)
+```
+**Why it matters:** retries only happen where they are safe, and failures arrive as a typed `ApiError`.
+
+### Example 4 — Error boundaries with react-error-boundary
+A class component works, but this library gives a reset button, reset keys and a hook for errors that boundaries cannot catch by themselves (event handlers and async code).
+```tsx
+import { ErrorBoundary, useErrorBoundary, type FallbackProps } from "react-error-boundary";
+import { useState } from "react";
+
+function Fallback({ error, resetErrorBoundary }: FallbackProps) {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    <div role="alert">
+      <p>Something went wrong: {message}</p>
+      <button onClick={resetErrorBoundary}>Try again</button>
+    </div>
+  );
+}
+
+function SaveButton() {
+  const { showBoundary } = useErrorBoundary();
+
+  async function save() {
+    try {
+      const res = await fetch("/api/save", { method: "POST" });
+      if (!res.ok) throw new Error(`Save failed (${res.status})`);
+    } catch (e) {
+      showBoundary(e);            // an async error is sent to the nearest boundary
+    }
+  }
+  return <button onClick={save}>Save</button>;
+}
+
+export function Page({ userId }: { userId: string }) {
+  return (
+    <ErrorBoundary
+      FallbackComponent={Fallback}
+      resetKeys={[userId]}                                  // a new user resets the error automatically
+      onError={(error, info) => console.error(error, info.componentStack)}   // send to Sentry here
+    >
+      <SaveButton />
+      <UserDetails id={userId} />
+    </ErrorBoundary>
+  );
+}
+```
+```text
+Render error inside UserDetails -> only this section shows "Something went wrong", the rest of the app stays alive
+User clicks "Try again"          -> the children render again
+```
+**Why it matters:** a plain `try/catch` in an event handler does not reach a boundary, so `showBoundary` closes that gap.
+
+### Example 5 — A subscription hook, and what StrictMode does to it
+In development, StrictMode mounts, unmounts and mounts every component again to expose missing cleanup. A correct subscribe/unsubscribe pair survives it.
+```tsx
+import { useSyncExternalStore } from "react";
+
+function subscribe(onChange: () => void) {
+  console.log("subscribe");
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    console.log("unsubscribe");
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+export function useOnlineStatus() {
+  return useSyncExternalStore(
+    subscribe,
+    () => navigator.onLine,     // client snapshot
+    () => true,                 // server snapshot
+  );
+}
+
+export function StatusBar() {
+  const online = useOnlineStatus();
+  return <p>{online ? "Online" : "Offline - changes will sync later"}</p>;
+}
+```
+```text
+Dev console on first mount (StrictMode):
+subscribe
+unsubscribe
+subscribe
+Production: subscribe (once)
+```
+**Why it matters:** if the cleanup were missing, you would see two active listeners after the first render. The double run is a test, not a bug.
+
+### Practice
+1. A memoized row still re-renders on every parent render. The prop `style={{ color: "red" }}` is passed. Why, and what is the fix?
+   **Answer:** the inline object is a new reference each time. Move it to a constant outside the component, or wrap it in `useMemo`.
+2. Write a `useTimer` hook that can be paused.
+   **Answer:**
+   ```tsx
+   function useTimer(running: boolean, ms = 1000) {
+     const [seconds, setSeconds] = useState(0);
+     useEffect(() => {
+       if (!running) return;
+       const id = setInterval(() => setSeconds(s => s + 1), ms);
+       return () => clearInterval(id);
+     }, [running, ms]);
+     return seconds;
+   }
+   ```
+<!-- examples:end -->

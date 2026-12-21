@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Azure Topics with Details
+<!-- part: Azure Fundamentals & Service Overviews -->
+# Azure Topics in Detail — Step-by-Step Procedures for Key Services
 > From your notes · Azure · updated 23 Jan 2026
 
 <!-- visual:start -->
@@ -39,7 +39,7 @@ az group create -n rg-demo -l eastus
 az keyvault create -n kv-demo-12345 -g rg-demo
 az keyvault secret set --vault-name kv-demo-12345 -n DbPassword --value "S3cret!"
 az keyvault secret show --vault-name kv-demo-12345 -n DbPassword --query value -o tsv
-# S3cret!
+# Azure Topics in Detail — Step-by-Step Procedures for Key Services
 ```
 
 > [!TIP]
@@ -390,3 +390,157 @@ Tools for building and CI/CD.
   - **Step-by-Step Procedure for Integrating with Azure** (General): 1. Install Visual Studio with Azure workload. 2. Sign in to Azure account in VS (Tools > Account Settings). 3. Use Cloud Explorer to manage resources. 4. Publish apps to Azure (right-click project > Publish > Azure target).
 
 This completes the guide with procedures. If you need more details or procedures for additional services, let me know!
+
+<!-- examples:start -->
+## More examples & practice
+
+The note gives portal click-paths. These examples do the same jobs with the Azure CLI and a little code, so the steps are repeatable and can be put in a script or a pipeline.
+
+### Example 1 — The Azure SQL Database procedure as CLI commands
+The note's 19 portal steps create a serverless General Purpose database with a firewall rule and the AdventureWorksLT sample. Here is the same thing in four commands.
+```bash
+RG=rg-sqldemo
+SERVER=mysqlserver-$RANDOM            # server names are globally unique
+MYIP=$(curl -s https://api.ipify.org)
+
+az group create -n $RG -l westeurope
+
+az sql server create -g $RG -n $SERVER -l westeurope \
+  --admin-user sqladmin --admin-password "$SQL_ADMIN_PASSWORD"
+
+az sql db create -g $RG -s $SERVER -n mySampleDatabase \
+  --edition GeneralPurpose --compute-model Serverless --family Gen5 \
+  --capacity 1 --auto-pause-delay 60 \
+  --sample-name AdventureWorksLT
+
+az sql server firewall-rule create -g $RG -s $SERVER -n my-client-ip \
+  --start-ip-address $MYIP --end-ip-address $MYIP
+```
+```text
+Server FQDN: mysqlserver-18342.database.windows.net
+Database:    mySampleDatabase  (GeneralPurpose, Serverless, auto-pause after 60 min)
+```
+> [!WARNING]
+> Read the password from an environment variable or Key Vault. Never type it into a script that is committed to Git.
+
+**Why it matters:** `--auto-pause-delay 60` is what makes serverless cheap for learning: compute stops after an hour of inactivity and you pay only for storage.
+
+### Example 2 — Cosmos DB: the account, database and container as code
+The note's portal steps end with database `cosmicworks`, container `employees`, partition key `department/name` and autoscale up to 1000 RU/s.
+```bash
+az cosmosdb create -g rg-cosmos -n cosmos-learn-4821 \
+  --locations regionName=westeurope failoverPriority=0 isZoneRedundant=False
+
+az cosmosdb sql database create -g rg-cosmos -a cosmos-learn-4821 -n cosmicworks
+
+az cosmosdb sql container create -g rg-cosmos -a cosmos-learn-4821 -d cosmicworks \
+  -n employees --partition-key-path "/department/name" --max-throughput 1000
+```
+Now add and read an item from C#:
+```csharp
+using Azure.Identity;
+using Microsoft.Azure.Cosmos;
+
+var client = new CosmosClient("https://cosmos-learn-4821.documents.azure.com:443/",
+                              new DefaultAzureCredential());
+var container = client.GetContainer("cosmicworks", "employees");
+
+var employee = new Employee("e-1", new Department("Engineering"), "Asha");
+await container.CreateItemAsync(employee, new PartitionKey("Engineering"));
+
+var read = await container.ReadItemAsync<Employee>("e-1", new PartitionKey("Engineering"));
+Console.WriteLine($"{read.Resource.Name} in {read.Resource.Department.Name}");
+
+public record Department(string Name);
+public record Employee(string id, Department Department, string Name);
+```
+```text
+Asha in Engineering
+```
+**Why it matters:** The partition key path `/department/name` points into a nested property. The value in `PartitionKey(...)` must be that property's value. Data-plane access with `DefaultAzureCredential` needs the Cosmos DB data-plane role to be assigned first.
+
+### Example 3 — Blob Storage: create a container, upload and download with a signed-in identity
+The portal steps create a private container and then upload and download a block blob.
+```bash
+ACCOUNT=stblobdemo4821
+
+az storage account create -g rg-demo -n $ACCOUNT -l westeurope --sku Standard_LRS
+
+# Container names must be lowercase; public access is off by default
+az storage container create --account-name $ACCOUNT -n documents --auth-mode login
+
+echo "hello azure" > hello.txt
+az storage blob upload --account-name $ACCOUNT -c documents -n hello.txt -f hello.txt --auth-mode login
+
+az storage blob list --account-name $ACCOUNT -c documents --auth-mode login \
+  --query "[].{Name:name, Size:properties.contentLength}" -o table
+
+az storage blob download --account-name $ACCOUNT -c documents -n hello.txt -f copy.txt --auth-mode login
+```
+```text
+Name       Size
+---------  ------
+hello.txt  12
+```
+**Why it matters:** `--auth-mode login` uses your Entra identity instead of the account key. You need the `Storage Blob Data Contributor` role on the account first, and being Owner is not enough.
+
+### Example 4 — Calling Azure OpenAI without storing an API key
+The note says to keep keys in Key Vault. Even better is to use no key: Entra ID issues a token and the OpenAI client sends it as the key.
+```python
+from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+from openai import OpenAI
+
+token_provider = get_bearer_token_provider(
+    DefaultAzureCredential(),
+    "https://cognitiveservices.azure.com/.default",
+)
+
+client = OpenAI(
+    base_url="https://YOUR-RESOURCE-NAME.openai.azure.com/openai/v1/",
+    api_key=token_provider,          # a callable that returns a fresh token
+)
+
+response = client.responses.create(
+    model="gpt-4.1-nano",            # your deployment name
+    input="Explain a resource group in one sentence.",
+)
+print(response.output_text)
+```
+```text
+A resource group is a container that holds related Azure resources so you can manage them together.
+```
+Install with `pip install --upgrade openai azure-identity`. Your user or managed identity needs the `Cognitive Services OpenAI User` role.
+
+**Why it matters:** Nothing sensitive is in the file, so it is safe to commit.
+
+### Example 5 — An AKS cluster that matches the portal's Dev/Test preset
+The portal steps choose Free tier, a user node pool called `nplinux` with a `D2s_v5` size. Here is a CLI version, and the first commands you run after it.
+```bash
+az aks create -g myResourceGroup -n myAKSCluster -l eastus2 \
+  --tier free \
+  --nodepool-name nplinux --node-count 1 --node-vm-size Standard_D2s_v5 \
+  --generate-ssh-keys
+
+az aks get-credentials -g myResourceGroup -n myAKSCluster
+kubectl get nodes
+```
+```text
+NAME                                STATUS   ROLES    AGE   VERSION
+aks-nplinux-12345678-vmss000000     Ready    <none>   3m    v1.29.x
+```
+Then run a test pod:
+```bash
+kubectl create deployment hello --image=mcr.microsoft.com/dotnet/samples:aspnetapp
+kubectl expose deployment hello --type=LoadBalancer --port=80 --target-port=8080
+kubectl get service hello --watch
+```
+**Why it matters:** A cluster bills for its nodes while it exists. Delete the resource group when you finish learning.
+
+### Practice
+1. How do you delete everything created in Example 1?
+   **Answer:** `az group delete -n rg-sqldemo --yes --no-wait`
+2. A teammate gets "AuthorizationPermissionMismatch" with `--auth-mode login` on Blob Storage although they are Owner. What is missing?
+   **Answer:** Owner is a control-plane role. Assign `Storage Blob Data Contributor` (or Reader for read-only).
+3. Why is the Cosmos partition key in Example 2 given twice, once at container creation and once in code?
+   **Answer:** The container fixes the path (`/department/name`). Each request must supply the value for that path (`"Engineering"`) so Cosmos knows which partition to use.
+<!-- examples:end -->

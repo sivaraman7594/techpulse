@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Complete Architecture Document (Qwen)
+<!-- part: Architecture Fundamentals & Patterns -->
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 > From your notes · System Design Interview · Qwen · updated 5 Aug 2026
 
 <!-- visual:start -->
@@ -64,7 +64,7 @@ This document is written as a practical blueprint you can use for real systems s
 
 ---
 
-# Table of Contents
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 1. [High-Level Vision](#1-high-level-vision)
 2. [Architecture Principles](#2-architecture-principles)
@@ -113,7 +113,7 @@ This document is written as a practical blueprint you can use for real systems s
 
 ---
 
-# 1. High-Level Vision
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 The goal is to design a system that is:
 
@@ -162,7 +162,7 @@ This reduces direct dependencies and improves scalability.
 
 ---
 
-# 2. Architecture Principles
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Use these principles as the foundation of your design.
 
@@ -295,7 +295,7 @@ Consumers must safely process the same message multiple times without side effec
 
 ---
 
-# 3. Reference Architecture Overview
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Below is a recommended high-level Azure architecture.
 
@@ -375,7 +375,7 @@ Below is a recommended high-level Azure architecture.
 
 ---
 
-# 4. Clean Architecture in .NET
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Clean Architecture divides an application into layers.
 
@@ -498,7 +498,7 @@ Examples:
 
 ---
 
-# 5. Microservices Architecture in .NET
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Microservices are independently deployable services organized around business capabilities.
 
@@ -623,7 +623,7 @@ A good microservice boundary usually matches a bounded context.
 
 ---
 
-# 6. Event-Driven Architecture
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Event-Driven Architecture means services communicate by producing and consuming events.
 
@@ -810,7 +810,7 @@ Use orchestration or saga pattern for complex long-running flows.
 
 ---
 
-# 7. Choosing Azure Services
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Azure provides several services that can be used together.
 
@@ -931,7 +931,7 @@ Use Event Grid when:
 
 ---
 
-# 8. Communication Patterns
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Microservices communicate in several ways.
 
@@ -1049,7 +1049,7 @@ Use for telemetry, logs, clickstream, IoT.
 
 ---
 
-# 9. Efficient Data Transfer
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Efficient communication is not only about speed. It is also about reducing unnecessary data, retries, failures, and coupling.
 
@@ -1253,7 +1253,7 @@ But avoid huge batches that cause lock contention or timeouts.
 
 ---
 
-# 10. Clean Architecture Project Structure in .NET
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 A recommended solution structure for one microservice:
 
@@ -1324,7 +1324,7 @@ For stronger decoupling, use schema registry or AsyncAPI instead of shared .NET 
 
 ---
 
-# 11. Domain Layer Design
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 The Domain layer contains business behavior.
 
@@ -1435,7 +1435,7 @@ They are converted to integration events at the boundary.
 
 ---
 
-# 12. Application Layer Design
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 The Application layer coordinates use cases.
 
@@ -1562,7 +1562,7 @@ Infrastructure implements them.
 
 ---
 
-# 13. Infrastructure Layer Design
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Infrastructure implements technical concerns.
 
@@ -1692,7 +1692,7 @@ public sealed class ServiceBusIntegrationEventPublisher : IIntegrationEventPubli
 
 ---
 
-# 14. API Layer Design
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Use ASP.NET Core Web API.
 
@@ -1808,7 +1808,7 @@ Do not expose stack traces to clients.
 
 ---
 
-# 15. Microservice Example: Order, Payment, Inventory, Notification
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Let’s design a complete business flow.
 
@@ -1912,7 +1912,7 @@ Important:
 
 ---
 
-# 16. Eventual Consistency and Data Integrity
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 In microservices, you cannot usually use one distributed transaction across services.
 
@@ -1988,7 +1988,7 @@ Else:
 
 ---
 
-# 17. Transactional Outbox Pattern
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 The Transactional Outbox pattern solves this problem:
 
@@ -2169,7 +2169,7 @@ Therefore consumers must be idempotent.
 
 ---
 
-# 18. Inbox Pattern and Idempotency
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 The Inbox pattern prevents duplicate processing.
 
@@ -2241,7 +2241,7 @@ IdempotencyKey = OrderId + EventType + OperationVersion
 
 ---
 
-# 19. Saga Pattern and Process Manager
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 For complex flows, use a saga or process manager.
 
@@ -2319,7 +2319,7 @@ Use saga when:
 
 ---
 
-# 20. Azure Service Bus Integration
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Azure Service Bus is the recommended messaging service for enterprise microservice communication.
 
@@ -2566,7 +2566,7 @@ DeadLetterCount > 0 for more than 5 minutes
 
 ---
 
-# 21. Azure Event Hubs Integration
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Use Event Hubs for high-scale streaming.
 
@@ -2633,7 +2633,7 @@ Checkpoint regularly but not too frequently.
 
 ---
 
-# 22. Azure Event Grid Integration
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Use Event Grid for event routing and Azure resource events.
 
@@ -2689,7 +2689,7 @@ Use this for debugging and replay.
 
 ---
 
-# 23. Azure SQL, PostgreSQL, Cosmos DB, and Redis
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 ## 23.1 Azure SQL Database
 
@@ -2827,7 +2827,7 @@ Important:
 
 ---
 
-# 24. Azure Key Vault and Configuration Management
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Never store secrets in:
 
@@ -2915,7 +2915,7 @@ Do not give excessive permissions.
 
 ---
 
-# 25. Azure App Configuration and Feature Flags
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Azure App Configuration centralizes settings.
 
@@ -2980,7 +2980,7 @@ But be careful:
 
 ---
 
-# 26. Identity and Security
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Security must be built into the architecture.
 
@@ -3107,7 +3107,7 @@ Apply:
 
 ---
 
-# 27. Networking and Private Connectivity
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Use private networking for production.
 
@@ -3175,7 +3175,7 @@ Use:
 
 ---
 
-# 28. Observability: Logging, Metrics, Tracing
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Production systems must be observable.
 
@@ -3336,7 +3336,7 @@ Health check failures
 
 ---
 
-# 29. Resilience, Retries, Timeouts, Circuit Breakers
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Distributed systems fail. Design for it.
 
@@ -3441,7 +3441,7 @@ Page still loads product details
 
 ---
 
-# 30. API Gateway and API Management
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Use an API gateway for external traffic.
 
@@ -3505,7 +3505,7 @@ Each BFF adapts APIs for a client type.
 
 ---
 
-# 31. Hosting Options: App Service, Container Apps, AKS, Functions
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 ## 31.1 Azure App Service
 
@@ -3586,7 +3586,7 @@ Event processors -> Azure Functions or Container Apps workers
 
 ---
 
-# 32. DevOps, CI/CD, Infrastructure as Code
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Use automated deployment.
 
@@ -3751,7 +3751,7 @@ Example expand/contract:
 
 ---
 
-# 33. Testing Strategy
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Use multiple testing levels.
 
@@ -3851,7 +3851,7 @@ Simulate:
 
 ---
 
-# 34. Performance and Scalability
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 ## 34.1 Scale independently
 
@@ -3983,7 +3983,7 @@ Heavy processing happens via events
 
 ---
 
-# 35. Messaging Best Practices
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 ## 35.1 Keep messages small
 
@@ -4072,7 +4072,7 @@ If required:
 
 ---
 
-# 36. Database Best Practices
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 ## 36.1 One database per service
 
@@ -4165,7 +4165,7 @@ Do not use float/double for money.
 
 ---
 
-# 37. Error Handling and Dead-Letter Handling
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 ## 37.1 Classify errors
 
@@ -4236,7 +4236,7 @@ Do not use `ReceiveAndDelete` unless you accept message loss.
 
 ---
 
-# 38. Versioning and Contract Management
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 ## 38.1 API versioning
 
@@ -4311,7 +4311,7 @@ Include:
 
 ---
 
-# 39. Disaster Recovery and High Availability
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 ## 39.1 Availability zones
 
@@ -4380,7 +4380,7 @@ Dependency outage
 
 ---
 
-# 40. Cost Optimization
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 ## 40.1 Choose correct SKU
 
@@ -4440,7 +4440,7 @@ cost-center
 
 ---
 
-# 41. Common Anti-Patterns
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Avoid these mistakes.
 
@@ -4506,7 +4506,7 @@ Otherwise use CRUD + events.
 
 ---
 
-# 42. Recommended Production Design Checklist
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Use this checklist before production.
 
@@ -4620,7 +4620,7 @@ Use this checklist before production.
 
 ---
 
-# 43. Recommended .NET Libraries
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 Use stable, well-supported libraries.
 
@@ -4699,7 +4699,7 @@ Microsoft.AspNetCore.Mvc.Testing
 
 ---
 
-# 44. Final Recommended Architecture
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 For most production .NET systems on Azure, the recommended architecture is:
 
@@ -4765,7 +4765,7 @@ CI/CD: GitHub Actions or Azure DevOps
 
 ---
 
-# Final Guidance
+# Complete Architecture Document — Clean, Microservices & Event-Driven with .NET (Qwen)
 
 The most promising and production-safe way to design this system is:
 
@@ -4800,3 +4800,273 @@ The most promising and production-safe way to design this system is:
    Use retries, timeouts, dead-letter queues, circuit breakers, and compensation logic.
 
 If you follow this architecture, your .NET Azure system will be maintainable, scalable, secure, and ready for production complexity.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note lists ETags, keyset pagination, Event Hubs partition keys, saga state, event metadata and dead-letter handling as bullet points. These examples show the code and the wire-level result for each.
+
+### Example 1 — ETag and conditional GET with a minimal API
+Section 9.7 names `ETag` and `If-None-Match` but shows no code. The server derives an ETag from the row version. A client that already has the current version gets an empty `304` instead of the full body.
+```csharp
+app.MapGet("/api/products/{id:int}", async (int id, HttpContext ctx, AppDbContext db, CancellationToken ct) =>
+{
+    var product = await db.Products.AsNoTracking()
+        .Where(p => p.Id == id)
+        .Select(p => new ProductDto(p.Id, p.Name, p.Price, p.RowVersion))
+        .FirstOrDefaultAsync(ct);
+
+    if (product is null) return Results.NotFound();
+
+    var etag = $"\"{Convert.ToBase64String(product.RowVersion)}\"";   // ETags are quoted strings
+    ctx.Response.Headers.ETag = etag;
+
+    if (ctx.Request.Headers.IfNoneMatch == etag)
+        return Results.StatusCode(StatusCodes.Status304NotModified);
+
+    return Results.Ok(new { product.Id, product.Name, product.Price });
+});
+
+public record ProductDto(int Id, string Name, decimal Price, byte[] RowVersion);
+```
+```text
+GET /api/products/7
+-> 200 OK
+   ETag: "AAAAAAAAB9E="
+   {"id":7,"name":"Keyboard","price":49.90}
+
+GET /api/products/7
+If-None-Match: "AAAAAAAAB9E="
+-> 304 Not Modified   (no body)
+```
+**Why it matters:** The query still runs, but the response body is not sent, which saves bandwidth for large or frequently polled resources.
+
+### Example 2 — Keyset pagination instead of `?page=100000`
+Section 9.3 recommends a cursor but shows only a URL. This endpoint returns the next page with `WHERE` on the last row seen, so the cost does not grow with the page number.
+```csharp
+app.MapGet("/api/orders", async (AppDbContext db, CancellationToken ct,
+    int pageSize = 50, DateTime? afterCreatedAt = null, int? afterId = null) =>
+{
+    pageSize = Math.Clamp(pageSize, 1, 100);
+
+    var query = db.Orders.AsNoTracking();
+    if (afterCreatedAt is not null && afterId is not null)
+    {
+        query = query.Where(o => o.CreatedAt < afterCreatedAt
+                              || (o.CreatedAt == afterCreatedAt && o.Id < afterId));
+    }
+
+    var items = await query
+        .OrderByDescending(o => o.CreatedAt).ThenByDescending(o => o.Id)
+        .Take(pageSize)
+        .Select(o => new OrderSummaryDto(o.Id, o.CreatedAt, o.TotalAmount))
+        .ToListAsync(ct);
+
+    var last = items.LastOrDefault();
+    return Results.Ok(new
+    {
+        items,
+        next = last is null || items.Count < pageSize
+            ? null
+            : $"/api/orders?pageSize={pageSize}&afterCreatedAt={last.CreatedAt:O}&afterId={last.Id}"
+    });
+});
+
+public record OrderSummaryDto(int Id, DateTime CreatedAt, decimal TotalAmount);
+```
+```sql
+-- Support the query with a matching index
+CREATE INDEX IX_Orders_CreatedAt_Id ON Orders (CreatedAt DESC, Id DESC);
+```
+```text
+GET /api/orders?pageSize=2
+{"items":[{"id":903,...},{"id":902,...}],
+ "next":"/api/orders?pageSize=2&afterCreatedAt=2026-08-05T10:30:00.0000000Z&afterId=902"}
+```
+**Why it matters:** `OFFSET 5000000` makes SQL Server read and skip five million rows. A keyset `WHERE` seeks straight to the right place through the index.
+
+### Example 3 — Event Hubs: partition key on send, checkpoint on receive
+Sections 21.3 and 21.4 say "use a stable key" and "checkpoint regularly". All readings from one device go to one partition, so they stay in order. The consumer checkpoints every 100 events, not every event.
+```csharp
+// Producer: same PartitionKey => same partition => ordered per device
+await using var producer = new EventHubProducerClient(
+    "myns.servicebus.windows.net", "telemetry", new DefaultAzureCredential());
+
+using var batch = await producer.CreateBatchAsync(new CreateBatchOptions { PartitionKey = "device-17" });
+batch.TryAdd(new EventData(BinaryData.FromString("{\"deviceId\":\"device-17\",\"temp\":21.4}")));
+batch.TryAdd(new EventData(BinaryData.FromString("{\"deviceId\":\"device-17\",\"temp\":21.9}")));
+await producer.SendAsync(batch);
+
+// Consumer: checkpoints stored in Blob Storage
+var blobs = new BlobContainerClient(
+    new Uri("https://mystorage.blob.core.windows.net/checkpoints"), new DefaultAzureCredential());
+var processor = new EventProcessorClient(blobs, EventHubConsumerClient.DefaultConsumerGroupName,
+    "myns.servicebus.windows.net", "telemetry", new DefaultAzureCredential());
+
+var sinceCheckpoint = new ConcurrentDictionary<string, int>();   // per partition
+
+processor.ProcessEventAsync += async args =>
+{
+    Console.WriteLine($"[{args.Partition.PartitionId}] {args.Data.EventBody}");
+    var count = sinceCheckpoint.AddOrUpdate(args.Partition.PartitionId, 1, (_, n) => n + 1);
+    if (count >= 100)
+    {
+        await args.UpdateCheckpointAsync(args.CancellationToken);
+        sinceCheckpoint[args.Partition.PartitionId] = 0;
+    }
+};
+processor.ProcessErrorAsync += args => { Console.Error.WriteLine(args.Exception); return Task.CompletedTask; };
+
+await processor.StartProcessingAsync();
+await Task.Delay(TimeSpan.FromMinutes(1));
+await processor.StopProcessingAsync();
+```
+```text
+[2] {"deviceId":"device-17","temp":21.4}
+[2] {"deviceId":"device-17","temp":21.9}
+```
+**Why it matters:** After a restart, the processor resumes from the last checkpoint. Events since then are read again, so handlers still need to tolerate duplicates.
+
+### Example 4 — Saga state and compensation handlers
+Section 19 gives the `OrderSagas` table and the status list. This shows the handlers that move the row through `Compensating` to `Cancelled` when payment fails, and ignore duplicate events.
+```csharp
+public class OrderSaga
+{
+    public Guid OrderId { get; set; }
+    public string Status { get; set; } = "Started";
+    public bool InventoryReserved { get; set; }
+    public bool PaymentProcessed { get; set; }
+    public DateTime UpdatedAtUtc { get; set; }
+}
+
+public class OrderSagaHandlers(OrderDbContext db)
+{
+    public async Task OnInventoryReservedAsync(Guid orderId, CancellationToken ct)
+    {
+        var saga = await db.OrderSagas.FindAsync([orderId], ct);
+        if (saga is null || saga.Status != "Started") return;          // duplicate or late event
+
+        saga.InventoryReserved = true;
+        saga.Status = "InventoryReserved";
+        saga.UpdatedAtUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task OnPaymentFailedAsync(Guid orderId, CancellationToken ct)
+    {
+        var saga = await db.OrderSagas.FindAsync([orderId], ct);
+        if (saga is null || saga.Status is "Compensating" or "Cancelled") return;   // idempotent
+
+        saga.Status = "Compensating";
+        saga.UpdatedAtUtc = DateTime.UtcNow;
+
+        if (saga.InventoryReserved)   // compensation only for steps that really happened
+            db.Outbox.Add(new OutboxMessage(Guid.NewGuid(), "ReleaseInventory",
+                JsonSerializer.Serialize(new { orderId })));
+
+        await db.SaveChangesAsync(ct);   // state change + command in one transaction (outbox)
+    }
+
+    public async Task OnInventoryReleasedAsync(Guid orderId, CancellationToken ct)
+    {
+        var saga = await db.OrderSagas.FindAsync([orderId], ct);
+        if (saga is null || saga.Status != "Compensating") return;
+
+        saga.Status = "Cancelled";
+        saga.UpdatedAtUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+    }
+}
+```
+```text
+OrderId  Status             InventoryReserved  PaymentProcessed
+-------  -----------------  -----------------  ----------------
+7c1e...  Started            0                  0
+7c1e...  InventoryReserved  1                  0      <- OnInventoryReserved
+7c1e...  Compensating       1                  0      <- OnPaymentFailed (ReleaseInventory queued)
+7c1e...  Cancelled          1                  0      <- OnInventoryReleased
+```
+**Why it matters:** Each handler checks the current status first, so a redelivered event cannot push the saga backwards or run compensation twice.
+
+### Example 5 — Event envelope with correlation and causation ids
+Section 6.4 says every event needs `id`, `correlationId` and `causationId`. This shows how a consumer builds the next event so the whole business flow can be traced.
+```csharp
+public record EventEnvelope<T>(
+    Guid Id, string Source, string Type, DateTime Time, string Subject,
+    Guid CorrelationId, Guid CausationId, T Data)
+{
+    // Create the NEXT event in the chain: same correlation id, causation = the event we just handled
+    public static EventEnvelope<TNext> Caused<TNext>(
+        EventEnvelope<T> cause, string source, string type, string subject, TNext data) =>
+        new(Guid.NewGuid(), source, type, DateTime.UtcNow, subject,
+            cause.CorrelationId, cause.Id, data);
+}
+
+public static class EnvelopeExtensions
+{
+    public static ServiceBusMessage ToMessage<T>(this EventEnvelope<T> e) =>
+        new(JsonSerializer.Serialize(e))
+        {
+            MessageId = e.Id.ToString(),                 // used for duplicate detection and inbox checks
+            CorrelationId = e.CorrelationId.ToString(),
+            Subject = e.Type,
+            ApplicationProperties = { ["causationId"] = e.CausationId.ToString() }
+        };
+}
+
+// Inventory service, after reserving stock for OrderCreated:
+var reserved = EventEnvelope<OrderCreatedData>.Caused(
+    orderCreated, "inventory-service", "InventoryReserved.v1", $"order/{orderId}",
+    new InventoryReservedData(orderId));
+await sender.SendMessageAsync(reserved.ToMessage());
+```
+```text
+OrderCreated.v1      id=A  correlationId=C  causationId=(request id)
+InventoryReserved.v1 id=B  correlationId=C  causationId=A
+PaymentRequested.v1  id=D  correlationId=C  causationId=B
+```
+**Why it matters:** Searching logs for correlation id `C` shows the whole flow. Following `causationId` shows which event triggered which.
+
+### Example 6 — Re-submitting dead-lettered messages after a fix
+Section 20.8 says you must have a dead-letter consumer or alert. After the bug is fixed, this small tool moves messages from the subscription's dead-letter queue back to the topic.
+```csharp
+await using var client = new ServiceBusClient("orders-ns.servicebus.windows.net", new DefaultAzureCredential());
+
+var dlqReceiver = client.CreateReceiver("orders.events", "inventory-service",
+    new ServiceBusReceiverOptions { SubQueue = SubQueue.DeadLetter });
+var sender = client.CreateSender("orders.events");
+
+var resubmitted = 0;
+while (true)
+{
+    var batch = await dlqReceiver.ReceiveMessagesAsync(maxMessages: 20, maxWaitTime: TimeSpan.FromSeconds(3));
+    if (batch.Count == 0) break;
+
+    foreach (var dead in batch)
+    {
+        Console.WriteLine($"{dead.MessageId}: {dead.DeadLetterReason}");
+        await sender.SendMessageAsync(new ServiceBusMessage(dead));   // copy body and properties
+        await dlqReceiver.CompleteMessageAsync(dead);                 // remove from the DLQ
+        resubmitted++;
+    }
+}
+Console.WriteLine($"Resubmitted {resubmitted} messages");
+```
+```text
+8d1b...: MaxDeliveryCountExceeded
+2f90...: MaxDeliveryCountExceeded
+Resubmitted 2 messages
+```
+> [!WARNING]
+> Resubmitting is a new send, so the idempotent consumer (inbox) must still dedupe by `MessageId`. Fix the cause first, or the messages will dead-letter again.
+
+**Why it matters:** Dead-lettering protects the main flow, but the messages are only saved if someone can safely replay them.
+
+### Practice
+1. Change Example 2 so the cursor uses only the order `Id` (assume ids always increase with time). What is the `WHERE` clause?
+   **Answer:** `query.Where(o => o.Id < afterId)` with `OrderByDescending(o => o.Id)`. It is simpler and needs only the clustered key.
+2. A client sends `If-None-Match: "AAAAAAAAB9E="` but the product was edited. What does Example 1 return?
+   **Answer:** `200 OK` with the full body and a new `ETag`, because the row version changed and the values no longer match.
+3. In Example 4, `PaymentFailed` is delivered twice. What stops a second `ReleaseInventory` message?
+   **Answer:** After the first run the status is `Compensating`, so the guard `saga.Status is "Compensating" or "Cancelled"` returns early.
+<!-- examples:end -->

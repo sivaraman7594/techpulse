@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# React complete guide material (Claude)
+<!-- part: Fundamentals & Complete Guides -->
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 > From your notes · Claude · updated 28 Jul 2026
 
 <!-- visual:start -->
@@ -35,7 +35,7 @@ npm create vite@latest my-app -- --template react
 cd my-app
 npm install
 npm run dev
-# Output: dev server at http://localhost:5173
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 ```
 
 > [!TIP]
@@ -46,7 +46,7 @@ npm run dev
 
 ---
 
-# 1. React Fundamentals
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ## 1.1 What is React?
 A JavaScript library (not a full framework) by Meta for building user interfaces using a component-based, declarative approach with a Virtual DOM for efficient updates.
@@ -64,13 +64,13 @@ A JavaScript library (not a full framework) by Meta for building user interfaces
 ## 1.3 Project Setup
 
 ```bash
-# Vite (modern, recommended, faster than CRA)
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 npm create vite@latest my-app -- --template react
 cd my-app
 npm install
 npm run dev
 
-# Create React App (legacy, no longer actively recommended by React team)
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 npx create-react-app my-app
 ```
 
@@ -87,7 +87,7 @@ vite.config.js
 
 ---
 
-# 2. JSX (JavaScript XML)
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ```jsx
 function Greeting() {
@@ -125,7 +125,7 @@ function List() {
 
 ---
 
-# 3. Components — Functional vs Class
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ## 3.1 Functional Components (modern standard, used almost everywhere today)
 
@@ -157,7 +157,7 @@ class Employee extends React.Component {
 
 ---
 
-# 4. Props (Parent → Child data flow)
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ```jsx
 function Parent() {
@@ -203,7 +203,7 @@ function Employee({ name, age }: EmployeeProps) { return <p>{name} - {age}</p>; 
 
 ---
 
-# 5. State — useState Hook
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ```jsx
 import { useState } from 'react';
@@ -246,7 +246,7 @@ setItems(prev => prev.filter(i => i !== 2)); // remove
 
 ---
 
-# 6. Event Handling
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ```jsx
 function Form() {
@@ -271,7 +271,7 @@ React uses **SyntheticEvent** — a cross-browser wrapper around native DOM even
 
 ---
 
-# 7. Conditional Rendering & Lists
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ```jsx
 // Conditional rendering
@@ -304,7 +304,7 @@ function EmployeeList({ employees }) {
 
 ---
 
-# 8. Hooks — Complete Coverage
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ## 8.1 useEffect (side effects: API calls, subscriptions, timers, DOM manipulation)
 
@@ -511,7 +511,7 @@ if (someCondition) { /* use value here */ }
 
 ---
 
-# 9. Forms — Controlled vs Uncontrolled Components
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ## 9.1 Controlled Components (React state is the single source of truth — recommended)
 
@@ -586,7 +586,7 @@ function EmployeeForm() {
 
 ---
 
-# 10. Routing (React Router)
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ```bash
 npm install react-router-dom
@@ -649,7 +649,7 @@ const AdminPanel = lazy(() => import('./AdminPanel'));
 
 ---
 
-# 11. Context API vs State Management Libraries
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ## 11.1 Context API (built-in, good for simple/medium global state)
 
@@ -737,7 +737,7 @@ function EmployeeList() {
 
 ---
 
-# 12. HTTP Calls & Data Fetching
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ## 12.1 Fetch API / Axios
 
@@ -783,7 +783,7 @@ function EmployeeList() {
 
 ---
 
-# 13. Performance Optimization
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ## 13.1 React.memo (skip re-render if props haven't changed)
 
@@ -829,7 +829,7 @@ const style = useMemo(() => ({ color: 'red' }), []);
 
 ---
 
-# 14. Error Boundaries
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ```jsx
 class ErrorBoundary extends React.Component {
@@ -856,7 +856,7 @@ class ErrorBoundary extends React.Component {
 
 ---
 
-# 15. Refs & the DOM
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ```jsx
 // forwardRef - pass a ref through to a child's DOM node
@@ -871,7 +871,7 @@ function Parent() {
 
 ---
 
-# 16. Portals
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ```jsx
 import { createPortal } from 'react-dom';
@@ -887,7 +887,7 @@ function Modal({ children }) {
 
 ---
 
-# 17. Higher-Order Components (HOC) & Render Props (older patterns, mostly replaced by hooks now)
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ## 17.1 HOC
 
@@ -919,7 +919,7 @@ function DataFetcher({ url, render }) {
 
 ---
 
-# 18. Styling Approaches
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ```jsx
 // 1. Plain CSS / CSS Modules
@@ -948,7 +948,7 @@ const Card = styled.div`
 
 ---
 
-# 19. Testing (Jest + React Testing Library)
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ```jsx
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -971,7 +971,7 @@ test('renders employee name', () => {
 
 ---
 
-# 20. React Fiber & Virtual DOM (How React Actually Works Internally)
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 ## 20.1 Virtual DOM
 React keeps a lightweight JS representation of the UI in memory. When state changes, React:
@@ -988,7 +988,7 @@ When comparing lists, React uses the `key` prop to match old and new elements. W
 
 ---
 
-# 21. React 18/19 Notable Features
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 | Feature | Description |
 |---|---|
@@ -1014,7 +1014,7 @@ function handleChange(e) {
 
 ---
 
-# 22. Next.js (Brief Overview — common follow-up topic)
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 React alone only handles the UI layer; Next.js is a full framework built on React adding:
 
@@ -1046,7 +1046,7 @@ export default EmployeesPage;
 
 ---
 
-# 23. Quick-Fire React Differences Table
+# Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)
 
 | Term A | Term B | Key Difference |
 |---|---|---|
@@ -1072,3 +1072,216 @@ export default EmployeesPage;
 4. Understand **when Context API becomes a performance problem** and why Redux/Zustand solve it (selector-based re-renders).
 5. Be able to build a **custom hook live** (e.g., `useFetch` or `useDebounce`) — a common practical coding round task.
 6. Know the **Rules of Hooks** and be able to spot a violation in a code snippet — commonly tested.
+
+<!-- examples:start -->
+## More examples & practice
+
+This guide shows each topic with small snippets. These examples fill the gaps: a TypeScript entry point, a complete Redux Toolkit setup, correct lazy routes, a typed Zustand store and a real async test.
+
+### Example 1 — The Vite entry point in TypeScript
+The guide says `main.jsx` renders `App` into `#root`. This is the `.tsx` version created by the Vite `react-ts` template, with `StrictMode`.
+```bash
+npm create vite@latest my-app -- --template react-ts
+```
+```tsx
+// src/main.tsx
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App";
+import "./index.css";
+
+// "!" tells TypeScript the element exists (it is in index.html)
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>
+);
+```
+```html
+<!-- index.html (the only HTML file) -->
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
+```
+**Why it matters:** `StrictMode` runs effects twice in development on purpose. If your effect breaks when it runs twice, it is missing a cleanup.
+
+### Example 2 — Redux Toolkit: store, Provider and typed hooks
+The guide shows a slice and a component, but not how they are connected. You need `configureStore`, a `Provider` and typed hooks.
+```ts
+// src/store.ts
+import { configureStore, createSlice, PayloadAction } from "@reduxjs/toolkit";
+import { useDispatch, useSelector } from "react-redux";
+
+export type Employee = { id: number; name: string };
+
+const employeeSlice = createSlice({
+  name: "employees",
+  initialState: [] as Employee[],
+  reducers: {
+    addEmployee: (state, action: PayloadAction<Employee>) => {
+      state.push(action.payload); // safe: Immer turns this into an immutable update
+    },
+    removeEmployee: (state, action: PayloadAction<number>) =>
+      state.filter(e => e.id !== action.payload),
+  },
+});
+
+export const { addEmployee, removeEmployee } = employeeSlice.actions;
+
+export const store = configureStore({
+  reducer: { employees: employeeSlice.reducer },
+});
+
+export type RootState = ReturnType<typeof store.getState>;
+export type AppDispatch = typeof store.dispatch;
+
+// Typed hooks (react-redux 9)
+export const useAppDispatch = useDispatch.withTypes<AppDispatch>();
+export const useAppSelector = useSelector.withTypes<RootState>();
+```
+```tsx
+// src/main.tsx
+import { Provider } from "react-redux";
+import { store } from "./store";
+// <Provider store={store}><App /></Provider>
+
+// src/EmployeeCount.tsx
+import { useAppSelector } from "./store";
+
+export function EmployeeCount() {
+  // Re-renders only when this selected number changes
+  const count = useAppSelector(s => s.employees.length);
+  return <p>Employees: {count}</p>;
+}
+```
+**Why it matters:** the selector is what gives Redux its fine-grained re-renders, which the guide's comparison table lists as its advantage over Context.
+
+### Example 3 — Lazy routes: where Suspense must go
+In the guide, `Suspense` wraps a single `Route`. A `Route` is only a configuration element and is not rendered by itself, so the fallback must wrap `Routes` (or the `element`).
+```tsx
+import { lazy, Suspense } from "react";
+import { BrowserRouter, Routes, Route, Link } from "react-router-dom";
+import Home from "./Home";
+
+// The module must have a default export
+const AdminPanel = lazy(() => import("./AdminPanel"));
+// For a named export, map it to default:
+const Reports = lazy(() =>
+  import("./Reports").then(m => ({ default: m.Reports }))
+);
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <nav>
+        <Link to="/">Home</Link> <Link to="/admin">Admin</Link>
+      </nav>
+      <Suspense fallback={<p>Loading page...</p>}>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/admin" element={<AdminPanel />} />
+          <Route path="/reports" element={<Reports />} />
+        </Routes>
+      </Suspense>
+    </BrowserRouter>
+  );
+}
+```
+```text
+Network tab:
+  / (first visit)        -> index.js
+  click "Admin"          -> AdminPanel-3f9a.js (new chunk downloaded on demand)
+```
+**Why it matters:** the Home page no longer pays for the admin code. Check that Vite creates a separate chunk with `npm run build`.
+
+### Example 4 — Zustand with TypeScript and a selector
+The guide's store is untyped and reads the whole store. This version has a type and subscribes to only what each component needs.
+```tsx
+import { create } from "zustand";
+
+type Employee = { id: number; name: string };
+
+type EmployeeStore = {
+  employees: Employee[];
+  filter: string;
+  addEmployee: (e: Employee) => void;
+  setFilter: (f: string) => void;
+};
+
+// Note the extra () after create<...>: it is the TypeScript pattern
+export const useEmployeeStore = create<EmployeeStore>()(set => ({
+  employees: [],
+  filter: "",
+  addEmployee: e => set(s => ({ employees: [...s.employees, e] })),
+  setFilter: filter => set({ filter }),
+}));
+
+function SearchBox() {
+  // Only re-renders when `filter` changes
+  const filter = useEmployeeStore(s => s.filter);
+  const setFilter = useEmployeeStore(s => s.setFilter);
+  return <input value={filter} onChange={e => setFilter(e.target.value)} />;
+}
+
+function Count() {
+  // Typing in SearchBox does NOT re-render this
+  const total = useEmployeeStore(s => s.employees.length);
+  return <p>Total: {total}</p>;
+}
+```
+**Why it matters:** this is the "Re-render granularity: fine (selector-based)" row in the guide's table, shown in working code.
+
+### Example 5 — Testing an async component with Vitest and Testing Library
+The guide tests only a counter. Most real components fetch data. A Vite project normally uses Vitest, which has the same API shape as Jest.
+```tsx
+// EmployeeList.test.tsx
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import { EmployeeList } from "./EmployeeList";
+
+afterEach(() => vi.unstubAllGlobals());
+
+test("shows employees after loading", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => [{ id: 1, name: "Raj" }],
+  }));
+
+  render(<EmployeeList />);
+
+  expect(screen.getByText(/loading/i)).toBeInTheDocument();
+  // findBy... waits until the element appears
+  expect(await screen.findByText("Raj")).toBeInTheDocument();
+});
+
+test("shows an error when the API fails", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 500 }));
+
+  render(<EmployeeList />);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(/failed/i);
+});
+
+test("filters by typed text", async () => {
+  const user = userEvent.setup();
+  render(<EmployeeList initial={[{ id: 1, name: "Raj" }, { id: 2, name: "Meera" }]} />);
+
+  await user.type(screen.getByRole("textbox"), "mee");
+
+  expect(screen.queryByText("Raj")).not.toBeInTheDocument();
+  expect(screen.getByText("Meera")).toBeInTheDocument();
+});
+```
+> [!TIP]
+> `jest-dom` matchers such as `toBeInTheDocument` need a setup file that imports `@testing-library/jest-dom/vitest`.
+
+**Why it matters:** query by role and text (what the user sees), and await anything async with `findBy`.
+
+### Practice
+1. In `main.tsx`, a `useEffect` starts a `setInterval` without cleanup. What will you notice in development with `StrictMode`?
+   **Answer:** Two intervals run at the same time (mount, cleanup-less unmount, mount again), so the timer ticks twice as fast. Return `() => clearInterval(id)` to fix it.
+2. Write a selector that returns only the names of employees from the Redux store in Example 2. What is the pitfall?
+   **Answer:** `useAppSelector(s => s.employees.map(e => e.name))` creates a new array each time, so the component re-renders on every store change. Select `s.employees` and compute names with `useMemo`, or use a memoized selector (`createSelector`).
+3. Why does `lazy(() => import("./Reports"))` fail if `Reports.tsx` has `export function Reports`?
+   **Answer:** `lazy` expects a module with a default export. Map it: `import("./Reports").then(m => ({ default: m.Reports }))`.
+<!-- examples:end -->

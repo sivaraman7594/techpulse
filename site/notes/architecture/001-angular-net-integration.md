@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Angular+ .Net integration
+<!-- part: Frontend and Backend Integration -->
+# Angular + .NET Integration — Security, Dependencies & API Communication
 > From your notes · Welcome! · updated 18 Feb 2026
 
 <!-- visual:start -->
@@ -676,3 +676,226 @@ Angular Best Practices
 - Complete Implementation: GitHub Example by Michał Szala
 
 This comprehensive guide covers all aspects of Angular and .NET integration including security implementation, dependency injection, API communication, authentication, and best practices. The code examples are production-ready and follow current best practices as of 2026.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note lists CSP, XSRF, refresh tokens and rate limiting as best practices but shows little or no code for them. These examples add that code on both the .NET and the Angular side.
+
+### Example 1 — Send a CSP header with a nonce from ASP.NET Core
+The note says the web server must return CSP headers. This middleware creates a new nonce for every response and builds the header from it.
+```csharp
+using System.Security.Cryptography;
+
+app.Use(async (ctx, next) =>
+{
+    var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+    ctx.Items["csp-nonce"] = nonce;   // available when rendering index.html
+
+    ctx.Response.Headers.ContentSecurityPolicy =
+        "default-src 'self'; " +
+        $"script-src 'self' 'nonce-{nonce}'; " +
+        $"style-src 'self' 'nonce-{nonce}'; " +
+        "img-src 'self' data:; " +
+        "connect-src 'self' https://api.yourapp.com; " +
+        "frame-ancestors 'none'; base-uri 'self'";
+    ctx.Response.Headers.XContentTypeOptions = "nosniff";
+
+    await next();
+});
+```
+Angular reads the nonce from an attribute on the root element, which the server writes into `index.html`:
+```html
+<app-root ngCspNonce="NONCE_FROM_SERVER"></app-root>
+```
+```text
+Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-q3Zk...=='; style-src 'self' 'nonce-q3Zk...=='; ...
+```
+**Why it matters:** A nonce must be new on every response. A fixed value in a static file gives no protection. If you host Angular as plain static files, use a CSP without nonces or have the server render `index.html`.
+
+### Example 2 — XSRF protection on both sides (cookie-based auth)
+Angular copies the `XSRF-TOKEN` cookie into the `X-XSRF-TOKEN` header, but the server must create the cookie and check the header. This matters when you use cookie authentication.
+```csharp
+using Microsoft.AspNetCore.Antiforgery;
+
+builder.Services.AddAntiforgery(o => o.HeaderName = "X-XSRF-TOKEN");
+
+// Angular calls this once at startup
+app.MapGet("/api/antiforgery", (IAntiforgery af, HttpContext ctx) =>
+{
+    var tokens = af.GetAndStoreTokens(ctx);
+    ctx.Response.Cookies.Append("XSRF-TOKEN", tokens.RequestToken!, new CookieOptions
+    {
+        HttpOnly = false,          // Angular must be able to read it
+        Secure = true,
+        SameSite = SameSiteMode.Strict
+    });
+    return Results.NoContent();
+});
+
+app.MapPost("/api/orders", async (IAntiforgery af, HttpContext ctx, OrderDto dto) =>
+{
+    await af.ValidateRequestAsync(ctx);    // throws AntiforgeryValidationException -> 400
+    return Results.Created($"/api/orders/1", dto);
+}).RequireAuthorization();
+```
+```ts
+// app.config.ts
+import { provideHttpClient, withInterceptors, withXsrfConfiguration } from '@angular/common/http';
+
+export const appConfig: ApplicationConfig = {
+  providers: [
+    provideHttpClient(
+      withInterceptors([authInterceptor]),
+      withXsrfConfiguration({ cookieName: 'XSRF-TOKEN', headerName: 'X-XSRF-TOKEN' })
+    ),
+  ],
+};
+```
+> [!IMPORTANT]
+> Angular adds the XSRF header only to relative URLs (same origin) and only for mutating requests. If you send the JWT in an `Authorization` header instead of a cookie, the browser does not attach it automatically, so CSRF does not apply to that call.
+
+**Why it matters:** The attacker's site can make the browser send your cookie, but it cannot read the XSRF cookie to copy it into a header.
+
+### Example 3 — Refresh token rotation on the server
+The note creates a random refresh token but does not show the endpoint. A safe version stores only a hash, replaces the token on every use, and revokes the whole chain if an old token is reused.
+```csharp
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+
+static string Hash(string token) =>
+    Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+app.MapPost("/api/auth/refresh-token", async (RefreshRequest req, AppDbContext db, IAuthService auth) =>
+{
+    var hash = Hash(req.RefreshToken);
+    var stored = await db.RefreshTokens.Include(t => t.User)
+        .SingleOrDefaultAsync(t => t.TokenHash == hash);
+
+    if (stored is null) return Results.Unauthorized();
+
+    if (stored.RevokedAtUtc is not null)
+    {
+        // An old token was used again: assume theft and end all sessions for this user
+        await db.RefreshTokens
+            .Where(t => t.UserId == stored.UserId && t.RevokedAtUtc == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAtUtc, DateTime.UtcNow));
+        return Results.Unauthorized();
+    }
+    if (stored.ExpiresAtUtc < DateTime.UtcNow) return Results.Unauthorized();
+
+    var newRefresh = auth.GenerateRefreshToken();
+    stored.RevokedAtUtc = DateTime.UtcNow;
+    stored.ReplacedByHash = Hash(newRefresh);
+    db.RefreshTokens.Add(new RefreshToken
+    {
+        UserId = stored.UserId,
+        TokenHash = Hash(newRefresh),
+        ExpiresAtUtc = DateTime.UtcNow.AddDays(7)
+    });
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { token = await auth.CreateToken(stored.User), refreshToken = newRefresh });
+}).AllowAnonymous();
+
+public record RefreshRequest(string RefreshToken);
+```
+**Why it matters:** The database holds only hashes, so a database leak does not give attackers usable tokens. Reuse detection turns a stolen token into a forced logout.
+
+### Example 4 — One refresh for many parallel 401 responses
+The note's interceptor refreshes on every 401. If a page fires three requests at once, you get three refresh calls, and with rotation the second and third fail. Share one refresh call.
+```ts
+import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { inject } from '@angular/core';
+import { Router } from '@angular/router';
+import { Observable, catchError, finalize, shareReplay, switchMap, throwError } from 'rxjs';
+import { AuthService } from './auth.service';
+
+let refresh$: Observable<string> | null = null;
+
+export const refreshInterceptor: HttpInterceptorFn = (req, next) => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+
+  // Never try to refresh for the auth endpoints themselves: this prevents a loop
+  if (req.url.includes('/api/auth/')) return next(req);
+
+  return next(req).pipe(
+    catchError((err: HttpErrorResponse) => {
+      if (err.status !== 401) return throwError(() => err);
+
+      refresh$ ??= auth.refreshToken().pipe(
+        finalize(() => (refresh$ = null)),
+        shareReplay(1)
+      );
+
+      return refresh$.pipe(
+        switchMap(token =>
+          next(req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }))
+        ),
+        catchError(() => {
+          auth.logout();
+          router.navigate(['/login']);
+          return throwError(() => err);
+        })
+      );
+    })
+  );
+};
+```
+```text
+GET /api/orders    -> 401
+GET /api/profile   -> 401
+GET /api/cart      -> 401
+POST /api/auth/refresh-token -> 200   (only ONE call)
+GET /api/orders, /api/profile, /api/cart -> 200 (retried with the new token)
+```
+**Why it matters:** One shared refresh keeps rotation working and avoids a burst of calls to the auth endpoint.
+
+### Example 5 — Rate limit the login endpoint
+"Implement rate limiting" is a best practice in the note. In .NET 8 it is built in. This allows 5 login attempts per minute from one IP address.
+```csharp
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("login", ctx =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+});
+
+app.UseRouting();
+app.UseCors(MyAllowSpecificOrigins);
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+
+// AuthController
+[AllowAnonymous]
+[EnableRateLimiting("login")]
+[HttpPost("login")]
+public async Task<IActionResult> Login([FromBody] LoginRequestDto request) { /* ... */ }
+```
+```text
+Attempt 1..5 -> 200 or 400
+Attempt 6    -> 429 Too Many Requests
+```
+**Why it matters:** It slows password guessing. Behind a reverse proxy, configure forwarded headers first, or every user shares the proxy's IP.
+
+### Practice
+1. Why does Angular's XSRF header not protect a call to `https://api.other.com/orders`?
+   **Answer:** Angular adds the header only for relative (same-origin) URLs. Use a same-origin proxy or add the token yourself.
+2. What should the server do when a refresh token that was already used is presented again?
+   **Answer:** Treat it as theft: revoke all active refresh tokens for that user and return 401.
+3. Where must `UseRateLimiter()` go for `[EnableRateLimiting]` on a controller action to work?
+   **Answer:** After `UseRouting()` and before the endpoints run, for example before `UseAuthentication()`.
+<!-- examples:end -->

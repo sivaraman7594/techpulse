@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# React Set 31 - 100 scenario --- covering basic to advanced implementations, security, scalability, and real…
+<!-- part: Real-Time Scenarios & Challenges -->
+# React Scenario Set 31 — 100 Scenarios on Auth, APIs, Security & Performance
 > From your notes · React · updated 17 Mar 2026
 
 <!-- visual:start -->
@@ -854,3 +854,219 @@ axios.get.mockResolvedValue({ data: { id: 1 } });
 
 **100. Scenario: E2E testing strategy.**
 **Answer:** Use Cypress or Playwright. Simulate real user flows (Login -> Add to Cart -> Checkout) to verify the entire system works together.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note answers many questions in one line (concurrency, Context vs Redux, optimistic UI, mocking APIs). These examples show them as working TypeScript code, plus a safer version of the 401 refresh interceptor.
+
+### Example 1 — Refresh the token once, even when many requests fail together (Q3, Q12)
+The simple interceptor in Q3 can call `/refresh-token` many times if five requests get 401 at the same moment. With refresh token rotation (Q12) the second call would use an already-used token and log the user out. Share one refresh promise instead.
+```ts
+import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
+
+export const api = axios.create({ baseURL: "/api", withCredentials: true });
+
+let accessToken: string | null = null;
+export const setAccessToken = (t: string | null) => { accessToken = t; };
+
+let refreshPromise: Promise<string> | null = null;
+
+function refreshAccessToken(): Promise<string> {
+  // All callers share the same in-flight request
+  refreshPromise ??= axios
+    .post<{ accessToken: string }>("/api/refresh-token", null, { withCredentials: true })
+    .then((r) => {
+      setAccessToken(r.data.accessToken);
+      return r.data.accessToken;
+    })
+    .finally(() => { refreshPromise = null; });
+  return refreshPromise;
+}
+
+api.interceptors.request.use((config) => {
+  if (accessToken) config.headers.Authorization = `Bearer ${accessToken}`;
+  return config;
+});
+
+type RetryConfig = InternalAxiosRequestConfig & { _retried?: boolean };
+
+api.interceptors.response.use(
+  (res) => res,
+  async (error: AxiosError) => {
+    const original = error.config as RetryConfig | undefined;
+    if (error.response?.status === 401 && original && !original._retried) {
+      original._retried = true;
+      const token = await refreshAccessToken(); // throws if refresh fails
+      original.headers.Authorization = `Bearer ${token}`;
+      return api(original);
+    }
+    return Promise.reject(error);
+  }
+);
+```
+```text
+5 requests -> 5x 401
+1 POST /api/refresh-token
+5 retried requests -> 200
+```
+**Why it matters:** One shared promise means one refresh call, so token rotation does not treat your own app as a token thief.
+
+### Example 2 — Keep typing smooth with useDeferredValue and useTransition (Q59)
+The note says React 18 can keep the old UI while preparing a new one. Here a search box filters 20,000 items. The input stays responsive because the heavy list update is low priority.
+```tsx
+import { memo, useDeferredValue, useMemo, useState } from "react";
+
+const items = Array.from({ length: 20000 }, (_, i) => `Item ${i}`);
+
+const ResultList = memo(function ResultList({ query }: { query: string }) {
+  const filtered = useMemo(
+    () => items.filter((x) => x.toLowerCase().includes(query.toLowerCase())),
+    [query]
+  );
+  return (
+    <ul>
+      {filtered.slice(0, 200).map((x) => <li key={x}>{x}</li>)}
+    </ul>
+  );
+});
+
+export function Search() {
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query); // lags behind while React is busy
+  const stale = query !== deferredQuery;
+
+  return (
+    <>
+      <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" />
+      <div style={{ opacity: stale ? 0.5 : 1 }}>
+        <ResultList query={deferredQuery} />
+      </div>
+    </>
+  );
+}
+```
+Use `useTransition` instead when you own the `setState` call: `startTransition(() => setFilter(value))`, and read `isPending` to show a spinner.
+
+**Why it matters:** The urgent update (the text in the input) is never blocked by the slow update (the list).
+
+### Example 3 — Split Context so consumers do not re-render needlessly (Q62, Q74)
+One context holding `{ user, theme, setTheme }` re-renders every consumer when any value changes. Two contexts, with memoized values, avoid that.
+```tsx
+import { createContext, ReactNode, useContext, useMemo, useState } from "react";
+
+type Theme = "light" | "dark";
+const ThemeContext = createContext<Theme>("light");
+const ThemeActionsContext = createContext<() => void>(() => {});
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const [theme, setTheme] = useState<Theme>("light");
+  // actions never change, so components that only toggle never re-render
+  const toggle = useMemo(
+    () => () => setTheme((t) => (t === "light" ? "dark" : "light")),
+    []
+  );
+  return (
+    <ThemeContext.Provider value={theme}>
+      <ThemeActionsContext.Provider value={toggle}>{children}</ThemeActionsContext.Provider>
+    </ThemeContext.Provider>
+  );
+}
+
+export const useTheme = () => useContext(ThemeContext);
+export const useToggleTheme = () => useContext(ThemeActionsContext);
+
+// Re-renders only when its own context value changes (here: never)
+export function ToggleButton() {
+  const toggle = useToggleTheme();
+  return <button onClick={toggle}>Toggle theme</button>;
+}
+```
+> [!TIP]
+> Rule of thumb: split by update frequency. Put values that change often and values that never change in different contexts.
+
+### Example 4 — Optimistic delete with rollback using TanStack Query (Q89)
+The note's version stores `oldItems` in a closure, which can be stale if two deletes overlap. TanStack Query v5 gives a proper pattern with `onMutate`, `onError` and `onSettled`.
+```tsx
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
+type Todo = { id: number; title: string };
+
+export function useDeleteTodo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) =>
+      fetch(`/api/todos/${id}`, { method: "DELETE" }).then((r) => {
+        if (!r.ok) throw new Error("Delete failed");
+      }),
+    onMutate: async (id) => {
+      await qc.cancelQueries({ queryKey: ["todos"] }); // stop in-flight refetch from overwriting us
+      const previous = qc.getQueryData<Todo[]>(["todos"]);
+      qc.setQueryData<Todo[]>(["todos"], (old = []) => old.filter((t) => t.id !== id));
+      return { previous };
+    },
+    onError: (_err, _id, ctx) => {
+      if (ctx?.previous) qc.setQueryData(["todos"], ctx.previous); // roll back
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["todos"] }), // sync with server
+  });
+}
+```
+**Why it matters:** The UI feels instant, a failed call restores the list, and the final refetch makes sure the screen matches the server.
+
+### Example 5 — Test a component with Context and a mocked API using MSW (Q96, Q97)
+`jest.mock('axios')` replaces the library. MSW intercepts the real network call, so the test also covers your fetch code. This uses MSW 2, Vitest or Jest, and React Testing Library.
+```tsx
+import { render, screen } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { setupServer } from "msw/node";
+import { AuthContext } from "./AuthContext";
+import { Profile } from "./Profile";
+
+const server = setupServer(
+  http.get("/api/profile", () => HttpResponse.json({ name: "Asha", role: "admin" }))
+);
+
+beforeAll(() => server.listen());
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+test("shows the profile name for a logged-in user", async () => {
+  render(
+    <AuthContext.Provider value="fake-token">
+      <Profile />
+    </AuthContext.Provider>
+  );
+  // findBy* waits for the async fetch to finish
+  expect(await screen.findByText("Asha")).toBeInTheDocument();
+});
+
+test("shows an error when the API fails", async () => {
+  server.use(http.get("/api/profile", () => new HttpResponse(null, { status: 500 })));
+  render(
+    <AuthContext.Provider value="fake-token">
+      <Profile />
+    </AuthContext.Provider>
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(/something went wrong/i);
+});
+```
+**Why it matters:** Tests describe what the user sees, and you can simulate a 500 by changing one handler.
+
+### Practice
+1. In Example 1, what happens if the refresh call itself returns 401?
+   **Answer:** `refreshAccessToken()` rejects, so the awaiting interceptor rejects and each original request fails. Add a catch that clears the token and redirects to `/login`.
+2. Write a `usePrevious` hook in TypeScript that works for any value type.
+   **Answer:**
+   ```tsx
+   import { useEffect, useRef } from "react";
+   function usePrevious<T>(value: T): T | undefined {
+     const ref = useRef<T>();
+     useEffect(() => { ref.current = value; }, [value]);
+     return ref.current;
+   }
+   ```
+   (In React 19 types, write `useRef<T | undefined>(undefined)`.)
+3. Why does `setCount(count + 1)` twice in one handler add only 1?
+   **Answer:** Both calls read the same `count` from that render. Use `setCount(c => c + 1)` twice to get +2.
+<!-- examples:end -->

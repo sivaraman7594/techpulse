@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Azure complete guide (Claude)
+<!-- part: Azure Fundamentals & Service Overviews -->
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 > From your notes · Claude · updated 27 Jul 2026
 
 <!-- visual:start -->
@@ -36,9 +36,9 @@ sequenceDiagram
 
 ### Quick example
 ```bash
-# See the REST call behind any CLI command
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 az group show --name MyRG --debug 2>&1 | grep -i "request url"
-# Request URL: 'https://management.azure.com/subscriptions/<id>/resourcegroups/MyRG?api-version=...'
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 ```
 
 > [!TIP]
@@ -51,7 +51,7 @@ This is a companion to your first Azure guide. It goes deeper into HOW things wo
 
 ---
 
-# 1. How Azure Resource Manager (ARM) Actually Works
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 
 Every action in Azure — Portal click, CLI command, PowerShell, SDK call — goes through the **ARM API** underneath. ARM is the single control plane that:
 
@@ -64,13 +64,13 @@ Every action in Azure — Portal click, CLI command, PowerShell, SDK call — go
 **Why this matters in interviews:** Every Azure CLI/PowerShell/Portal action is just a different "front door" to the same ARM API — this is why ARM templates/Bicep can recreate anything you do manually.
 
 ```bash
-# You can literally see the underlying REST call any CLI command makes:
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 az webapp create --name MyApp --resource-group MyRG --plan MyPlan --debug
 ```
 
 ---
 
-# 2. Governance & Organization
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 
 ## 2.1 Management Hierarchy (top to bottom)
 
@@ -125,7 +125,7 @@ az consumption usage list --start-date 2026-07-01 --end-date 2026-07-27
 
 ---
 
-# 3. Networking — Going Deeper
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 
 ## 3.1 Full Networking Stack for a Typical .NET App
 
@@ -183,7 +183,7 @@ az cdn endpoint create --name MyCdnEndpoint --profile-name MyCdnProfile \
 
 ---
 
-# 4. API Management (APIM)
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 
 Sits in front of your APIs (including .NET Web APIs) to provide a managed gateway with:
 - Rate limiting / throttling
@@ -216,7 +216,7 @@ az apim api import --resource-group MyRG --service-name MyApim \
 
 ---
 
-# 5. Integration Services
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 
 ## 5.1 Logic Apps
 Low-code/no-code workflow automation connecting different services (SaaS, Azure services, on-prem systems) via visual designer or JSON definitions.
@@ -244,7 +244,7 @@ Orchestrates moving and transforming data between sources (e.g., on-prem SQL →
 
 ---
 
-# 6. Disaster Recovery, Backup & High Availability
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 
 ## 6.1 Availability Sets vs Availability Zones vs Regions
 
@@ -277,7 +277,7 @@ Azure publishes SLAs per service (e.g., 99.95% for App Service with multiple ins
 
 ---
 
-# 7. Well-Architected Framework (Often Asked in Senior/Architect Interviews)
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 
 Microsoft's 5 pillars for designing good cloud solutions:
 
@@ -294,7 +294,7 @@ Microsoft's 5 pillars for designing good cloud solutions:
 
 ---
 
-# 8. Additional Azure Services Worth Knowing
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 
 | Service | Purpose |
 |---|---|
@@ -316,7 +316,7 @@ builder.Services.AddSignalR().AddAzureSignalR(builder.Configuration["Azure:Signa
 
 ---
 
-# 9. Identity — Going Deeper
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 
 ## 9.1 Entra ID (Azure AD) vs Entra ID B2C
 
@@ -352,7 +352,7 @@ Policies that require extra conditions before granting access — e.g., "require
 
 ---
 
-# 10. Cost & Pricing Models You Should Understand
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 
 | Model | Description |
 |---|---|
@@ -363,7 +363,7 @@ Policies that require extra conditions before granting access — e.g., "require
 
 ---
 
-# 11. Monitoring — Going Deeper
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 
 ## 11.1 Azure Monitor Components
 
@@ -394,7 +394,7 @@ App Service / AKS / Front Door can use this `/health` endpoint to automatically 
 
 ---
 
-# 12. Full Enterprise-Style Architecture Explanation (Common "Design a System" Interview Question)
+# Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)
 
 **Scenario: Design a scalable e-commerce .NET backend on Azure**
 
@@ -421,3 +421,196 @@ App Service / AKS / Front Door can use this `/health` endpoint to automatically 
 - Azure is vast — no one memorizes every service. Interviewers care more about **why you'd pick one service over another for a scenario** than raw memorization.
 - Always tie an Azure service back to a **.NET code example** when possible — it shows practical, not just theoretical, knowledge.
 - If asked "have you used Azure in production," be ready to describe **one real architecture decision** you made and why (even from a personal/learning project if you lack direct production experience).
+
+<!-- examples:start -->
+## More examples & practice
+
+The note names Azure Policy, NSGs, APIM, alerts and health checks, but shows only one-line commands for them. These examples show complete, working versions you can adapt.
+
+### Example 1 — A custom Azure Policy that blocks resources outside approved regions
+You want nobody in the subscription to create resources outside India. A policy definition holds the rule, and an assignment applies it to a scope with parameter values.
+`rules.json` holds the rule:
+```json
+{
+  "if": {
+    "not": { "field": "location", "in": "[parameters('allowedLocations')]" }
+  },
+  "then": { "effect": "deny" }
+}
+```
+`params.json` declares the parameter:
+```json
+{
+  "allowedLocations": {
+    "type": "Array",
+    "metadata": { "displayName": "Allowed locations", "strongType": "location" }
+  }
+}
+```
+```bash
+az policy definition create --name allowed-locations --display-name "Allowed locations" \
+  --mode Indexed --rules rules.json --params params.json
+
+az policy assignment create --name india-only --policy allowed-locations \
+  --scope /subscriptions/<subscription-id> \
+  --params '{ "allowedLocations": { "value": ["centralindia", "southindia"] } }'
+
+# Try to break the rule
+az storage account create -n stdemo12345 -g MyRG -l eastus --sku Standard_LRS
+```
+```text
+(RequestDisallowedByPolicy) Resource 'stdemo12345' was disallowed by policy.
+Policy: allowed-locations, Assignment: india-only
+```
+**Why it matters:** Policy checks every create request at ARM, so the rule holds for the Portal, CLI, Bicep and SDKs alike. RBAC would only have said who may create.
+
+### Example 2 — NSG rules and priority order in Bicep
+The note says the lowest priority number wins. Here an NSG allows HTTPS from the internet and then denies all other inbound traffic with a higher number.
+```bicep
+param location string = resourceGroup().location
+
+resource nsg 'Microsoft.Network/networkSecurityGroups@2023-09-01' = {
+  name: 'nsg-web'
+  location: location
+  properties: {
+    securityRules: [
+      {
+        name: 'AllowHTTPS'
+        properties: {
+          priority: 100
+          direction: 'Inbound'
+          access: 'Allow'
+          protocol: 'Tcp'
+          sourceAddressPrefix: 'Internet'
+          sourcePortRange: '*'
+          destinationAddressPrefix: '*'
+          destinationPortRange: '443'
+        }
+      }
+      {
+        name: 'DenyAllInbound'
+        properties: {
+          priority: 4000
+          direction: 'Inbound'
+          access: 'Deny'
+          protocol: '*'
+          sourceAddressPrefix: '*'
+          sourcePortRange: '*'
+          destinationAddressPrefix: '*'
+          destinationPortRange: '*'
+        }
+      }
+    ]
+  }
+}
+```
+| Packet | Rules checked in order | Result |
+|---|---|---|
+| TCP 443 from internet | 100 AllowHTTPS matches | Allowed |
+| TCP 3389 from internet | 100 no match, 4000 DenyAllInbound matches | Denied |
+
+**Why it matters:** Evaluation stops at the first match, so put specific allows at low numbers and the catch-all deny at a high number.
+
+### Example 3 — An APIM policy with per-client rate limiting
+`rate-limit` in the note counts calls for the whole subscription. Usually you want a limit per client IP, plus a cleaned-up response header.
+```xml
+<policies>
+    <inbound>
+        <base />
+        <!-- 10 calls per 60 seconds for each caller IP -->
+        <rate-limit-by-key calls="10"
+                           renewal-period="60"
+                           counter-key="@(context.Request.IpAddress)" />
+        <set-header name="X-Request-Source" exists-action="override">
+            <value>apim-gateway</value>
+        </set-header>
+    </inbound>
+    <backend>
+        <base />
+    </backend>
+    <outbound>
+        <base />
+        <set-header name="X-Powered-By" exists-action="delete" />
+    </outbound>
+    <on-error>
+        <base />
+    </on-error>
+</policies>
+```
+When the 11th call arrives in the same minute, APIM answers without touching your backend:
+```text
+HTTP/1.1 429 Too Many Requests
+Retry-After: 42
+```
+**Why it matters:** The gateway absorbs abusive traffic, so your .NET API never sees it.
+
+### Example 4 — Alerting on high CPU with an action group
+The note's alert command needs an action group that already exists. This sets up both parts and uses the App Service plan metric `CpuPercentage`.
+```bash
+# 1. WHO gets notified
+az monitor action-group create --name ag-oncall --resource-group MyRG \
+  --short-name oncall --action email admin admin@company.com
+
+# 2. WHEN to notify (scope is the App Service plan)
+PLAN_ID=$(az appservice plan show -n MyPlan -g MyRG --query id -o tsv)
+
+az monitor metrics alert create --name HighCpuAlert --resource-group MyRG \
+  --scopes $PLAN_ID \
+  --condition "avg CpuPercentage > 80" \
+  --window-size 5m --evaluation-frequency 1m \
+  --action ag-oncall
+```
+Then look at the matching request failures in Log Analytics with KQL:
+```text
+requests
+| where success == false and timestamp > ago(1h)
+| summarize failures = count() by resultCode
+| order by failures desc
+```
+> [!TIP]
+> `Percentage CPU` is a virtual machine metric. App Service and its plan use `CpuPercentage`, so check the metric name for each resource type.
+
+**Why it matters:** An alert rule only says when. The action group says who and how, and one group can serve many alerts.
+
+### Example 5 — Separate liveness and readiness health checks
+The note maps one `/health` endpoint. In practice App Service and Front Door should not remove an instance just because SQL is slow, so split cheap and deep checks.
+```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddHealthChecks()
+    // "live" = is the process up at all? No dependencies.
+    .AddCheck("self", () => HealthCheckResult.Healthy(), tags: new[] { "live" })
+    // "ready" = can we serve real traffic? Needs SQL (AspNetCore.HealthChecks.SqlServer).
+    .AddSqlServer(builder.Configuration.GetConnectionString("AzureSqlConnection")!,
+                  name: "sql", tags: new[] { "ready" });
+
+var app = builder.Build();
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("live")
+});
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready")
+});
+
+app.Run();
+```
+```text
+GET /health/live   -> 200 Healthy
+GET /health/ready  -> 503 Unhealthy   (SQL unreachable)
+```
+**Why it matters:** Point the load balancer probe at `/health/ready` and the restart probe at `/health/live`, so a database outage does not cause restart loops.
+
+### Practice
+1. Write the Azure CLI command that assigns the Reader role to `user@company.com` on a single resource group named `MyRG`.
+   **Answer:** `az role assignment create --assignee user@company.com --role Reader --scope /subscriptions/<sub-id>/resourceGroups/MyRG`
+2. In Example 2, you add a rule `AllowAdmin` with priority 4500 that allows port 22. Will SSH work? Why?
+   **Answer:** No. The deny rule at priority 4000 matches first and stops evaluation. Give the allow rule a number below 4000.
+3. Change the APIM policy so each signed-in user is limited, not each IP.
+   **Answer:** Use `counter-key="@(context.Subscription.Id)"` (per APIM subscription key) or the user identity claim from the validated JWT.
+<!-- examples:end -->

@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# covering all possible ways API calls happen between a React application and a .NET application
+<!-- part: React with a .NET Backend -->
+# React to .NET API Calls — Axios, React Query, File Upload & SignalR
 > From your notes · React · updated 4 Mar 2026
 
 <!-- visual:start -->

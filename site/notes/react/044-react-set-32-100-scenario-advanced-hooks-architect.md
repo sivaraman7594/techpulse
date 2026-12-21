@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# React Set 32 - 100 scenario --- advanced hooks, architecture patterns, performance optimization, React Rout…
+<!-- part: Real-Time Scenarios & Challenges -->
+# React Scenario Set 32 — 100 Scenarios on Advanced Hooks, Router v6, TypeScript & Testing
 > From your notes · React · updated 17 Mar 2026
 
 <!-- visual:start -->
@@ -835,3 +835,275 @@ const Home = React.lazy(() => import('./Home'));
   onMouseEnter={() => queryClient.prefetchQuery('dashboard', fetchDashboard)}
 >
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+Several answers in this note are only one sentence: WebSocket reconnection, the state reducer pattern, the plugin registry, router actions and error handling, and loading third-party scripts. These examples turn them into complete TypeScript code.
+
+### Example 1 — A WebSocket hook that reconnects with backoff (Q86, Q87)
+The note says "use setTimeout on onclose". A real hook also needs growing delays, a stop on unmount, and no reconnect after an intentional close.
+```tsx
+import { useEffect, useRef, useState } from "react";
+
+export function useWebSocket(url: string, onMessage: (data: string) => void) {
+  const [connected, setConnected] = useState(false);
+  const handlerRef = useRef(onMessage);
+  handlerRef.current = onMessage; // always call the latest handler without reconnecting
+
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let retry = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
+
+    const connect = () => {
+      ws = new WebSocket(url);
+      ws.onopen = () => { retry = 0; setConnected(true); };
+      ws.onmessage = (e) => handlerRef.current(String(e.data));
+      ws.onclose = () => {
+        setConnected(false);
+        if (disposed) return; // closed by cleanup, do not retry
+        const delay = Math.min(1000 * 2 ** retry++, 30_000); // 1s, 2s, 4s ... max 30s
+        timer = setTimeout(connect, delay);
+      };
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      ws?.close();
+    };
+  }, [url]);
+
+  return connected;
+}
+
+// Usage
+function Notifications() {
+  const [items, setItems] = useState<string[]>([]);
+  const online = useWebSocket("wss://example.com/notifications", (m) =>
+    setItems((prev) => [...prev, m])
+  );
+  return <p>{online ? "Live" : "Reconnecting..."} ({items.length} messages)</p>;
+}
+```
+```text
+close -> wait 1s -> retry fails -> wait 2s -> retry ok -> retry counter reset to 0
+```
+**Why it matters:** Without a delay cap and a `disposed` flag you get either a reconnect storm or a socket that revives after the component is gone.
+
+### Example 2 — The State Reducer pattern: let the caller change the rules (Q29)
+A `useCounter` hook has its own reducer, but the caller can wrap it to block or change a transition. The default behaviour is exported so callers can reuse it.
+```tsx
+import { useReducer } from "react";
+
+type State = { count: number };
+type Action = { type: "inc" } | { type: "dec" } | { type: "reset" };
+type Reducer = (state: State, action: Action) => State;
+
+export const defaultReducer: Reducer = (state, action) => {
+  switch (action.type) {
+    case "inc": return { count: state.count + 1 };
+    case "dec": return { count: state.count - 1 };
+    case "reset": return { count: 0 };
+  }
+};
+
+export function useCounter(reducer: Reducer = defaultReducer, initial = 0) {
+  const [state, dispatch] = useReducer(reducer, { count: initial });
+  return {
+    count: state.count,
+    inc: () => dispatch({ type: "inc" }),
+    dec: () => dispatch({ type: "dec" }),
+    reset: () => dispatch({ type: "reset" }),
+  };
+}
+
+// Consumer: never go above 5. Define the reducer outside the component (stable identity).
+const capped: Reducer = (state, action) => {
+  const next = defaultReducer(state, action);
+  return next.count > 5 ? state : next;
+};
+
+export function Limited() {
+  const { count, inc } = useCounter(capped);
+  return <button onClick={inc}>Count: {count}</button>;
+}
+```
+```text
+Clicks 1..5 -> Count: 1 ... Count: 5
+Click 6     -> Count: 5 (blocked by the custom reducer)
+```
+**Why it matters:** Library authors do not need a new prop for every rule; the caller composes the default reducer.
+
+### Example 3 — Router loader, action and error element together (Q36, Q37, Q44)
+The note shows a loader and an action in separate fragments, and `useRevalidator`. With `<Form>` and an `action`, React Router re-runs the loaders for you.
+```tsx
+import {
+  createBrowserRouter, Form, isRouteErrorResponse, redirect,
+  RouterProvider, useLoaderData, useRouteError,
+  type ActionFunctionArgs, type LoaderFunctionArgs,
+} from "react-router-dom";
+
+type User = { id: number; name: string };
+
+async function userLoader({ params }: LoaderFunctionArgs): Promise<User> {
+  const res = await fetch(`/api/users/${params.id}`);
+  if (res.status === 404) throw new Response("User not found", { status: 404 });
+  if (!res.ok) throw new Response("Server error", { status: res.status });
+  return res.json();
+}
+
+async function userAction({ params }: ActionFunctionArgs) {
+  await fetch(`/api/users/${params.id}`, { method: "DELETE" });
+  return redirect("/users"); // loaders for /users run after the redirect
+}
+
+function UserPage() {
+  const user = useLoaderData() as User;
+  return (
+    <>
+      <h1>{user.name}</h1>
+      <Form method="post" onSubmit={(e) => { if (!confirm("Delete?")) e.preventDefault(); }}>
+        <button type="submit">Delete user</button>
+      </Form>
+    </>
+  );
+}
+
+function RouteError() {
+  const error = useRouteError();
+  if (isRouteErrorResponse(error)) {
+    return <h1>{error.status}: {error.data}</h1>;
+  }
+  return <h1>Unexpected error</h1>;
+}
+
+const router = createBrowserRouter([
+  {
+    path: "/users/:id",
+    element: <UserPage />,
+    loader: userLoader,
+    action: userAction,
+    errorElement: <RouteError />,
+  },
+]);
+
+export default function App() { return <RouterProvider router={router} />; }
+```
+```text
+GET /users/99 (API returns 404)  ->  "404: User not found"
+```
+**Why it matters:** Loading, mutation and error states live in the route config, so components contain no `useEffect` fetching.
+
+### Example 4 — A plugin registry with Context (Q35)
+Plugins register themselves on mount and the host renders whatever is registered. The registry is a Context holding a list and a `register` function that returns an unregister callback.
+```tsx
+import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from "react";
+
+type Plugin = { id: string; title: string; render: () => ReactNode };
+type Registry = { plugins: Plugin[]; register: (p: Plugin) => () => void };
+
+const RegistryContext = createContext<Registry | null>(null);
+
+export function PluginHost({ children }: { children: ReactNode }) {
+  const [plugins, setPlugins] = useState<Plugin[]>([]);
+  const register = useCallback((p: Plugin) => {
+    setPlugins((prev) => [...prev.filter((x) => x.id !== p.id), p]);
+    return () => setPlugins((prev) => prev.filter((x) => x.id !== p.id));
+  }, []);
+  return (
+    <RegistryContext.Provider value={{ plugins, register }}>
+      {children}
+      <aside>
+        {plugins.map((p) => (
+          <section key={p.id}>
+            <h3>{p.title}</h3>
+            {p.render()}
+          </section>
+        ))}
+      </aside>
+    </RegistryContext.Provider>
+  );
+}
+
+export function useRegisterPlugin(plugin: Plugin) {
+  const ctx = useContext(RegistryContext);
+  if (!ctx) throw new Error("useRegisterPlugin must be used inside <PluginHost>");
+  const { register } = ctx;
+  useEffect(() => register(plugin), [register, plugin]); // plugin must be a stable object
+}
+
+// A plugin is just a component that registers itself
+const weather: Plugin = { id: "weather", title: "Weather", render: () => <p>21 C, sunny</p> };
+export function WeatherPlugin() {
+  useRegisterPlugin(weather);
+  return null;
+}
+```
+> [!TIP]
+> Define the plugin object outside the component (or memoize it) so the effect does not re-register on each render.
+
+### Example 5 — Load a third-party script once (Q94)
+The note suggests a custom hook that appends a script and resolves on load. This one shares loads between components and reports status.
+```tsx
+import { useEffect, useState } from "react";
+
+type Status = "loading" | "ready" | "error";
+
+export function useScript(src: string): Status {
+  const [status, setStatus] = useState<Status>(() =>
+    document.querySelector(`script[src="${src}"]`)?.getAttribute("data-loaded") === "true"
+      ? "ready"
+      : "loading"
+  );
+
+  useEffect(() => {
+    let script = document.querySelector<HTMLScriptElement>(`script[src="${src}"]`);
+    if (!script) {
+      script = document.createElement("script");
+      script.src = src;
+      script.async = true;
+      document.body.appendChild(script);
+    }
+    const onLoad = () => { script!.setAttribute("data-loaded", "true"); setStatus("ready"); };
+    const onError = () => setStatus("error");
+
+    if (script.getAttribute("data-loaded") === "true") setStatus("ready");
+    script.addEventListener("load", onLoad);
+    script.addEventListener("error", onError);
+    return () => {
+      script!.removeEventListener("load", onLoad);
+      script!.removeEventListener("error", onError);
+    };
+  }, [src]);
+
+  return status;
+}
+
+// Usage
+export function Map() {
+  const status = useScript("https://maps.example.com/sdk.js");
+  if (status === "loading") return <p>Loading map...</p>;
+  if (status === "error") return <p>Map failed to load.</p>;
+  return <div id="map" style={{ height: 300 }} />;
+}
+```
+**Why it matters:** Two components can call the hook and the script is still added only once.
+
+### Practice
+1. In Example 1, why is `handlerRef` used instead of putting `onMessage` in the effect dependencies?
+   **Answer:** If `onMessage` were a dependency, every render with a new function would close and reopen the socket. The ref keeps the connection stable and still calls the newest handler.
+2. Change the capped reducer in Example 2 so it also blocks values below 0.
+   **Answer:**
+   ```tsx
+   const bounded: Reducer = (state, action) => {
+     const next = defaultReducer(state, action);
+     return next.count < 0 || next.count > 5 ? state : next;
+   };
+   ```
+3. Which hook gives a component a stable id for `htmlFor` that also matches on the server?
+   **Answer:** `useId()`, for example `const id = useId(); <label htmlFor={id}>Email</label><input id={id} />`.
+<!-- examples:end -->

@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Azure Fundamentals - Required
+<!-- part: Azure Fundamentals & Service Overviews -->
+# Azure Fundamentals Required — AI, Analytics, Compute, Storage, Identity & DevOps
 > From your notes · Azure · updated 23 Jan 2026
 
 <!-- visual:start -->
@@ -35,10 +35,10 @@ flowchart LR
 
 ### Quick example
 ```bash
-# Create an Azure OpenAI resource (Cognitive Services account)
+# Azure Fundamentals Required — AI, Analytics, Compute, Storage, Identity & DevOps
 az cognitiveservices account create -g rg-ai -n my-openai --kind OpenAI --sku S0 -l swedencentral
 az cognitiveservices account show -g rg-ai -n my-openai --query properties.endpoint -o tsv
-# https://my-openai.openai.azure.com/
+# Azure Fundamentals Required — AI, Analytics, Compute, Storage, Identity & DevOps
 ```
 
 > [!TIP]
@@ -201,3 +201,137 @@ Azure Developer Tools aid coding/debugging/deployment, while DevOps focuses on C
 - **GitHub Copilot**: AI developer tool. Key features: Code suggestions, velocity boost.
 
 This should provide a solid foundation for your document. If you need expansions, code examples, or details on pricing/compliance, let me know!
+
+<!-- examples:start -->
+## More examples & practice
+
+The note describes services in eight categories but has no code. These examples show a few of them working together: Event Hubs and Stream Analytics (analytics), Event Grid (integration), managed identities (identity) and the Azure Developer CLI (developer tools).
+
+### Example 1 — Sending telemetry to Event Hubs from C#
+Event Hubs is the front door for high-volume data such as device readings. A producer groups events into a batch and sends it in one call, using Entra ID rather than a key.
+```csharp
+using Azure.Identity;
+using Azure.Messaging.EventHubs;
+using Azure.Messaging.EventHubs.Producer;
+
+await using var producer = new EventHubProducerClient(
+    "my-namespace.servicebus.windows.net",
+    "telemetry",                       // event hub name
+    new DefaultAzureCredential());
+
+using EventDataBatch batch = await producer.CreateBatchAsync();
+
+var readings = new[]
+{
+    new { deviceId = "sensor-1", temperature = 24.5, eventTime = DateTime.UtcNow },
+    new { deviceId = "sensor-2", temperature = 33.1, eventTime = DateTime.UtcNow }
+};
+
+foreach (var reading in readings)
+{
+    var evt = new EventData(BinaryData.FromObjectAsJson(reading));
+    if (!batch.TryAdd(evt))
+        throw new InvalidOperationException("Event is too large for the batch.");
+}
+
+await producer.SendAsync(batch);
+Console.WriteLine($"Sent {batch.Count} events");
+```
+```text
+Sent 2 events
+```
+> [!IMPORTANT]
+> The caller needs the `Azure Event Hubs Data Sender` role on the namespace or event hub.
+
+**Why it matters:** Batching is how Event Hubs reaches millions of events per second. Sending one event per call would be slow and costly.
+
+### Example 2 — A Stream Analytics query that finds hot devices in one-minute windows
+Stream Analytics reads from Event Hubs and uses a SQL-like language. This query averages the temperature per device per minute and keeps only the readings above 30.
+```sql
+SELECT
+    deviceId,
+    System.Timestamp() AS windowEnd,
+    AVG(temperature)   AS avgTemperature
+INTO
+    [alerts-output]
+FROM
+    [telemetry-input] TIMESTAMP BY eventTime
+GROUP BY
+    deviceId,
+    TumblingWindow(minute, 1)
+HAVING
+    AVG(temperature) > 30
+```
+Given the two readings from Example 1 in the same minute, the output sent to the destination is:
+| deviceId | windowEnd | avgTemperature |
+|---|---|---|
+| sensor-2 | 2026-01-23T10:01:00Z | 33.1 |
+
+**Why it matters:** The window turns an endless stream into small groups you can aggregate. `TIMESTAMP BY` makes windows follow the event time, not the arrival time.
+
+### Example 3 — Reacting to a new blob with Event Grid and a Function
+Event Grid is listed under Integration. This subscription runs an Azure Function every time a blob is created in a storage account.
+```bash
+STORAGE_ID=$(az storage account show -n mystorage -g rg-demo --query id -o tsv)
+FUNC_ID=$(az functionapp function show -g rg-demo -n func-demo --function-name OnBlobCreated --query id -o tsv)
+
+az eventgrid event-subscription create \
+  --name blob-created-sub \
+  --source-resource-id $STORAGE_ID \
+  --endpoint-type azurefunction \
+  --endpoint $FUNC_ID \
+  --included-event-types Microsoft.Storage.BlobCreated
+```
+The Function receives an event like this:
+```json
+{
+  "eventType": "Microsoft.Storage.BlobCreated",
+  "subject": "/blobServices/default/containers/uploads/blobs/report.pdf",
+  "data": { "contentType": "application/pdf", "contentLength": 48213 }
+}
+```
+**Why it matters:** Nothing polls the storage account. Event Grid pushes a small event only when something happens, and you pay per event.
+
+### Example 4 — A user-assigned managed identity shared by two apps
+The note lists Managed Identities as credential-free authentication. A user-assigned identity is a separate resource you create once and attach to several apps.
+```bash
+az identity create -g rg-demo -n id-shared-apps
+
+PRINCIPAL_ID=$(az identity show -g rg-demo -n id-shared-apps --query principalId -o tsv)
+IDENTITY_ID=$(az identity show -g rg-demo -n id-shared-apps --query id -o tsv)
+VAULT_ID=$(az keyvault show -n kv-demo-12345 --query id -o tsv)
+
+# Give the identity read access to secrets
+az role assignment create --assignee-object-id $PRINCIPAL_ID \
+  --assignee-principal-type ServicePrincipal \
+  --role "Key Vault Secrets User" --scope $VAULT_ID
+
+# Attach the same identity to two web apps
+az webapp identity assign -g rg-demo -n web-orders --identities $IDENTITY_ID
+az webapp identity assign -g rg-demo -n web-billing --identities $IDENTITY_ID
+```
+**Why it matters:** Both apps get the same access with one role assignment. A system-assigned identity would need one assignment per app and disappears when the app is deleted.
+
+### Example 5 — Provision and deploy a whole app with the Azure Developer CLI
+`azd` is in the Developer Tools list. A template contains the app code, Bicep files and a pipeline, so one command provisions and deploys.
+```bash
+azd auth login
+azd init --template todo-csharp-sql      # clones a sample .NET app with its Bicep files
+azd up                                   # provision resources and deploy the code
+azd monitor --overview                   # open Application Insights
+azd down                                 # delete everything when finished
+```
+```text
+SUCCESS: Your application was provisioned and deployed to Azure in 6 minutes.
+Endpoint: https://app-web-xxxxxxxx.azurewebsites.net/
+```
+**Why it matters:** `azd down` removes the resources it created, so trying a template does not leave a surprise bill.
+
+### Practice
+1. Which Azure service would you pick to collect clicks from a website at very high volume, and which to run a SQL-like query on them as they arrive?
+   **Answer:** Event Hubs to ingest, Stream Analytics to query the stream.
+2. Create a Spot VM that is deallocated, not deleted, when Azure needs the capacity back.
+   **Answer:** `az vm create -g rg-demo -n vm-spot --image Ubuntu2204 --priority Spot --max-price -1 --eviction-policy Deallocate --admin-username azureuser --generate-ssh-keys`
+3. In Example 4, which role is needed for the apps to read (not change) secrets?
+   **Answer:** `Key Vault Secrets User`
+<!-- examples:end -->

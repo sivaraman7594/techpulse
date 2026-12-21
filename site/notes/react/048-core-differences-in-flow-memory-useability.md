@@ -1,5 +1,5 @@
 <!-- part: React vs Angular -->
-# core differences in flow, memory, useability
+# React vs Angular — Application Flow, API Calls & Memory Behaviour
 > From your notes · React vs Angular · updated 5 Mar 2026
 
 <!-- visual:start -->
@@ -267,3 +267,198 @@ You might notice the Angular code is longer. Here is the architectural reasoning
 
 **Angular Flow:**
 `Component Init` $\rightarrow$ `Service Injected` $\rightarrow$ `http.get(Observable)` $\rightarrow$ `Subscribe` $\rightarrow$ `Zone.js detects async event` $\rightarrow$ `Change Detection Cycle` $\rightarrow$ `Update Real DOM` $\rightarrow$ `Unsubscribe on Destroy`
+
+<!-- examples:start -->
+## More examples & practice
+
+The note compares the flow and the API style of React and Angular with one product-list sample. These examples go further: a live stream (Observables vs Promises), the modern Angular version without manual unsubscribe, how each framework cancels work, and how each is unit tested.
+
+### Example 1 — A live price: where Observables are stronger than Promises
+The note says a Promise gives the price "right now" while an Observable can give it every second. Here is that stock price in Angular 17+, with polling, retry and automatic cleanup.
+```ts
+import { Component, Injectable, inject } from "@angular/core";
+import { toSignal } from "@angular/core/rxjs-interop";
+import { HttpClient } from "@angular/common/http";
+import { Observable, map, retry, switchMap, timer } from "rxjs";
+
+@Injectable({ providedIn: "root" })
+export class PriceService {
+  private http = inject(HttpClient);
+
+  price$(symbol: string): Observable<number> {
+    return timer(0, 1000).pipe(                       // now, then every second
+      switchMap(() => this.http.get<{ price: number }>(`/api/prices/${symbol}`)),
+      map((r) => r.price),
+      retry({ count: 3, delay: 2000 })                // wait 2 s, resubscribe, up to 3 times
+    );
+  }
+}
+
+@Component({
+  selector: "app-price",
+  standalone: true,
+  template: `
+    @if (price() !== null) {
+      <p>MSFT: {{ price() }}</p>
+    } @else {
+      <p>Loading...</p>
+    }
+  `,
+})
+export class PriceComponent {
+  // toSignal subscribes now and unsubscribes when the component is destroyed
+  price = toSignal(inject(PriceService).price$("MSFT"), { initialValue: null });
+}
+```
+`switchMap` also cancels the previous HTTP call if it is still running when the next tick arrives.
+
+**Why it matters:** Polling, retry and cancellation are three operators, and no `ngOnDestroy` is needed.
+
+### Example 2 — The same live price in React (what you write by hand)
+React has no built-in stream type, so the interval, the abort and the cleanup are your code.
+```tsx
+import { useEffect, useState } from "react";
+
+export function usePrice(symbol: string) {
+  const [price, setPrice] = useState<number | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function load() {
+      try {
+        const res = await fetch(`/api/prices/${symbol}`, { signal: controller.signal });
+        if (!res.ok) return; // keep the last price on a bad response
+        const data: { price: number } = await res.json();
+        setPrice(data.price);
+      } catch (e) {
+        if ((e as Error).name !== "AbortError") console.error(e);
+      }
+    }
+
+    load();
+    const id = setInterval(load, 1000);
+    return () => {
+      clearInterval(id);
+      controller.abort(); // cancels the request in flight
+    };
+  }, [symbol]);
+
+  return price;
+}
+
+export function Price() {
+  const price = usePrice("MSFT");
+  return price === null ? <p>Loading...</p> : <p>MSFT: {price}</p>;
+}
+```
+If you want retry, caching and de-duplication too, use TanStack Query, which does it for you:
+```tsx
+import { useQuery } from "@tanstack/react-query";
+
+const { data: price } = useQuery({
+  queryKey: ["price", "MSFT"],
+  queryFn: async ({ signal }) => (await fetch("/api/prices/MSFT", { signal })).json() as Promise<{ price: number }>,
+  refetchInterval: 1000,
+  retry: 3,
+});
+```
+**Why it matters:** The difference in the note ("manual vs built-in") is mostly about who writes the cleanup: your code in React, the operators in Angular, or a library on either side.
+
+### Example 3 — The note's Angular product list, written the modern way
+The note's component uses `ngOnInit`, `Subscription` and `*ngFor`. Angular 17+ can do the same with `inject`, a signal and the new control flow. There is no manual unsubscribe and no `loading` flag to keep in sync.
+```ts
+import { Component, inject } from "@angular/core";
+import { toSignal } from "@angular/core/rxjs-interop";
+import { HttpClient } from "@angular/common/http";
+import { catchError, map, of, startWith } from "rxjs";
+
+type Product = { id: number; name: string };
+type State = { loading: boolean; error: string | null; items: Product[] };
+
+@Component({
+  selector: "app-product-list",
+  standalone: true,
+  template: `
+    @let s = state();
+    @if (s.loading) {
+      <p>Loading...</p>
+    } @else if (s.error) {
+      <p>Error: {{ s.error }}</p>
+    } @else {
+      <ul>
+        @for (p of s.items; track p.id) {
+          <li>{{ p.name }}</li>
+        } @empty {
+          <li>No products.</li>
+        }
+      </ul>
+    }
+  `,
+})
+export class ProductListComponent {
+  private http = inject(HttpClient);
+
+  state = toSignal(
+    this.http.get<Product[]>("/api/products").pipe(
+      map((items): State => ({ loading: false, error: null, items })),
+      catchError((e) => of<State>({ loading: false, error: e.message, items: [] })),
+      startWith<State>({ loading: true, error: null, items: [] })
+    ),
+    { requireSync: true } // startWith guarantees a value right away
+  );
+}
+```
+Provide `provideHttpClient()` in `app.config.ts` for `HttpClient` to work in a standalone app.
+
+**Why it matters:** The "memory leak" worry in the note disappears, because `toSignal` unsubscribes when the component is destroyed.
+
+### Example 4 — Testing: swapping the service in Angular vs mocking the module in React
+The note says Angular DI makes tests easier. Both ways work, so compare them with the same assertion.
+
+Angular (provider override, no module patching):
+```ts
+import { TestBed } from "@angular/core/testing";
+import { of } from "rxjs";
+import { ProductListComponent } from "./product-list.component";
+import { ProductService } from "./product.service";
+
+describe("ProductListComponent", () => {
+  it("renders products from the service", () => {
+    TestBed.configureTestingModule({
+      imports: [ProductListComponent],
+      providers: [
+        { provide: ProductService, useValue: { getProducts: () => of([{ id: 1, name: "Pen" }]) } },
+      ],
+    });
+    const fixture = TestBed.createComponent(ProductListComponent);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain("Pen");
+  });
+});
+```
+React (mock the imported module):
+```tsx
+import { render, screen } from "@testing-library/react";
+import { vi } from "vitest";
+import ProductList from "./ProductList";
+import * as api from "./api";
+
+vi.mock("./api"); // every export becomes a mock function
+
+it("renders products from the api module", async () => {
+  vi.mocked(api.fetchProducts).mockResolvedValue([{ id: 1, name: "Pen" }]);
+  render(<ProductList />);
+  expect(await screen.findByText("Pen")).toBeInTheDocument();
+});
+```
+**Why it matters:** Both are easy once you know the tool. Angular needs no mocking library; React needs the test runner's module mocking (or MSW to mock at the network level).
+
+### Practice
+1. What does `switchMap` do when a new value arrives while the previous HTTP request is still running?
+   **Answer:** It unsubscribes from the old inner Observable, which cancels the HTTP request, and starts the new one.
+2. In React, a request finishes after the component unmounted. What is the clean fix?
+   **Answer:** Create an `AbortController` in the effect, pass `signal` to `fetch`, and call `controller.abort()` in the cleanup function.
+3. Name the Angular feature that replaces `subscribe` plus `ngOnDestroy` in a template.
+   **Answer:** The `async` pipe (`products$ | async`), or in newer code `toSignal(products$)`.
+<!-- examples:end -->

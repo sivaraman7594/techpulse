@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# Complete Azure Challenges & Solutions Guide for .NET Developers (Deepseek)
+<!-- part: Failure Scenarios, Challenges & Resolutions -->
+# Azure Challenges & Solutions Guide for .NET Developers — Extended Edition (Deepseek)
 > From your notes · Deepseek · updated 13 Aug 2026
 
 <!-- visual:start -->
@@ -36,7 +36,7 @@ az role assignment create --assignee-object-id <principalId> \
   --assignee-principal-type ServicePrincipal \
   --role "Key Vault Secrets User" \
   --scope $(az keyvault show -n kv-myapp --query id -o tsv)
-# App can now read secrets with DefaultAzureCredential
+# Azure Challenges & Solutions Guide for .NET Developers — Extended Edition (Deepseek)
 ```
 
 > [!TIP]
@@ -660,7 +660,7 @@ Root Cause Analysis:
 Solution Architecture:
 
 ```yaml
-# container-app.yaml - Optimized Container App Configuration
+# Azure Challenges & Solutions Guide for .NET Developers — Extended Edition (Deepseek)
 apiVersion: app.containers.azure.com/v1alpha1
 kind: ContainerApp
 metadata:
@@ -3100,7 +3100,7 @@ public class LoadTestService : BackgroundService
 Autoscaling Configuration:
 
 ```yaml
-# app-service-scaling.yaml
+# Azure Challenges & Solutions Guide for .NET Developers — Extended Edition (Deepseek)
 apiVersion: Microsoft.Web/sites/config
 kind: webapp
 name: myapp
@@ -3126,7 +3126,7 @@ properties:
     actions:
       actionType: "Recycle"
 
-# KEDA scaling rules
+# Azure Challenges & Solutions Guide for .NET Developers — Extended Edition (Deepseek)
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
@@ -3315,3 +3315,164 @@ Logging Centralized Logging Log Analytics
 Scaling Auto-scaling KEDA
 
 This guide provides a solid foundation for building resilient, scalable, and well-monitored .NET applications on Azure. Each solution includes practical code examples that can be adapted to your specific use cases.
+
+<!-- examples:start -->
+## More examples & practice
+
+This guide has long C# solutions. These examples add what it only mentions: defining identity and roles in Bicep, checkpointing in batches, a keyless user delegation SAS, a KQL query for failures, and an autoscale rule set from the CLI.
+
+### Example 1 — Prevent Challenge 1 in Bicep (identity and role as code)
+The note says to prevent 403 errors by defining the identity and role in Bicep. This template creates the web app with a system identity and grants it Key Vault Secrets User on the vault, so nobody can forget the step.
+```bicep
+param location string = resourceGroup().location
+param appName string
+param planId string
+param vaultName string
+
+resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
+  name: vaultName
+}
+
+resource app 'Microsoft.Web/sites@2023-01-01' = {
+  name: appName
+  location: location
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    serverFarmId: planId
+    httpsOnly: true
+    siteConfig: { alwaysOn: true, minTlsVersion: '1.2' }
+  }
+}
+
+// Built-in role: Key Vault Secrets User
+var secretsUserRoleId = '4633458b-17de-408a-b874-0445c86b69e6'
+
+resource kvRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(vault.id, app.id, secretsUserRoleId)
+  scope: vault
+  properties: {
+    principalId: app.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', secretsUserRoleId)
+  }
+}
+```
+```bash
+az deployment group create -g rg-app --template-file main.bicep \
+  --parameters appName=my-app planId=<planResourceId> vaultName=kv-myapp
+```
+**Why it matters:** The scope is the vault itself, the identity is created in the same deployment, and the role name is a stable `guid()` so redeploying does not fail.
+
+### Example 2 — Checkpoint every N events, not every event (Challenge 8)
+The note's consumer calls `UpdateCheckpointAsync` after every event. Each call writes a blob to storage, which slows the processor and adds to lag. Batching the checkpoint is the common fix.
+```csharp
+using System.Collections.Concurrent;
+using Azure.Messaging.EventHubs.Processor;
+
+private const int CheckpointEvery = 100;
+private readonly ConcurrentDictionary<string, int> _sinceCheckpoint = new();
+
+private async Task ProcessEventAsync(ProcessEventArgs args)
+{
+    if (!args.HasEvent) return;
+
+    await HandleAsync(args.Data, args.CancellationToken);
+
+    var count = _sinceCheckpoint.AddOrUpdate(args.Partition.PartitionId, 1, (_, n) => n + 1);
+    if (count >= CheckpointEvery)
+    {
+        await args.UpdateCheckpointAsync(args.CancellationToken);
+        _sinceCheckpoint[args.Partition.PartitionId] = 0;
+    }
+}
+```
+```text
+Partition 0: 100 events processed -> 1 checkpoint write (was 100)
+Restart after crash: replay at most the last 99 events from partition 0
+```
+> [!WARNING]
+> Event Hubs is at-least-once. Because you may replay up to N events after a restart, the handler must be idempotent.
+
+**Why it matters:** You trade a small amount of replay for far fewer storage writes. Choose N from how much replay you can tolerate.
+
+### Example 3 — Blob SAS without the account key (user delegation)
+The note generates a SAS from the storage account key. A user delegation SAS is signed with Entra ID credentials, so no key is needed and access can be revoked by removing the role.
+```csharp
+using Azure.Identity;
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
+using Azure.Storage.Sas;
+
+var service = new BlobServiceClient(
+    new Uri("https://mystorageacct.blob.core.windows.net"),
+    new DefaultAzureCredential());
+
+// Key valid for 1 hour; start slightly in the past to allow for clock skew
+UserDelegationKey key = await service.GetUserDelegationKeyAsync(
+    DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(1));
+
+var sas = new BlobSasBuilder(BlobSasPermissions.Read, DateTimeOffset.UtcNow.AddMinutes(15))
+{
+    BlobContainerName = "invoices",
+    BlobName = "2026/inv-1001.pdf",
+    Resource = "b"
+};
+
+var blob = service.GetBlobContainerClient("invoices").GetBlobClient("2026/inv-1001.pdf");
+var uri = new BlobUriBuilder(blob.Uri)
+{
+    Sas = sas.ToSasQueryParameters(key, service.AccountName)
+};
+Console.WriteLine(uri.ToUri());
+```
+```text
+https://mystorageacct.blob.core.windows.net/invoices/2026/inv-1001.pdf?sv=...&se=...&sp=r&skoid=...&sig=...
+```
+**Why it matters:** The app identity needs a role that can get the delegation key, such as Storage Blob Data Contributor or Storage Blob Delegator. The link expires in 15 minutes and no key is ever stored.
+
+### Example 4 — Find the failing requests with KQL (Challenge 11)
+Users report errors after a deployment. This query on a workspace-based Application Insights resource shows which operations fail, and with which status code.
+```kql
+AppRequests
+| where TimeGenerated > ago(1h)
+| summarize
+    Total = count(),
+    Failed = countif(Success == false),
+    P95Ms = percentile(DurationMs, 95)
+    by Name, ResultCode
+| extend FailRatePct = round(100.0 * Failed / Total, 1)
+| where Failed > 0
+| order by Failed desc
+```
+| Name | ResultCode | Total | Failed | P95Ms | FailRatePct |
+|---|---|---|---|---|---|
+| GET /api/orders/{id} | 500 | 1840 | 212 | 3120 | 11.5 |
+| POST /api/orders | 403 | 640 | 640 | 45 | 100.0 |
+
+**Why it matters:** A 100% failure rate with a 403 and a low latency points at identity or RBAC (Challenge 1). A partial rate with high P95 points at a slow dependency.
+
+### Example 5 — Autoscale an App Service plan from the CLI (Challenge 12)
+The note shows YAML-style config. With the Azure CLI you create the autoscale setting and a scale-out and scale-in rule for the plan.
+```bash
+planId=$(az appservice plan show -g rg-app -n plan-app --query id -o tsv)
+
+az monitor autoscale create -g rg-app --resource $planId \
+  --resource-type Microsoft.Web/serverfarms \
+  --name autoscale-plan-app --min-count 2 --max-count 10 --count 2
+
+az monitor autoscale rule create -g rg-app --autoscale-name autoscale-plan-app \
+  --condition "CpuPercentage > 70 avg 10m" --scale out 2
+
+az monitor autoscale rule create -g rg-app --autoscale-name autoscale-plan-app \
+  --condition "CpuPercentage < 30 avg 10m" --scale in 1
+```
+**Why it matters:** Scale out fast (add 2) and scale in slowly (remove 1) with a gap between 70 and 30. That gap stops flapping, where instances are added and removed again and again.
+
+### Practice
+1. Why should a Bicep role assignment name use `guid(scope.id, principal, roleId)`?
+   **Answer:** The name must be a GUID and must be the same on every deployment. A deterministic `guid()` keeps it idempotent, so redeploying does not create a duplicate or fail.
+2. An Event Hubs processor checkpoints every 500 events and crashes. What is the worst case on restart?
+   **Answer:** Up to 499 events per partition are processed again. The handler must be idempotent.
+3. What role lets an identity request a user delegation key?
+   **Answer:** Storage Blob Delegator, or a broader data role such as Storage Blob Data Contributor.
+<!-- examples:end -->

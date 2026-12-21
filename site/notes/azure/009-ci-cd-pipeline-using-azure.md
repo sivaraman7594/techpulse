@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# CI/CD pipeline using Azure
+<!-- part: CI/CD Pipelines & Deployment -->
+# CI/CD Pipeline Using Azure DevOps — YAML Build and Release Stages
 > From your notes · CI/CD · updated 23 Jan 2026
 
 <!-- visual:start -->
@@ -38,7 +38,7 @@ steps:
   inputs: { packageType: sdk, version: 8.x }
 - task: DotNetCoreCLI@2
   inputs: { command: build, projects: "**/*.csproj" }
-# Build runs on each push to main
+# CI/CD Pipeline Using Azure DevOps — YAML Build and Release Stages
 ```
 
 > [!TIP]
@@ -126,3 +126,195 @@ Once the build is successful, you need to "Release" it to a server (like an Azur
 * **Consistency:** It is easier to copy-paste snippets of YAML between different projects than to re-click visual menus.
 
 **Would you like me to provide a specific YAML template for a particular technology, such as a React frontend or a Java/Maven backend?**
+
+<!-- examples:start -->
+## More examples & practice
+
+The note shows a build snippet and one deploy task. These examples put the pieces together into a real multi-stage pipeline with environments, secrets, templates and a slot swap.
+
+### Example 1 — A multi-stage pipeline: build, test, publish artifact, deploy to Dev then Production
+The note describes stages, jobs and artifacts. Here is a complete `azure-pipelines.yml` with all three. The Production stage uses an Environment, which is where an approval is attached.
+```yaml
+trigger:
+  branches:
+    include: [ main ]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  buildConfiguration: Release
+
+stages:
+- stage: Build
+  jobs:
+  - job: BuildTest
+    steps:
+    - task: UseDotNet@2
+      inputs: { packageType: sdk, version: 8.x }
+
+    - task: DotNetCoreCLI@2
+      displayName: Test
+      inputs:
+        command: test
+        projects: '**/*Tests/*.csproj'
+        arguments: '-c $(buildConfiguration)'      # also publishes the test results
+
+    - task: DotNetCoreCLI@2
+      displayName: Publish
+      inputs:
+        command: publish
+        projects: 'src/MyWebApi/MyWebApi.csproj'
+        publishWebProjects: false
+        arguments: '-c $(buildConfiguration) -o $(Build.ArtifactStagingDirectory)'
+        zipAfterPublish: true
+
+    - publish: $(Build.ArtifactStagingDirectory)
+      artifact: drop
+
+- stage: DeployDev
+  dependsOn: Build
+  jobs:
+  - deployment: Dev
+    environment: dev
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: AzureWebApp@1
+            inputs:
+              azureSubscription: 'MyAzureServiceConnection'
+              appType: webAppLinux
+              appName: 'my-web-app-dev'
+              package: '$(Pipeline.Workspace)/drop/**/*.zip'
+
+- stage: DeployProd
+  dependsOn: DeployDev
+  condition: succeeded()
+  jobs:
+  - deployment: Prod
+    environment: production          # add "Approvals" on this Environment in the UI
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: AzureWebApp@1
+            inputs:
+              azureSubscription: 'MyAzureServiceConnection'
+              appType: webAppLinux
+              appName: 'my-web-app-prod'
+              package: '$(Pipeline.Workspace)/drop/**/*.zip'
+```
+```text
+Build         succeeded
+DeployDev     succeeded
+DeployProd    waiting for approval (environment: production)
+```
+**Why it matters:** The same zip built once is deployed to both environments. Nothing is rebuilt between Dev and Production.
+
+### Example 2 — Using a variable group and secret variables safely
+The note says variable groups hold secrets. One catch: secret variables are not automatically available to scripts as environment variables, so you must map them.
+```yaml
+variables:
+- group: myapp-secrets            # Pipelines > Library; can be linked to Key Vault
+- name: apiBaseUrl
+  value: 'https://api.example.com'
+
+steps:
+- script: |
+    echo "Calling $API_BASE_URL"
+    ./run-integration-tests.sh
+  displayName: Integration tests
+  env:
+    API_BASE_URL: $(apiBaseUrl)
+    DB_CONNECTION: $(DbConnection)     # secret from the variable group, mapped explicitly
+```
+```text
+Calling https://api.example.com
+```
+If a script echoes the secret, the log shows it masked:
+```text
+DB_CONNECTION=***
+```
+> [!WARNING]
+> Masking only hides the exact value. A secret that is transformed (for example Base64-encoded) is not masked, so never print secrets.
+
+**Why it matters:** Secrets stay out of the YAML in Git, and the `env:` mapping makes it clear which step can see them.
+
+### Example 3 — Reusable step templates and smarter triggers
+The same build steps are usually needed in several pipelines. A template holds them once, and trigger filters avoid running for documentation-only changes.
+`templates/dotnet-build.yml`:
+```yaml
+parameters:
+- name: project
+  type: string
+- name: configuration
+  type: string
+  default: Release
+
+steps:
+- task: UseDotNet@2
+  inputs: { packageType: sdk, version: 8.x }
+- script: dotnet build ${{ parameters.project }} -c ${{ parameters.configuration }}
+  displayName: Build ${{ parameters.project }}
+```
+`azure-pipelines.yml`:
+```yaml
+trigger:
+  branches:
+    include: [ main ]
+  paths:
+    exclude: [ docs/*, '*.md' ]
+
+pr:
+  branches:
+    include: [ main ]            # build every pull request to main
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+- template: templates/dotnet-build.yml
+  parameters:
+    project: src/MyWebApi/MyWebApi.csproj
+```
+**Why it matters:** A fix to the build recipe is made in one file and every pipeline gets it. A README change no longer triggers a build.
+
+### Example 4 — Deploy to a staging slot, then swap
+The Production stage in Example 1 deploys straight to the live app. A slot deploys first, then swaps, which is zero-downtime. This needs at least a Standard App Service plan.
+```yaml
+steps:
+- task: AzureWebApp@1
+  displayName: Deploy to staging slot
+  inputs:
+    azureSubscription: 'MyAzureServiceConnection'
+    appType: webAppLinux
+    appName: 'my-web-app-prod'
+    deployToSlotOrASE: true
+    resourceGroupName: 'MyResourceGroup'
+    slotName: 'staging'
+    package: '$(Pipeline.Workspace)/drop/**/*.zip'
+
+- script: curl --fail --retry 5 --retry-delay 5 https://my-web-app-prod-staging.azurewebsites.net/health
+  displayName: Smoke test
+
+- task: AzureAppServiceManage@0
+  displayName: Swap staging to production
+  inputs:
+    azureSubscription: 'MyAzureServiceConnection'
+    Action: 'Swap Slots'
+    WebAppName: 'my-web-app-prod'
+    ResourceGroupName: 'MyResourceGroup'
+    SourceSlot: 'staging'
+    SwapWithProduction: true
+```
+**Why it matters:** If the smoke test fails, the later steps are skipped and production never sees the bad build.
+
+### Practice
+1. Which part of the pipeline holds the approval for production, and why not a step?
+   **Answer:** The Environment (`production`). Approvals and checks belong to environments, so they apply to every deployment job that targets it.
+2. Add a condition so the Production stage runs only for the `main` branch.
+   **Answer:** `condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))`
+3. A step needs the secret `DbConnection` but gets an empty value. What do you check first?
+   **Answer:** Whether it is mapped in the step's `env:` block, because secret variables are not exposed to scripts automatically.
+<!-- examples:end -->

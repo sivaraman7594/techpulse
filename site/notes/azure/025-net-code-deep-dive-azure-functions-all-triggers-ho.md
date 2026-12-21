@@ -1,5 +1,5 @@
-<!-- part: Query & coding banks -->
-# .NET Code Deep-Dive — Azure Functions (All Triggers) & How .NET Handles Every Ar (Claude)
+<!-- part: Setup Guides & Code Deep-Dives -->
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 > From your notes · Claude · updated 9 Aug 2026
 
 <!-- visual:start -->
@@ -57,7 +57,7 @@ This is the CODE-level companion to your Azure setup guide — while that guide 
 
 ---
 
-# 1. Azure Functions in .NET — The Foundation
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 
 ## 1.1 Isolated Worker Model vs In-Process — Which to Use
 
@@ -84,7 +84,7 @@ A: Because your function code runs in its own process with standard `HostBuilder
 
 ---
 
-# 2. HTTP Trigger — Functions as a Lightweight API
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 
 ```csharp
 public class OrderFunctions
@@ -128,7 +128,7 @@ public class OrderFunctions
 
 ---
 
-# 3. Timer Trigger — Scheduled/Recurring Work
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 
 ```csharp
 [Function("NightlyCleanup")]
@@ -148,7 +148,7 @@ public async Task Run([TimerTrigger("0 0 2 * * *")] TimerInfo timer)   // CRON: 
 
 ---
 
-# 4. Service Bus Trigger — Queue and Topic Consumption
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 
 ```csharp
 // Queue trigger
@@ -199,7 +199,7 @@ public async Task Run(
 
 ---
 
-# 5. Event Grid Trigger — Reacting to Azure Resource Events
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 
 ```csharp
 [Function("HandleBlobUploaded")]
@@ -216,7 +216,7 @@ public async Task Run([EventGridTrigger] CloudEvent cloudEvent)
 
 ---
 
-# 6. Event Hub Trigger — High-Throughput Stream Processing
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 
 ```csharp
 [Function("ProcessTelemetryBatch")]
@@ -234,7 +234,7 @@ public async Task Run([EventHubTrigger("device-telemetry", Connection = "EventHu
 
 ---
 
-# 7. Blob Trigger — Reacting to File Uploads Directly
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 
 ```csharp
 [Function("ProcessUploadedDocument")]
@@ -249,7 +249,7 @@ public async Task Run([BlobTrigger("uploads/{name}", Connection = "StorageConnec
 
 ---
 
-# 8. Queue Trigger (Azure Storage Queue — distinct from Service Bus)
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 
 ```csharp
 [Function("ProcessSimpleQueueMessage")]
@@ -262,7 +262,7 @@ public async Task Run([QueueTrigger("simple-tasks", Connection = "StorageConnect
 
 ---
 
-# 9. Cosmos DB Trigger — Change Feed Processing
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 
 ```csharp
 [Function("ProcessOrderChanges")]
@@ -279,7 +279,7 @@ public async Task Run([CosmosDBTrigger(
 
 ---
 
-# 10. Durable Functions — Orchestrating Multi-Step, Long-Running Workflows
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 
 **The problem Durable Functions solve:** A plain Function is stateless and short-lived — coordinating a MULTI-STEP process (the Saga pattern from your Microservices guide: reserve stock → charge payment → ship order, with compensation if any step fails) across potentially LONG durations (waiting hours/days for a human approval, for example) isn't something a normal Function can do on its own.
 
@@ -329,7 +329,7 @@ public async Task<HttpResponseData> Start(
 
 ---
 
-# 11. SignalR Output Binding — Functions Sending Real-Time Messages
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 
 ```csharp
 [Function("NotifyOrderShipped")]
@@ -348,7 +348,7 @@ public SignalRMessageAction Run([ServiceBusTrigger("order-shipped", Connection =
 
 ---
 
-# 12. How .NET Applications Handle Microservices Communication (Code-Level Recap)
+# .NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)
 
 **Synchronous (from your Architecture guide, Section 2.3), implemented via Typed HttpClients:**
 ```csharp
@@ -401,3 +401,222 @@ builder.Services.AddHostedService<OrderEventConsumer>();
 ## Final Interview Framing
 
 The strongest signal in this area is being able to say, for ANY trigger type, **not just what it does but WHY you'd choose it over the alternatives** — Blob Trigger vs Event-Grid-driven blob processing (polling vs push), Service Bus Trigger vs a `BackgroundService` consumer in the same process (dedicated scaling vs co-location), Durable Functions Orchestration vs Choreography for a Saga (central visibility vs simplicity). Naming the trigger attribute alone is table-stakes; explaining the TRADE-OFF against its alternative is what demonstrates you've actually built and reasoned about these systems.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note shows one trigger at a time. These examples add what is described only in words: unit testing a function, returning to several outputs, Durable fan-out and approval, host.json tuning and worker middleware.
+
+### Example 1 — Unit test a function with plain mocks
+The Q&A says the isolated model lets you test function logic by creating the class directly. A trigger that takes a `string` makes this easy, with no host needed.
+```csharp
+using System.Text.Json;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Xunit;
+
+public class PaymentFunctions(IPaymentService payments, ILogger<PaymentFunctions> log)
+{
+    [Function("ProcessPaymentQueue")]
+    public Task Run([ServiceBusTrigger("payment-queue", Connection = "ServiceBusConnection")] string message)
+    {
+        var payment = JsonSerializer.Deserialize<PaymentRequest>(message)
+                      ?? throw new InvalidOperationException("Empty payment message");
+        log.LogInformation("Processing payment {Id}", payment.PaymentId);
+        return payments.ProcessAsync(payment);
+    }
+}
+
+public class PaymentFunctionsTests
+{
+    [Fact]
+    public async Task Run_passes_deserialized_payment_to_service()
+    {
+        var service = new Mock<IPaymentService>();
+        var sut = new PaymentFunctions(service.Object, NullLogger<PaymentFunctions>.Instance);
+
+        await sut.Run("""{"PaymentId":"p-1","Amount":25.50}""");
+
+        service.Verify(s => s.ProcessAsync(
+            It.Is<PaymentRequest>(p => p.PaymentId == "p-1" && p.Amount == 25.50m)), Times.Once);
+    }
+
+    [Fact]
+    public async Task Run_throws_on_invalid_json()
+    {
+        var sut = new PaymentFunctions(Mock.Of<IPaymentService>(), NullLogger<PaymentFunctions>.Instance);
+        await Assert.ThrowsAsync<JsonException>(() => sut.Run("not json"));
+    }
+}
+```
+**Why it matters:** Keep the function method thin: parse, then call a service. All logic lives in classes you can test without Azure.
+
+### Example 2 — One HTTP call, a queue message and an HTTP response
+An HTTP-triggered function accepts an order and must also publish an `order-placed` message. With ASP.NET Core integration, return a class that holds both outputs.
+```csharp
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Azure.Functions.Worker.Http;
+using System.Text.Json;
+
+public class CreateOrderOutputs
+{
+    [ServiceBusOutput("order-placed", Connection = "ServiceBusConnection")]
+    public string? Message { get; set; }
+
+    [HttpResult]
+    public IActionResult Response { get; set; } = default!;
+}
+
+public class OrderApi(IOrderService orders)
+{
+    [Function("CreateOrder")]
+    public async Task<CreateOrderOutputs> Run(
+        [HttpTrigger(AuthorizationLevel.Function, "post", Route = "orders")] HttpRequest req)
+    {
+        var dto = await req.ReadFromJsonAsync<CreateOrderDto>();
+        if (dto is null) return new CreateOrderOutputs { Response = new BadRequestResult() };
+
+        var order = await orders.CreateAsync(dto);
+        return new CreateOrderOutputs
+        {
+            Message = JsonSerializer.Serialize(new { order.Id, order.Total }),
+            Response = new CreatedResult($"/api/orders/{order.Id}", order)
+        };
+    }
+}
+```
+```text
+POST /api/orders  ->  201 Created
+Location: /api/orders/42
+(and a message {"Id":42,"Total":59.9} appears on topic order-placed)
+```
+**Why it matters:** No `ServiceBusSender` code is needed. A message is sent only when the method returns an output with `Message` set.
+
+### Example 3 — Durable fan-out/fan-in and an approval with a timeout
+The note mentions both patterns in one line each. Here they are as code. An orchestrator must be deterministic, so use `context.CurrentUtcDateTime`, never `DateTime.UtcNow`.
+```csharp
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.DurableTask;
+using Microsoft.DurableTask.Client;
+
+public static class BatchWorkflows
+{
+    // Fan-out / fan-in: process all pending orders in parallel
+    [Function("ProcessPendingOrders")]
+    public static async Task<int> Fan([OrchestrationTrigger] TaskOrchestrationContext ctx)
+    {
+        int[] ids = await ctx.CallActivityAsync<int[]>("GetPendingOrderIds");
+        var tasks = ids.Select(id => ctx.CallActivityAsync<bool>("ProcessOrder", id));
+        bool[] results = await Task.WhenAll(tasks);
+        return results.Count(ok => ok);
+    }
+
+    // Human approval, with a 3-day timeout
+    [Function("RefundApproval")]
+    public static async Task<string> Approve([OrchestrationTrigger] TaskOrchestrationContext ctx)
+    {
+        using var cts = new CancellationTokenSource();
+        Task<bool> approval = ctx.WaitForExternalEvent<bool>("ApprovalReceived");
+        Task timeout = ctx.CreateTimer(ctx.CurrentUtcDateTime.AddDays(3), cts.Token);
+
+        Task winner = await Task.WhenAny(approval, timeout);
+        if (winner == approval)
+        {
+            cts.Cancel();   // cancel the timer
+            return approval.Result ? "Approved" : "Rejected";
+        }
+        return "TimedOut";
+    }
+
+    // Called by a manager's web page: sends the approval into the waiting orchestration
+    [Function("SubmitApproval")]
+    public static async Task Submit(
+        [HttpTrigger(AuthorizationLevel.Function, "post", Route = "approve/{instanceId}")] HttpRequestData req,
+        [DurableClient] DurableTaskClient client, string instanceId)
+    {
+        await client.RaiseEventAsync(instanceId, "ApprovalReceived", true);
+    }
+}
+```
+**Why it matters:** While waiting for approval the orchestration uses no compute. If neither the event nor the timer arrives, the workflow still ends cleanly after 3 days.
+
+### Example 4 — host.json tuning for Service Bus and Event Hubs
+Defaults work for demos. For real load you set concurrency, lock renewal and checkpoint frequency in `host.json`.
+```json
+{
+  "version": "2.0",
+  "extensions": {
+    "serviceBus": {
+      "maxConcurrentCalls": 16,
+      "maxAutoLockRenewalDuration": "00:05:00"
+    },
+    "eventHubs": {
+      "maxEventBatchSize": 100,
+      "batchCheckpointFrequency": 5,
+      "prefetchCount": 300
+    }
+  },
+  "retry": {
+    "strategy": "exponentialBackoff",
+    "maxRetryCount": 5,
+    "minimumInterval": "00:00:02",
+    "maximumInterval": "00:05:00"
+  },
+  "logging": {
+    "applicationInsights": {
+      "samplingSettings": { "isEnabled": true, "excludedTypes": "Request" }
+    }
+  }
+}
+```
+**Why it matters:** `batchCheckpointFrequency: 5` checkpoints after every 5 batches, not every one, so there are fewer storage writes. The `retry` block is a function-level retry that applies to triggers that do not have their own redelivery. Service Bus triggers rely on the queue's `MaxDeliveryCount` instead.
+
+### Example 5 — Worker middleware for logging every failure
+The note says the isolated model supports middleware. This one logs every unhandled exception with the function name, then rethrows so retries and dead-lettering still work.
+```csharp
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Azure.Functions.Worker.Middleware;
+
+public sealed class ExceptionLoggingMiddleware : IFunctionsWorkerMiddleware
+{
+    public async Task Invoke(FunctionContext context, FunctionExecutionDelegate next)
+    {
+        try
+        {
+            await next(context);
+        }
+        catch (Exception ex)
+        {
+            var log = context.GetLogger<ExceptionLoggingMiddleware>();
+            log.LogError(ex, "Function {Function} failed (invocation {Id})",
+                context.FunctionDefinition.Name, context.InvocationId);
+            throw;   // do not swallow: the runtime must still see the failure
+        }
+    }
+}
+
+// Program.cs
+var host = new HostBuilder()
+    .ConfigureFunctionsWebApplication(worker =>
+        worker.UseMiddleware<ExceptionLoggingMiddleware>())
+    .ConfigureServices(s => s.AddApplicationInsightsTelemetryWorkerService())
+    .Build();
+host.Run();
+```
+```text
+fail: ExceptionLoggingMiddleware[0] Function ProcessPaymentQueue failed (invocation 6f1c...)
+      System.InvalidOperationException: Empty payment message
+```
+**Why it matters:** It is one place for cross-cutting behaviour. Swallowing the exception would make the runtime think the message succeeded.
+
+### Practice
+1. Which `CancellationTokenSource` call stops the durable timer after an approval arrives?
+   **Answer:** `cts.Cancel()`. An uncancelled timer keeps the orchestration running until it fires.
+2. Why can't an orchestrator use `DateTime.UtcNow`?
+   **Answer:** The orchestrator is replayed from history and must give the same result each time. Use `context.CurrentUtcDateTime`.
+3. How do you let one function return both an HTTP response and a Service Bus message?
+   **Answer:** Return a class with `[HttpResult]` on the response property and `[ServiceBusOutput]` on the message property.
+<!-- examples:end -->

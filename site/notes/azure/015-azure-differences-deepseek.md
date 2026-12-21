@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Azure differences (Deepseek)
+<!-- part: Interview Q&A & Cloud Comparisons -->
+# Azure Service Differences for .NET Developers — Compute, Data & Messaging (Deepseek)
 > From your notes · Deepseek · updated 13 Aug 2026
 
 <!-- visual:start -->
@@ -175,7 +175,7 @@ builder.Services.AddSingleton<ServiceBusClient>(sp =>
 ### 2.4 Code Example: Container App Configuration
 
 ```yaml
-# container-app.yaml
+# Azure Service Differences for .NET Developers — Compute, Data & Messaging (Deepseek)
 apiVersion: app.containers.azure.com/v1alpha1
 kind: ContainerApp
 metadata:
@@ -659,7 +659,7 @@ app.MapGet("/secrets/{name}", async (string name, SecretClient secretClient) =>
 ### 8.3 Code Example: GitHub Actions Pipeline
 
 ```yaml
-# .github/workflows/main.yml
+# Azure Service Differences for .NET Developers — Compute, Data & Messaging (Deepseek)
 name: Build and Deploy to Azure
 
 on:
@@ -1435,3 +1435,263 @@ This comprehensive guide covers all aspects of Azure development with .NET Core:
 ---
 
 *This document provides everything you need to build, deploy, and operate production-ready .NET applications on Azure.*
+
+<!-- examples:start -->
+## More examples & practice
+
+The note compares Azure services in tables and answers "which one and why". These examples back six of those comparisons and challenges with code: Cosmos DB partition keys, Service Bus features that Storage Queues lack, liveness versus readiness probes, connection pool exhaustion, idempotent consumers, and telemetry cost.
+
+### Example 1 — Cosmos DB: a synthetic partition key and the cost of a wrong query
+**Question:** "How do you pick a partition key, and why does it affect cost?" A device sends readings all day. Partitioning by `deviceId` alone makes one huge, hot partition per device. A synthetic key `deviceId-date` spreads the load and keeps one day's data together.
+```csharp
+public record Reading(string id, string pk, string deviceId, double temperature, DateTime ts);
+
+var container = (await database.CreateContainerIfNotExistsAsync(
+    new ContainerProperties("Readings", "/pk"), throughput: 400)).Container;
+
+var ts = DateTime.UtcNow;
+var reading = new Reading(Guid.NewGuid().ToString(), $"dev-17-{ts:yyyyMMdd}", "dev-17", 21.5, ts);
+await container.CreateItemAsync(reading, new PartitionKey(reading.pk));
+
+// 1. Point read: id + partition key. The cheapest operation (about 1 RU for a 1 KB item)
+var read = await container.ReadItemAsync<Reading>(reading.id, new PartitionKey(reading.pk));
+Console.WriteLine($"Point read: {read.RequestCharge} RU");
+
+// 2. Query inside ONE partition
+var inOne = new QueryDefinition("SELECT * FROM c WHERE c.temperature > @t").WithParameter("@t", 30);
+var it = container.GetItemQueryIterator<Reading>(inOne,
+    requestOptions: new QueryRequestOptions { PartitionKey = new PartitionKey(reading.pk) });
+
+// 3. Query without the partition key: fans out to every partition
+var fanOut = container.GetItemQueryIterator<Reading>("SELECT * FROM c WHERE c.deviceId = 'dev-17'");
+```
+Typical charges (they vary with item size and index policy):
+```text
+Point read (id + pk)         ~1 RU
+Single-partition query       a few RU
+Cross-partition fan-out      grows with partition count, and every page costs more
+```
+**Why it matters:** a good key has many distinct values, spreads writes evenly, and appears in your most common filter. A bad key shows up as throttling (HTTP 429) even when total RU look sufficient.
+
+### Example 2 — Service Bus features that Storage Queues do not have
+**Question:** "Service Bus versus Storage Queues?" Show it: duplicate detection and scheduled delivery are built into Service Bus.
+```csharp
+var admin = new ServiceBusAdministrationClient(
+    "mynamespace.servicebus.windows.net", new DefaultAzureCredential());
+
+if (!await admin.QueueExistsAsync("orders-queue"))
+{
+    await admin.CreateQueueAsync(new CreateQueueOptions("orders-queue")
+    {
+        RequiresDuplicateDetection = true,
+        DuplicateDetectionHistoryTimeWindow = TimeSpan.FromMinutes(10),
+        MaxDeliveryCount = 5,
+        DeadLetteringOnMessageExpiration = true
+    });
+}
+
+await using var client = new ServiceBusClient("mynamespace.servicebus.windows.net", new DefaultAzureCredential());
+var sender = client.CreateSender("orders-queue");
+
+// Same MessageId twice, for example a client retry
+var msg1 = new ServiceBusMessage("order 1001") { MessageId = "order-1001" };
+var msg2 = new ServiceBusMessage("order 1001") { MessageId = "order-1001" };
+await sender.SendMessageAsync(msg1);
+await sender.SendMessageAsync(msg2);                 // silently dropped by the broker
+
+// Deliver a reminder in 30 minutes
+await sender.ScheduleMessageAsync(
+    new ServiceBusMessage("payment reminder 1001"),
+    DateTimeOffset.UtcNow.AddMinutes(30));
+```
+```text
+Messages visible to the consumer now:  1  ("order 1001")
+Scheduled for later:                   1  (appears in 30 minutes)
+```
+A Storage Queue can delay a message with a visibility timeout on send, but it has no duplicate detection, no sessions and no built-in dead-letter queue. You write that yourself.
+
+**Why it matters:** if the answer to "do I need ordering, transactions, dead-lettering or de-duplication?" is yes, the extra cost of Service Bus is justified. For a simple background work list, a Storage Queue is cheaper.
+
+### Example 3 — Liveness, readiness and startup probes in code
+**Question:** "What is the difference between the health check types?" Each probe answers a different question and maps to a different endpoint.
+```csharp
+builder.Services.AddSingleton<StartupState>();
+builder.Services.AddHostedService<WarmupService>();
+
+builder.Services.AddHealthChecks()
+    .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live"])
+    .AddDbContextCheck<AppDbContext>("database", tags: ["ready"])
+    .AddCheck<StartupHealthCheck>("startup", tags: ["startup"]);
+
+var app = builder.Build();
+app.MapHealthChecks("/health/live",    new HealthCheckOptions { Predicate = r => r.Tags.Contains("live") });
+app.MapHealthChecks("/health/ready",   new HealthCheckOptions { Predicate = r => r.Tags.Contains("ready") });
+app.MapHealthChecks("/health/startup", new HealthCheckOptions { Predicate = r => r.Tags.Contains("startup") });
+app.Run();
+
+public class StartupState { public volatile bool Ready; }
+
+public class StartupHealthCheck(StartupState state) : IHealthCheck
+{
+    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default) =>
+        Task.FromResult(state.Ready ? HealthCheckResult.Healthy("warm")
+                                    : HealthCheckResult.Unhealthy("still warming up"));
+}
+
+public class WarmupService(StartupState state) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(5), ct);   // stand-in for cache loading, JIT warm-up
+        state.Ready = true;
+    }
+}
+```
+```yaml
+# Container Apps probes pointing at the three endpoints
+probes:
+  - type: Startup
+    httpGet: { path: /health/startup, port: 8080 }
+    failureThreshold: 30
+    periodSeconds: 2
+  - type: Liveness
+    httpGet: { path: /health/live, port: 8080 }
+  - type: Readiness
+    httpGet: { path: /health/ready, port: 8080 }
+```
+**Why it matters:** liveness must NOT check the database. If it did, a database outage would restart every healthy instance, which makes the outage worse. Readiness only removes the instance from traffic.
+
+### Example 4 — Connection pool exhaustion: the bug, the proof and the fix
+**Question:** "The app gets timeouts under load but the database CPU is low." Often the app leaks connections.
+```csharp
+// BUG: the connection is never disposed if an exception is thrown or the code forgets Close
+public async Task<int> CountOrders()
+{
+    var conn = new SqlConnection(_connectionString);
+    await conn.OpenAsync();
+    var cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.Orders", conn);
+    return (int)(await cmd.ExecuteScalarAsync())!;
+}
+
+// FIX: dispose returns the connection to the pool
+public async Task<int> CountOrdersFixed()
+{
+    await using var conn = new SqlConnection(_connectionString);
+    await conn.OpenAsync();
+    await using var cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.Orders", conn);
+    return (int)(await cmd.ExecuteScalarAsync())!;
+}
+```
+The error the app throws when all pooled connections are in use:
+```text
+System.InvalidOperationException: Timeout expired. The timeout period elapsed prior to
+obtaining a connection from the pool. This may have occurred because all pooled
+connections were in use and max pool size was reached.
+```
+Prove it from the database side:
+```sql
+SELECT program_name, status, COUNT(*) AS sessions
+FROM sys.dm_exec_sessions
+WHERE is_user_process = 1
+GROUP BY program_name, status
+ORDER BY sessions DESC;
+```
+| program_name | status | sessions |
+| --- | --- | --- |
+| MyApp | sleeping | 100 |
+| MyApp | running | 2 |
+
+100 sleeping sessions from one app means the pool is full of idle, undisposed connections. With EF Core, register the context normally (scoped) and let the framework dispose it. Raising `Max Pool Size` only delays the problem.
+
+**Why it matters:** the fix is disposal, not a bigger pool.
+
+### Example 5 — Idempotent consumers with a database inbox
+**Question:** "How do you handle duplicate messages?" The note's in-memory inbox loses its memory on restart and has a gap between "check" and "mark". A unique key in the same transaction as the business change has neither problem.
+```sql
+CREATE TABLE dbo.ProcessedMessages
+(
+    MessageId    NVARCHAR(100) NOT NULL PRIMARY KEY,
+    ProcessedUtc DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME()
+);
+```
+```csharp
+processor.ProcessMessageAsync += async args =>
+{
+    using var scope = scopeFactory.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+    var order = JsonSerializer.Deserialize<Order>(args.Message.Body)!;
+
+    // Inbox row + business change are saved together in ONE transaction
+    db.ProcessedMessages.Add(new ProcessedMessage { MessageId = args.Message.MessageId });
+    db.Payments.Add(new Payment { OrderId = order.Id, Amount = order.Total });
+
+    try
+    {
+        await db.SaveChangesAsync();
+    }
+    catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2627 or 2601 })
+    {
+        // Duplicate MessageId: already processed, so do nothing and just acknowledge
+    }
+
+    await args.CompleteMessageAsync(args.Message);
+};
+```
+```text
+Delivery 1: MessageId order-1001 -> payment saved, inbox row saved, completed
+Delivery 2: MessageId order-1001 -> unique key violation -> nothing saved, completed
+```
+**Why it matters:** the database enforces "once", so retries, crashes and parallel consumers cannot double-charge. Clean old inbox rows with a scheduled job.
+
+### Example 6 — Control telemetry volume and cost
+**Question:** "Application Insights costs too much. What do you change?" Sample the high-volume normal traffic, keep the logs informative, and measure what is being ingested.
+```csharp
+// dotnet add package Azure.Monitor.OpenTelemetry.AspNetCore
+builder.Services.AddOpenTelemetry().UseAzureMonitor(o =>
+{
+    o.ConnectionString = builder.Configuration["ApplicationInsights:ConnectionString"];
+    o.SamplingRatio = 0.2f;     // keep roughly 20% of traces
+});
+```
+```json
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Warning",
+      "MyApp": "Information",
+      "Microsoft.EntityFrameworkCore.Database.Command": "Warning"
+    }
+  }
+}
+```
+Measure what you ingest with a Log Analytics query (KQL):
+```text
+union requests, dependencies, traces, exceptions
+| where timestamp > ago(1d)
+| summarize items = count() by itemType
+| order by items desc
+```
+| itemType | items |
+| --- | --- |
+| trace | 4,820,000 |
+| dependency | 1,310,000 |
+| request | 410,000 |
+| exception | 1,200 |
+
+Traces dominate, so lowering log levels removes the most volume.
+
+**Why it matters:** sampling is applied per trace, so a sampled-out request is dropped together with its dependencies and keeps traces consistent. Verbose framework logging, not requests, is usually the main cost.
+
+### Practice
+1. Write the Azure CLI command that gives a web app's managed identity permission to read secrets in one Key Vault.
+   **Answer:**
+   ```bash
+   az role assignment create --assignee <principalId> --role "Key Vault Secrets User" \
+     --scope /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.KeyVault/vaults/<vault>
+   ```
+2. A readiness check calls an external payment API. The API goes down. What happens to your instances, and is this good?
+   **Answer:** every instance becomes not ready and receives no traffic, so the whole app is unavailable even for features that do not need payments. Better to keep external dependencies out of readiness and handle the failure with retries and a circuit breaker.
+3. Why does Example 5 save the inbox row and the payment in one `SaveChangesAsync`?
+   **Answer:** EF Core wraps one `SaveChanges` in a single transaction. Either both rows exist (processed) or neither does (can safely be retried).
+<!-- examples:end -->

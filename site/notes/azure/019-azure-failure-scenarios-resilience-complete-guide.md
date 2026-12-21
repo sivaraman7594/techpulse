@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# Azure Failure Scenarios & Resilience — Complete Guide (.NET Core + React/Angular (Claude)
+<!-- part: Failure Scenarios, Challenges & Resolutions -->
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 > From your notes · Claude · updated 8 Aug 2026
 
 <!-- visual:start -->
@@ -45,7 +45,7 @@ Every major way a cloud application can fail, why it happens, how to detect it, 
 
 ---
 
-# 1. Transient Network Failures — The Most Common Failure Class
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 **What it is:** A brief, temporary failure — a dropped connection, a momentary DNS blip, a request timing out — that would likely SUCCEED if simply retried a moment later, as opposed to a permanent failure (like bad credentials) that retrying won't fix.
 
@@ -73,7 +73,7 @@ builder.Services.AddHttpClient<IOrderApiClient, OrderApiClient>()
 
 ---
 
-# 2. Cascading Failures — When One Failure Takes Down Everything
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 **What it is:** Service A calls Service B; B becomes slow/unresponsive; A's threads pile up waiting on B, exhausting A's own resources (thread pool, connections), which then makes A itself unresponsive to ITS callers — the failure spreads outward like a chain reaction, even though A's own code had no bug.
 
@@ -100,7 +100,7 @@ builder.AddConcurrencyLimiter(maxConcurrency: 10, queueLimit: 5);
 
 ---
 
-# 3. Timeout Handling — Why Every External Call Needs an Explicit One
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 **The problem without an explicit timeout:** A hung call to a downstream service (Azure SQL, another microservice, a third-party API) can wait INDEFINITELY by default, silently consuming a thread/connection forever, and the caller never gets a response to act on.
 
@@ -112,7 +112,7 @@ builder.AddTimeout(TimeSpan.FromSeconds(5));
 
 ---
 
-# 4. Database Connection Failures & Exhaustion
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 ## 4.1 Connection Pool Exhaustion
 
@@ -149,7 +149,7 @@ options.UseSqlServer(connectionString, sqlOptions => sqlOptions.EnableRetryOnFai
 
 ---
 
-# 5. Rate Limiting / Throttling (429 Too Many Requests)
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 **Where this happens across Azure services:** Cosmos DB (Request Unit exhaustion), Azure SQL, Service Bus, and any API you call (including your own, if you implement rate limiting) can all return `429`.
 
@@ -173,7 +173,7 @@ public async Task<T> ExecuteWithRetryAsync<T>(Func<Task<T>> operation)
 
 ---
 
-# 6. Message Queue Failures — Poison Messages & Dead-Lettering
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 **What it is:** A message that repeatedly fails processing (due to a bug, or malformed data) would, without safeguards, be retried FOREVER, blocking every message behind it in the queue.
 
@@ -200,7 +200,7 @@ processor.ProcessMessageAsync += async args =>
 
 ---
 
-# 7. Authentication & Token Expiry Failures
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 **What it is:** A JWT access token expires mid-session; the next API call fails with `401 Unauthorized`, and without handling, the user sees a broken app or is unexpectedly logged out.
 
@@ -224,7 +224,7 @@ catchError(error => {
 
 ---
 
-# 8. Reducing Failure Exposure — Caching as a Resilience Technique, Not Just Performance
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 **Why caching belongs in a FAILURE-handling discussion, not just a performance one:** If your database or downstream API becomes temporarily unavailable, and you have NO cache, every single request depending on that data fails immediately. A cache can serve slightly-stale data during an outage, dramatically reducing the user-visible IMPACT of a backend failure.
 
@@ -252,7 +252,7 @@ public async Task<Product> GetProductAsync(int id)
 
 ---
 
-# 9. Regional Outages & Disaster Recovery
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 **What it is:** An entire Azure region becomes unavailable (rare, but has happened) — every resource hosted only in that region goes down together.
 
@@ -272,7 +272,7 @@ public async Task<Product> GetProductAsync(int id)
 
 ---
 
-# 10. Frontend-Specific Failure Handling (React & Angular)
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 ## 10.1 Network Failure / Offline Detection
 
@@ -336,7 +336,7 @@ function ProductList() {
 
 ---
 
-# 11. Deployment Failures — Why Rollback Strategy Matters As Much As Deployment Strategy
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 **What it is:** A new deployment introduces a bug or performance regression that wasn't caught in testing, discovered only after it's live.
 
@@ -353,7 +353,7 @@ app.MapHealthChecks("/health");
 
 ---
 
-# 12. Monitoring & Detecting Failures Before Users Report Them
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 **Why detection technique matters as much as the fix:** A perfect resilience strategy is useless if you don't know a failure is HAPPENING until users complain — proactive detection is what makes fast response possible.
 
@@ -378,7 +378,7 @@ az monitor metrics alert create --name HighErrorRate --resource-group MyRG \
 
 ---
 
-# 13. Chaos Engineering — Proactively Testing Failure Handling
+# Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)
 
 **What it is:** Deliberately injecting failures (killing an instance, adding artificial latency, blocking a dependency) into a system to verify your resilience mechanisms ACTUALLY work, rather than assuming they do because the code looks right.
 
@@ -412,3 +412,186 @@ az monitor metrics alert create --name HighErrorRate --resource-group MyRG \
 ## Final Interview Framing
 
 The strongest way to answer ANY "how would you handle failure X" question is the same shape used throughout this guide: **name the specific failure mode → explain WHY it happens (not just what it is) → name the specific pattern/technique → explain the ONE non-obvious detail that shows real experience** (jitter in retries, respecting Retry-After, idempotent consumers for at-least-once delivery, RTO/RPO driving replication choice). Interviewers assessing resilience/reliability experience are almost always listening for whether you understand the FAILURE MODE deeply, not just whether you can name "Polly" or "circuit breaker" as buzzwords.
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples fill in the parts the note describes in words only: a full resilience pipeline with the right retry filter, Retry-After handling for HTTP 429, a poison-message scenario, and a health check wired into a deployment gate.
+
+### Example 1 — A resilience pipeline that retries only transient errors
+The note says "do not retry 400 or 401". Here is a complete pipeline in .NET 8 with Polly v8 that retries only 408, 429, 5xx and network errors, and chains timeout, retry and circuit breaker in the right order.
+```csharp
+using System.Net;
+using Microsoft.Extensions.Http.Resilience;
+using Polly;
+using Polly.CircuitBreaker;
+using Polly.Retry;
+
+builder.Services.AddHttpClient<IOrderApiClient, OrderApiClient>(c =>
+        c.BaseAddress = new Uri("https://orders.contoso.com"))
+    .AddResilienceHandler("orders-pipeline", pipeline =>
+    {
+        // Outermost: a hard limit for the whole call, including all retries
+        pipeline.AddTimeout(TimeSpan.FromSeconds(20));
+
+        pipeline.AddRetry(new HttpRetryStrategyOptions
+        {
+            MaxRetryAttempts = 3,
+            BackoffType = DelayBackoffType.Exponential,
+            UseJitter = true,
+            Delay = TimeSpan.FromMilliseconds(500),
+            ShouldHandle = args => ValueTask.FromResult(
+                args.Outcome.Exception is HttpRequestException ||
+                args.Outcome.Result is { StatusCode:
+                    HttpStatusCode.RequestTimeout or
+                    HttpStatusCode.TooManyRequests or
+                    >= HttpStatusCode.InternalServerError })
+        });
+
+        pipeline.AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions
+        {
+            FailureRatio = 0.5,
+            MinimumThroughput = 10,
+            SamplingDuration = TimeSpan.FromSeconds(30),
+            BreakDuration = TimeSpan.FromSeconds(30)
+        });
+
+        // Innermost: a limit for each single attempt
+        pipeline.AddTimeout(TimeSpan.FromSeconds(5));
+    });
+```
+```text
+GET /orders/42 -> 503   (attempt 1, wait ~0.5s + jitter)
+GET /orders/42 -> 503   (attempt 2, wait ~1s + jitter)
+GET /orders/42 -> 200   (attempt 3)
+GET /orders/99 -> 400   (no retry, returned to the caller at once)
+```
+**Why it matters:** The order of strategies matters. The total timeout wraps the retries, and the per-attempt timeout sits inside, so one slow attempt cannot use the whole budget.
+
+### Example 2 — Honour Retry-After on an HTTP 429
+A third-party API throttles you and sends a `Retry-After` header. A fixed delay would get you throttled again, so the delay should come from the header.
+```csharp
+using System.Net;
+using Microsoft.Extensions.Http.Resilience;
+using Polly;
+
+builder.Services.AddHttpClient("partner")
+    .AddResilienceHandler("partner-429", pipeline =>
+    {
+        pipeline.AddRetry(new HttpRetryStrategyOptions
+        {
+            MaxRetryAttempts = 4,
+            BackoffType = DelayBackoffType.Exponential,
+            UseJitter = true,
+            // Use the server's Retry-After when present, else fall back to backoff
+            DelayGenerator = args =>
+            {
+                if (args.Outcome.Result is { StatusCode: HttpStatusCode.TooManyRequests } resp
+                    && resp.Headers.RetryAfter?.Delta is TimeSpan wait)
+                {
+                    return new ValueTask<TimeSpan?>(wait);
+                }
+                return new ValueTask<TimeSpan?>((TimeSpan?)null); // null = use default backoff
+            }
+        });
+    });
+```
+```text
+HTTP/1.1 429 Too Many Requests
+Retry-After: 7
+
+-> client waits 7 seconds, then retries (not 0.5s, not 1s)
+```
+**Why it matters:** The service tells you exactly when its capacity resets. Waiting that long uses one retry attempt well instead of wasting it.
+
+### Example 3 — Scenario: one poison message blocks the orders queue
+Support reports that no orders are processed since 02:00. The logs show the same message ID failing again and again with `JsonException`. The handler abandons the message every time and the lock is re-acquired at once.
+
+The fix is to dead-letter early for errors that can never succeed (bad data) and abandon only for transient errors.
+```csharp
+using Azure.Messaging.ServiceBus;
+using System.Text.Json;
+
+processor.ProcessMessageAsync += async args =>
+{
+    var msg = args.Message;
+    try
+    {
+        var order = JsonSerializer.Deserialize<OrderDto>(msg.Body)
+                    ?? throw new JsonException("Empty body");
+        await orderService.ProcessAsync(order, args.CancellationToken);
+        await args.CompleteMessageAsync(msg);
+    }
+    catch (JsonException ex)
+    {
+        // Permanent: retrying can never fix bad data
+        await args.DeadLetterMessageAsync(msg,
+            deadLetterReason: "InvalidPayload",
+            deadLetterErrorDescription: ex.Message);
+    }
+    catch (Exception) when (msg.DeliveryCount < 5)
+    {
+        await args.AbandonMessageAsync(msg);   // transient: try again
+    }
+    catch (Exception ex)
+    {
+        await args.DeadLetterMessageAsync(msg, "MaxRetriesExceeded", ex.Message);
+    }
+};
+processor.ProcessErrorAsync += args =>
+{
+    logger.LogError(args.Exception, "SB error {Source}", args.ErrorSource);
+    return Task.CompletedTask;
+};
+```
+Reading the dead-letter queue later to inspect the bad messages:
+```csharp
+var dlq = client.CreateReceiver("orders-queue",
+    new ServiceBusReceiverOptions { SubQueue = SubQueue.DeadLetter });
+await foreach (var m in dlq.ReceiveMessagesAsync())
+    Console.WriteLine($"{m.MessageId}: {m.DeadLetterReason} - {m.DeadLetterErrorDescription}");
+```
+**Why it matters:** Distinguish permanent from transient failures. A bad payload goes to the dead-letter queue on the first try, so the rest of the queue keeps flowing.
+
+### Example 4 — Health check that gates a slot swap
+The note says a pipeline should swap back if `/health` fails. This GitHub Actions job swaps the staging slot into production, checks health, and swaps back on failure.
+```yaml
+- name: Swap staging to production
+  run: |
+    az webapp deployment slot swap -g $RG -n $APP --slot staging --target-slot production
+
+- name: Verify health (with rollback)
+  run: |
+    ok=0
+    for i in 1 2 3 4 5 6; do
+      code=$(curl -s -o /dev/null -w "%{http_code}" https://$APP.azurewebsites.net/health)
+      if [ "$code" = "200" ]; then ok=1; break; fi
+      echo "Health returned $code, retry $i"; sleep 10
+    done
+    if [ "$ok" != "1" ]; then
+      echo "Unhealthy, swapping back"
+      az webapp deployment slot swap -g $RG -n $APP --slot staging --target-slot production
+      exit 1
+    fi
+```
+```text
+Health returned 503, retry 1
+Health returned 503, retry 2
+Unhealthy, swapping back
+Error: Process completed with exit code 1.
+```
+**Why it matters:** The previous version is still warm in the staging slot after the swap, so rollback takes seconds, not a full redeploy.
+
+### Practice
+1. Write a Polly retry `ShouldHandle` that retries `HttpRequestException` and status 503, but not 404.
+   **Answer:**
+   ```csharp
+   ShouldHandle = args => ValueTask.FromResult(
+       args.Outcome.Exception is HttpRequestException ||
+       args.Outcome.Result?.StatusCode == HttpStatusCode.ServiceUnavailable)
+   ```
+2. In a Service Bus handler, which exception types should be dead-lettered on the first delivery?
+   **Answer:** Permanent errors such as deserialization or validation failures. Retrying cannot fix them. Only transient errors should be abandoned for another attempt.
+3. A pipeline has a total timeout of 20 s, 3 retries and a per-attempt timeout of 5 s. What is the longest a call can take?
+   **Answer:** 20 seconds. The outer timeout cancels everything, even if retries remain.
+<!-- examples:end -->

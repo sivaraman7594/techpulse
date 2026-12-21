@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# JWT Token Handling in a React application communicating with a .NET backend
+<!-- part: React with a .NET Backend -->
+# JWT Token Handling in React with a .NET Backend — Flow & Security
 > From your notes · React · updated 4 Mar 2026
 
 <!-- visual:start -->

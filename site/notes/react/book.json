@@ -1,255 +1,50 @@
 {
   "id": "react",
   "title": "React",
-  "subtitle": "React guides, 30+ interview sets, 300 scenarios and React vs Angular",
+  "subtitle": "React fundamentals, hooks, state, routing and performance, React with .NET, React vs Angular, interview sets and scenario banks",
   "parts": [
     {
-      "title": "Complete guides",
+      "title": "Fundamentals & Complete Guides",
       "chapters": [
         {
-          "file": "001-complete-react-guide-for-net-core-developers-deeps.md",
-          "title": "Complete React Guide for .NET Core Developers (Deepseek)",
-          "mins": 21
+          "file": "006-react-complete-guide-material-claude.md",
+          "title": "Complete React Guide — Hooks, State, Routing, Forms & Performance (Claude)",
+          "mins": 25
         },
         {
           "file": "002-complete-react-reference-guide-blackbox.md",
-          "title": "COMPLETE REACT REFERENCE GUIDE (blackbox)",
+          "title": "Complete React Reference — Core Concepts, Hooks, Patterns & Portals (blackbox)",
           "mins": 18
         },
         {
-          "file": "003-covering-all-possible-ways-api-calls-happen-betwee.md",
-          "title": "covering all possible ways API calls happen between a React application and a .NET application",
-          "mins": 6
-        },
-        {
-          "file": "004-jwt-token-handling-in-a-react-application-communic.md",
-          "title": "JWT Token Handling in a React application communicating with a .NET backend",
-          "mins": 7
-        },
-        {
           "file": "005-react-complete-guide-with-full-explanations-not-ju.md",
-          "title": "React — Complete Guide With Full Explanations (Not Just Syntax) (Claude)",
-          "mins": 24
+          "title": "React Complete Guide — Explained Concepts, Hooks & Rules of Hooks (Claude)",
+          "mins": 28
         },
         {
-          "file": "006-react-complete-guide-material-claude.md",
-          "title": "React complete guide material (Claude)",
+          "file": "001-complete-react-guide-for-net-core-developers-deeps.md",
+          "title": "Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)",
           "mins": 21
         }
       ]
     },
     {
-      "title": "Interview Q&A",
+      "title": "React with a .NET Backend",
       "chapters": [
         {
-          "file": "007-comprehensive-list-of-react-interview-questions-ca.md",
-          "title": "comprehensive list of React interview questions, categorized by section.",
-          "mins": 16
+          "file": "003-covering-all-possible-ways-api-calls-happen-betwee.md",
+          "title": "React to .NET API Calls — Axios, React Query, File Upload & SignalR",
+          "mins": 7
         },
         {
-          "file": "008-comprehensive-list-of-react-interview-questions.md",
-          "title": "comprehensive list of React interview questions.",
-          "mins": 17
-        },
-        {
-          "file": "009-most-critical-and-frequently-asked-questions.md",
-          "title": "most critical and frequently asked questions",
-          "mins": 9
-        },
-        {
-          "file": "010-react-full-set-1-components-jsx-props-state-condit.md",
-          "title": "React Full set 1 - Components & JSX, Props, State, Conditional Rendering, Lists and Keys, Side Effects (use…",
-          "mins": 12
-        },
-        {
-          "file": "011-react-set-2-basic-vs-advanced-component-logic-clas.md",
-          "title": "React set 2 - Basic vs Advanced --- Component Logic: Class vs. Hooks,State Management: Singular vs. Complex…",
+          "file": "004-jwt-token-handling-in-a-react-application-communic.md",
+          "title": "JWT Token Handling in React with a .NET Backend — Flow & Security",
           "mins": 8
         },
-        {
-          "file": "012-react-set-3-form-handling-controlled-vs-uncontroll.md",
-          "title": "React set 3 - Form Handling: Controlled vs. Uncontrolled,Prop Drilling vs. Compound Components,Server State…",
-          "mins": 7
-        },
-        {
-          "file": "013-react-set-4-navigation-conditional-rendering-vs-de.md",
-          "title": "React set 4 - Navigation: Conditional Rendering vs. Declarative Routing,Overlays: Z-Index Wars vs. Portals,…",
-          "mins": 6
-        },
-        {
-          "file": "014-react-set-5-code-reusability-higher-order-componen.md",
-          "title": "React set 5 - Code Reusability: Higher-Order Components (HOCs) vs. Custom Hooks, Testing: Implementation vs…",
-          "mins": 6
-        },
-        {
-          "file": "015-react-set-6-authentication-manual-checks-vs-protec.md",
-          "title": "React Set 6 - Authentication: Manual Checks vs. Protected Routes, Search Inputs: Immediate Events vs. Debou…",
-          "mins": 6
-        },
-        {
-          "file": "016-react-set-7-ui-responsiveness-blocking-updates-vs.md",
-          "title": "React set 7 - UI Responsiveness: Blocking Updates vs. Concurrency (useTransition), Architecture: Monolith v…",
-          "mins": 7
-        },
-        {
-          "file": "017-react-set-8-state-logic-impossible-states-vs-finit.md",
-          "title": "React set 8 - State Logic: Impossible States vs. Finite State Machines, Parent-Child Control: Prop Drilling…",
-          "mins": 7
-        },
-        {
-          "file": "018-react-set-9-type-safety-runtime-checks-vs-static-t.md",
-          "title": "React set 9 - Type Safety: Runtime Checks vs. Static Typing (TypeScript), Async Safety: \"Is Mounted\" Checks…",
-          "mins": 6
-        },
-        {
-          "file": "019-react-set-10-api-api-architecture-inline-fetch-vs.md",
-          "title": "React set 10 - api --- API Architecture: Inline Fetch vs. Service Layer Pattern, Auth Injection: Manual Hea…",
-          "mins": 6
-        },
-        {
-          "file": "020-react-set-11-real-time-updates-polling-vs-websocke.md",
-          "title": "React set 11 - Real-Time Updates: Polling vs. WebSockets, Large File Uploads: Standard Multipart vs. Presig…",
-          "mins": 6
-        },
-        {
-          "file": "021-react-set-12-filter-state-component-state-vs-url-s.md",
-          "title": "React set 12 - Filter State: Component State vs. URL Search Params, Responsive Logic: CSS Hiding vs. useMed…",
-          "mins": 6
-        },
-        {
-          "file": "022-react-set-13-internationalization-string-hardcodin.md",
-          "title": "React set 13 - Internationalization: String Hardcoding vs. i18n Frameworks, Date Logic: Native Date vs. Abs…",
-          "mins": 5
-        },
-        {
-          "file": "023-react-set-14-drag-and-drop-native-html5-vs-librari.md",
-          "title": "React set 14 - Drag and Drop: Native HTML5 vs. Libraries (dnd-kit), Notification System: Component State vs…",
-          "mins": 6
-        },
-        {
-          "file": "024-react-set-15-seo-head-management-useeffect-vs-reac.md",
-          "title": "React set 15 - SEO & Head Management: useEffect vs. React Helmet, Third-Party Scripts: Script Tags vs. Scri…",
-          "mins": 6
-        },
-        {
-          "file": "025-react-set-16-large-data-lists-static-rendering-vs.md",
-          "title": "React set 16 - Large Data Lists: Static Rendering vs. Virtualization, Dynamic Theming: Inline Styles vs. CS…",
-          "mins": 6
-        },
-        {
-          "file": "026-react-set-17-basic-moderate-state-updates-direct-d.md",
-          "title": "React set 17 - basic & moderate --- State Updates: Direct Dependency vs. Functional Updates, Conditional Re…",
-          "mins": 7
-        },
-        {
-          "file": "027-react-set-18-deep-object-access-pyramid-of-and-vs.md",
-          "title": "React set 18 - Deep Object Access: \"Pyramid of AND\" vs. Optional Chaining, Default Values: OR Operator vs.…",
-          "mins": 6
-        },
-        {
-          "file": "028-react-set-19-basic-vs-moderate-vs-advanced-form-st.md",
-          "title": "React set 19 - basic vs moderate vs advanced --- Form State Management, Global State Architecture, Componen…",
-          "mins": 7
-        },
-        {
-          "file": "029-react-set-20-list-rendering-performance-navigation.md",
-          "title": "React set 20 - List Rendering & Performance, Navigation & Routing, Network Layer Architecture, Error Handli…",
-          "mins": 7
-        },
-        {
-          "file": "030-react-set-21-search-filter-performance-state-persi.md",
-          "title": "React set 21 - Search & Filter Performance, State Persistence, Input Validation, Responsive Layouts, Asset…",
-          "mins": 7
-        },
-        {
-          "file": "031-react-set-22-managing-browser-metadata-page-title.md",
-          "title": "React set 22 - Managing Browser Metadata (Page Title), Clipboard Interaction (Copy to Clipboard), Dynamic F…",
-          "mins": 7
-        },
-        {
-          "file": "032-react-set-23-modal-overlay-management-real-time-da.md",
-          "title": "React set 23 - Modal & Overlay Management, Real-Time Data Connections, Animation & Transitions, Code Splitt…",
-          "mins": 7
-        },
-        {
-          "file": "033-react-set-24-internationalization-i18n-click-outsi.md",
-          "title": "React set 24 - Internationalization (i18n), Click Outside Detection, Toast/Notification System, Keyboard Sh…",
-          "mins": 7
-        },
-        {
-          "file": "034-react-set-25-pagination-strategy-printing-content.md",
-          "title": "React set 25 - Pagination Strategy, Printing Content, Accessibility (Screen Reader Announcements), Search E…",
-          "mins": 7
-        },
-        {
-          "file": "035-react-set-26-theme-switching-dark-mode-confirmatio.md",
-          "title": "React set 26 - Theme Switching (Dark Mode), Confirmation Dialogs, Data Tables (Sorting & Filtering), Input…",
-          "mins": 8
-        },
-        {
-          "file": "036-react-set-27-api-request-race-conditions-parallel.md",
-          "title": "React set 27 - API Request Race Conditions, Parallel Data Fetching, Secure File Downloads, Focus Management…",
-          "mins": 7
-        },
-        {
-          "file": "037-react-set-28-crud-operations-deleting-items-offlin.md",
-          "title": "React set 28 - CRUD Operations (Deleting Items), Offline Support & Data Persistence, Undo/Redo Functionalit…",
-          "mins": 7
-        },
-        {
-          "file": "038-react-set-29-unsaved-changes-guard-router-blocking.md",
-          "title": "React set 29 - Unsaved Changes Guard (Router Blocking), Idle Session Timeout, Adaptive Network Loading, PWA…",
-          "mins": 7
-        },
-        {
-          "file": "039-react-set-30-multi-step-forms-wizards-client-side.md",
-          "title": "React set 30 - Multi-Step Forms (Wizards), Client-Side Data Exporting (CSV/PDF), Rich Text Editors (WYSIWYG…",
-          "mins": 7
-        }
-      ]
-    },
-    {
-      "title": "Scenarios & challenges",
-      "chapters": [
         {
           "file": "040-advanced-scenario-based-questions-and-detailed-ans.md",
-          "title": "advanced scenario-based questions and detailed answers regarding Token Handling in a React/.NET application",
+          "title": "React and .NET Token Handling Scenarios — Security, UX, Architecture & Errors",
           "mins": 8
-        },
-        {
-          "file": "041-detailed-explanation-real-time-scenarios-and-sampl.md",
-          "title": "detailed explanation, real-time scenarios, and sample code for the remaining specific topics that require d…",
-          "mins": 11
-        },
-        {
-          "file": "042-react-scenarios-from-blackbox.md",
-          "title": "React scenarios from (blackbox)",
-          "mins": 8
-        },
-        {
-          "file": "043-react-set-31-100-scenario-covering-basic-to-advanc.md",
-          "title": "React Set 31 - 100 scenario --- covering basic to advanced implementations, security, scalability, and real…",
-          "mins": 20
-        },
-        {
-          "file": "044-react-set-32-100-scenario-advanced-hooks-architect.md",
-          "title": "React Set 32 - 100 scenario --- advanced hooks, architecture patterns, performance optimization, React Rout…",
-          "mins": 17
-        },
-        {
-          "file": "045-react-set-33-100-scenario-react-server-components.md",
-          "title": "React set 33 - 100 Scenario --- React Server Components (Next.js/App Router), Advanced Performance, Animati…",
-          "mins": 16
-        },
-        {
-          "file": "046-real-time-scenarios-and-sample-code-for-the-remain.md",
-          "title": "real-time scenarios, and sample code for the remaining critical topics.",
-          "mins": 11
-        },
-        {
-          "file": "047-scenario-based-and-practical-react-js-interview-qu.md",
-          "title": "Scenario-Based and Practical React.js Interview Questions.",
-          "mins": 6
         }
       ]
     },
@@ -257,24 +52,254 @@
       "title": "React vs Angular",
       "chapters": [
         {
-          "file": "048-core-differences-in-flow-memory-useability.md",
-          "title": "core differences in flow, memory, useability",
-          "mins": 6
-        },
-        {
-          "file": "049-primary-architectural-difference-is-that-angular-p.md",
-          "title": "primary architectural difference is that Angular provides **Infrastructure** (Interceptors), while React pr…",
-          "mins": 5
+          "file": "051-react-vs-angular.md",
+          "title": "React vs Angular — Data Display and API Calls with .NET",
+          "mins": 7
         },
         {
           "file": "050-react-and-angular.md",
-          "title": "React and Angular",
-          "mins": 6
+          "title": "React vs Angular — Architect's Comparison, Decision Matrix & Code",
+          "mins": 12
         },
         {
-          "file": "051-react-vs-angular.md",
-          "title": "React vs Angular",
-          "mins": 2
+          "file": "048-core-differences-in-flow-memory-useability.md",
+          "title": "React vs Angular — Application Flow, API Calls & Memory Behaviour",
+          "mins": 11
+        },
+        {
+          "file": "049-primary-architectural-difference-is-that-angular-p.md",
+          "title": "React vs Angular — Interceptors, Token Management & Error Handling",
+          "mins": 11
+        }
+      ]
+    },
+    {
+      "title": "Interview Question Banks",
+      "chapters": [
+        {
+          "file": "007-comprehensive-list-of-react-interview-questions-ca.md",
+          "title": "React Interview Questions by Category — Fundamentals to Architect Level",
+          "mins": 21
+        },
+        {
+          "file": "008-comprehensive-list-of-react-interview-questions.md",
+          "title": "React Interview Question Bank — Core, Hooks, Router & Testing with Answers",
+          "mins": 22
+        },
+        {
+          "file": "009-most-critical-and-frequently-asked-questions.md",
+          "title": "Most Critical React Interview Questions — Curated Answers with Examples",
+          "mins": 14
+        },
+        {
+          "file": "010-react-full-set-1-components-jsx-props-state-condit.md",
+          "title": "React Full Set 1 — Components, Props, State, Hooks, Context & Code Splitting",
+          "mins": 19
+        }
+      ]
+    },
+    {
+      "title": "Sets 2–9 — Core Patterns, Basic vs Advanced",
+      "chapters": [
+        {
+          "file": "011-react-set-2-basic-vs-advanced-component-logic-clas.md",
+          "title": "React Interview Set 2 — Class vs Hooks, Context, Custom Hooks & Optimization",
+          "mins": 15
+        },
+        {
+          "file": "012-react-set-3-form-handling-controlled-vs-uncontroll.md",
+          "title": "React Interview Set 3 — Controlled Forms, Compound Components & React Query",
+          "mins": 14
+        },
+        {
+          "file": "013-react-set-4-navigation-conditional-rendering-vs-de.md",
+          "title": "React Interview Set 4 — Declarative Routing, Portals & Folder-by-Feature",
+          "mins": 12
+        },
+        {
+          "file": "014-react-set-5-code-reusability-higher-order-componen.md",
+          "title": "React Interview Set 5 — HOCs vs Hooks, Behavior Testing, Optimistic UI & Immer",
+          "mins": 13
+        },
+        {
+          "file": "015-react-set-6-authentication-manual-checks-vs-protec.md",
+          "title": "React Interview Set 6 — Protected Routes, Debouncing, forwardRef & Focus",
+          "mins": 14
+        },
+        {
+          "file": "016-react-set-7-ui-responsiveness-blocking-updates-vs.md",
+          "title": "React Interview Set 7 — useTransition, Container Pattern & Component Maps",
+          "mins": 12
+        },
+        {
+          "file": "017-react-set-8-state-logic-impossible-states-vs-finit.md",
+          "title": "React Interview Set 8 — State Machines, useImperativeHandle, CVA & DI",
+          "mins": 12
+        },
+        {
+          "file": "018-react-set-9-type-safety-runtime-checks-vs-static-t.md",
+          "title": "React Interview Set 9 — TypeScript, AbortController, SVG & Headless UI",
+          "mins": 10
+        }
+      ]
+    },
+    {
+      "title": "Sets 10–16 — API, Data & Architecture Patterns",
+      "chapters": [
+        {
+          "file": "019-react-set-10-api-api-architecture-inline-fetch-vs.md",
+          "title": "React Interview Set 10 — API Service Layer, Axios Interceptors & MSW",
+          "mins": 12
+        },
+        {
+          "file": "020-react-set-11-real-time-updates-polling-vs-websocke.md",
+          "title": "React Interview Set 11 — WebSockets, Presigned Uploads & Feature Flags",
+          "mins": 11
+        },
+        {
+          "file": "021-react-set-12-filter-state-component-state-vs-url-s.md",
+          "title": "React Interview Set 12 — URL Filters, useMediaQuery, Zod & DOMPurify",
+          "mins": 10
+        },
+        {
+          "file": "022-react-set-13-internationalization-string-hardcodin.md",
+          "title": "React Interview Set 13 — i18n, Date Libraries, Web Workers & Config",
+          "mins": 11
+        },
+        {
+          "file": "023-react-set-14-drag-and-drop-native-html5-vs-librari.md",
+          "title": "React Interview Set 14 — dnd-kit, Toasts, Clipboard & Server Actions",
+          "mins": 12
+        },
+        {
+          "file": "024-react-set-15-seo-head-management-useeffect-vs-reac.md",
+          "title": "React Interview Set 15 — React Helmet, Skeleton Screens & Normalization",
+          "mins": 12
+        },
+        {
+          "file": "025-react-set-16-large-data-lists-static-rendering-vs.md",
+          "title": "React Interview Set 16 — Virtualization, CSS Variables, Selectors & Images",
+          "mins": 11
+        }
+      ]
+    },
+    {
+      "title": "Sets 17–22 — Everyday Patterns, Basic to Advanced",
+      "chapters": [
+        {
+          "file": "026-react-set-17-basic-moderate-state-updates-direct-d.md",
+          "title": "React Interview Set 17 — Functional Updates, Early Returns & Spread Props",
+          "mins": 12
+        },
+        {
+          "file": "027-react-set-18-deep-object-access-pyramid-of-and-vs.md",
+          "title": "React Interview Set 18 — Optional Chaining, Nullish Coalescing & CSS Modules",
+          "mins": 12
+        },
+        {
+          "file": "028-react-set-19-basic-vs-moderate-vs-advanced-form-st.md",
+          "title": "React Interview Set 19 — Form State, Global State, Layouts & Data Fetching",
+          "mins": 14
+        },
+        {
+          "file": "029-react-set-20-list-rendering-performance-navigation.md",
+          "title": "React Interview Set 20 — Lists, Routing, Network Layer & Error Handling",
+          "mins": 13
+        },
+        {
+          "file": "030-react-set-21-search-filter-performance-state-persi.md",
+          "title": "React Interview Set 21 — Search Performance, Persistence, Validation & Responsive",
+          "mins": 7
+        },
+        {
+          "file": "031-react-set-22-managing-browser-metadata-page-title.md",
+          "title": "React Interview Set 22 — Page Title, Clipboard, Field Arrays & Drag and Drop",
+          "mins": 14
+        }
+      ]
+    },
+    {
+      "title": "Sets 23–30 — UI Infrastructure, Browser APIs & PWA",
+      "chapters": [
+        {
+          "file": "032-react-set-23-modal-overlay-management-real-time-da.md",
+          "title": "React Interview Set 23 — Modals, Real-Time Data, Animation & File Uploads",
+          "mins": 14
+        },
+        {
+          "file": "033-react-set-24-internationalization-i18n-click-outsi.md",
+          "title": "React Interview Set 24 — i18n, Click Outside, Toasts, Shortcuts & Auth",
+          "mins": 14
+        },
+        {
+          "file": "034-react-set-25-pagination-strategy-printing-content.md",
+          "title": "React Interview Set 25 — Pagination, Printing, Accessibility & Timers",
+          "mins": 15
+        },
+        {
+          "file": "035-react-set-26-theme-switching-dark-mode-confirmatio.md",
+          "title": "React Interview Set 26 — Dark Mode, Confirm Dialogs, Data Tables & Masking",
+          "mins": 16
+        },
+        {
+          "file": "036-react-set-27-api-request-race-conditions-parallel.md",
+          "title": "React Interview Set 27 — Race Conditions, Parallel Fetching & Token Refresh",
+          "mins": 14
+        },
+        {
+          "file": "037-react-set-28-crud-operations-deleting-items-offlin.md",
+          "title": "React Interview Set 28 — Delete CRUD, Offline Support, Undo/Redo & Monitoring",
+          "mins": 15
+        },
+        {
+          "file": "038-react-set-29-unsaved-changes-guard-router-blocking.md",
+          "title": "React Interview Set 29 — Unsaved Changes Guard, Idle Timeout & PWA Install",
+          "mins": 16
+        },
+        {
+          "file": "039-react-set-30-multi-step-forms-wizards-client-side.md",
+          "title": "React Interview Set 30 — Multi-Step Forms, CSV/PDF Export, WYSIWYG & Push",
+          "mins": 17
+        }
+      ]
+    },
+    {
+      "title": "Real-Time Scenarios & Challenges",
+      "chapters": [
+        {
+          "file": "047-scenario-based-and-practical-react-js-interview-qu.md",
+          "title": "Scenario-Based React Interview Questions — Performance, State, Routing & Testing",
+          "mins": 12
+        },
+        {
+          "file": "042-react-scenarios-from-blackbox.md",
+          "title": "React Scenarios with Code — Hooks, Forms, Context, HOCs & Portals (blackbox)",
+          "mins": 9
+        },
+        {
+          "file": "041-detailed-explanation-real-time-scenarios-and-sampl.md",
+          "title": "React Interview Scenarios Continued — Detailed Answers, Part A",
+          "mins": 11
+        },
+        {
+          "file": "046-real-time-scenarios-and-sample-code-for-the-remain.md",
+          "title": "React Interview Scenarios Continued — Detailed Answers, Part B",
+          "mins": 17
+        },
+        {
+          "file": "043-react-set-31-100-scenario-covering-basic-to-advanc.md",
+          "title": "React Scenario Set 31 — 100 Scenarios on Auth, APIs, Security & Performance",
+          "mins": 25
+        },
+        {
+          "file": "044-react-set-32-100-scenario-advanced-hooks-architect.md",
+          "title": "React Scenario Set 32 — 100 Scenarios on Advanced Hooks, Router v6, TypeScript & Testing",
+          "mins": 23
+        },
+        {
+          "file": "045-react-set-33-100-scenario-react-server-components.md",
+          "title": "React Scenario Set 33 — 100 Scenarios on Server Components, a11y, PWA & i18n",
+          "mins": 21
         }
       ]
     }

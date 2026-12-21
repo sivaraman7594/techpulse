@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 12 - Filter State: Component State vs. URL Search Params, Responsive Logic: CSS Hiding vs. useMed…
+<!-- part: Sets 10–16 — API, Data & Architecture Patterns -->
+# React Interview Set 12 — URL Filters, useMediaQuery, Zod & DOMPurify
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -259,3 +259,188 @@ const BlogPost = ({ content }) => {
 };
 ```
 **Why it simplifies:** It allows you to safely render complex HTML content without manually parsing strings. You delegate the security burden to a trusted, widely audited library.
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples add multi-filter URL state with typed parsing, a `useMediaQuery` hook built on `useSyncExternalStore`, a Zod plus React Hook Form signup, and DOMPurify with a restricted allow-list.
+
+### Example 1 — Several filters in the URL, parsed safely
+The URL is user input. Anyone can type `?page=abc`, so parse and clamp values before using them, and reset the page when a filter changes.
+```tsx
+import { useSearchParams } from "react-router-dom";
+
+const SORTS = ["price", "name", "newest"] as const;
+type Sort = (typeof SORTS)[number];
+
+export function useProductFilters() {
+  const [params, setParams] = useSearchParams();
+
+  const category = params.get("category") ?? "all";
+  const sortParam = params.get("sort");
+  const sort: Sort = SORTS.includes(sortParam as Sort) ? (sortParam as Sort) : "newest";
+  const page = Math.max(1, Number.parseInt(params.get("page") ?? "1", 10) || 1);
+
+  function update(changes: Record<string, string | null>, resetPage = true) {
+    setParams(prev => {
+      const next = new URLSearchParams(prev);                // do not mutate prev
+      for (const [k, v] of Object.entries(changes)) {
+        if (v === null || v === "") next.delete(k); else next.set(k, v);
+      }
+      if (resetPage) next.delete("page");                    // new filter -> back to page 1
+      return next;
+    }, { replace: true });                                   // do not fill history on every change
+  }
+
+  return { category, sort, page, update };
+}
+
+function Toolbar() {
+  const { category, sort, page, update } = useProductFilters();
+  return (
+    <>
+      <select value={category} onChange={e => update({ category: e.target.value === "all" ? null : e.target.value })}>
+        <option value="all">All</option>
+        <option value="shoes">Shoes</option>
+      </select>
+      <select value={sort} onChange={e => update({ sort: e.target.value })}>
+        {SORTS.map(s => <option key={s} value={s}>{s}</option>)}
+      </select>
+      <button onClick={() => update({ page: String(page + 1) }, false)}>Next page</button>
+    </>
+  );
+}
+```
+```text
+/products?category=shoes&sort=price&page=3   -> category "shoes", sort "price", page 3
+/products?sort=hacked&page=abc               -> sort "newest", page 1
+```
+**Why it matters:** links stay shareable, and bad URLs fall back to defaults instead of crashing.
+
+### Example 2 — useMediaQuery with useSyncExternalStore
+Instead of a library, the browser's `matchMedia` can feed React directly. `useSyncExternalStore` avoids tearing and handles server rendering through a fallback value.
+```tsx
+import { useCallback, useSyncExternalStore } from "react";
+
+export function useMediaQuery(query: string): boolean {
+  const subscribe = useCallback((onChange: () => void) => {
+    const mql = window.matchMedia(query);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, [query]);
+
+  return useSyncExternalStore(
+    subscribe,
+    () => window.matchMedia(query).matches,   // client snapshot
+    () => false,                              // server snapshot
+  );
+}
+
+export function Navbar() {
+  const isDesktop = useMediaQuery("(min-width: 768px)");
+  return isDesktop ? <DesktopMenu /> : <MobileMenu />;   // only one is mounted
+}
+```
+```text
+Window resized from 1000px to 600px -> the hook returns false -> DesktopMenu unmounts, MobileMenu mounts
+```
+> [!TIP]
+> If only the layout differs (not what is mounted), plain CSS media queries are simpler and have no flash on first paint. Use the hook when the two versions are heavy or behave differently.
+
+**Why it matters:** no extra dependency, and the component re-renders only when the query result actually flips.
+
+### Example 3 — One Zod schema for the form, the types and the server
+The schema gives validation messages, the TypeScript type, and a cross-field check (password confirmation).
+```tsx
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+
+export const SignupSchema = z
+  .object({
+    email: z.string().min(1, "Required").email("Invalid email address"),
+    password: z.string().min(8, "Must be 8 chars"),
+    confirm: z.string(),
+  })
+  .refine(v => v.password === v.confirm, {
+    message: "Passwords do not match",
+    path: ["confirm"],                       // show the error on the confirm field
+  });
+
+export type SignupValues = z.infer<typeof SignupSchema>;
+
+export function SignupForm({ onSubmit }: { onSubmit: (v: SignupValues) => Promise<void> }) {
+  const { register, handleSubmit, formState: { errors, isSubmitting } } =
+    useForm<SignupValues>({ resolver: zodResolver(SignupSchema) });
+
+  return (
+    <form onSubmit={handleSubmit(onSubmit)} noValidate>
+      <input type="email" placeholder="Email" {...register("email")} />
+      {errors.email && <p role="alert">{errors.email.message}</p>}
+
+      <input type="password" placeholder="Password" {...register("password")} />
+      {errors.password && <p role="alert">{errors.password.message}</p>}
+
+      <input type="password" placeholder="Confirm" {...register("confirm")} />
+      {errors.confirm && <p role="alert">{errors.confirm.message}</p>}
+
+      <button disabled={isSubmitting}>Create account</button>
+    </form>
+  );
+}
+```
+The same schema runs on the server, because client checks are only for user experience:
+```ts
+// Node/Express handler
+const result = SignupSchema.safeParse(req.body);
+if (!result.success) return res.status(400).json(result.error.flatten().fieldErrors);
+```
+```json
+{ "confirm": ["Passwords do not match"], "password": ["Must be 8 chars"] }
+```
+**Why it matters:** the rule "password has 8 characters" is written once and cannot drift between front end and back end.
+
+### Example 4 — Sanitizing rich text with an allow-list
+Default DOMPurify settings are good, but for a blog you usually know exactly which tags you accept. An allow-list is stricter.
+```tsx
+import DOMPurify from "dompurify";
+import { useMemo } from "react";
+
+const dirty = `<p>Hi <b>there</b></p><img src=x onerror="alert(1)"><script>steal()</script>`;
+
+export function RichText({ html }: { html: string }) {
+  const clean = useMemo(
+    () => DOMPurify.sanitize(html, {
+      ALLOWED_TAGS: ["p", "b", "i", "em", "strong", "a", "ul", "ol", "li"],
+      ALLOWED_ATTR: ["href", "title"],
+    }),
+    [html],
+  );
+  return <div dangerouslySetInnerHTML={{ __html: clean }} />;
+}
+
+// <RichText html={dirty} />
+```
+```text
+Input : <p>Hi <b>there</b></p><img src=x onerror="alert(1)"><script>steal()</script>
+Output: <p>Hi <b>there</b></p>
+```
+> [!WARNING]
+> Sanitize on the server too when you store HTML, and set a Content-Security-Policy header. Sanitizing is one layer, not the only one.
+
+**Why it matters:** `useMemo` avoids sanitizing again on every render, and the allow-list removes anything you did not plan for.
+
+### Practice
+1. In Example 1, add a `q` search term to the URL that updates on every keystroke without adding history entries.
+   **Answer:** `onChange={e => update({ q: e.target.value || null })}`. The `{ replace: true }` option inside `update` already prevents extra history entries.
+2. In Example 4 links are allowed. How can you force every link to open in a new tab safely?
+   **Answer:** add a DOMPurify hook that runs after attributes are sanitized, so you set the attributes yourself:
+   ```ts
+   DOMPurify.addHook("afterSanitizeAttributes", node => {
+     if (node.tagName === "A") {
+       node.setAttribute("target", "_blank");
+       node.setAttribute("rel", "noopener noreferrer");
+     }
+   });
+   ```
+<!-- examples:end -->

@@ -1,5 +1,5 @@
 <!-- part: React vs Angular -->
-# React and Angular
+# React vs Angular — Architect's Comparison, Decision Matrix & Code
 > From your notes · React vs Angular · updated 5 Mar 2026
 
 <!-- visual:start -->
@@ -204,3 +204,199 @@ export class UserListComponent implements OnInit {
 ### Summary
 *   **React** is a **Library** for building UIs. It favors **flexibility** and **functional programming**. It requires you to build the architecture yourself.
 *   **Angular** is a **Framework** for building applications. It favors **structure** and **object-oriented programming**. It provides the architecture for you.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note compares binding, DI and structure in words and with one user list. These examples show the same ideas in code: one-way vs two-way binding, parent and child communication, dependency injection, and shared state, written in modern React and Angular.
+
+### Example 1 — One-way vs two-way binding, side by side
+Two-way binding is just a property binding plus an event binding. Seeing that makes the difference with React's controlled input much smaller.
+
+React (the data flows down, the event flows up, and you write both):
+```tsx
+import { useState } from "react";
+
+export function NameForm() {
+  const [userName, setUserName] = useState("");
+  return (
+    <>
+      <input value={userName} onChange={(e) => setUserName(e.target.value)} />
+      <p>Hello, {userName}</p>
+    </>
+  );
+}
+```
+Angular (standalone component, `[(ngModel)]` does both parts):
+```ts
+import { Component } from "@angular/core";
+import { FormsModule } from "@angular/forms";
+
+@Component({
+  selector: "app-name-form",
+  standalone: true,
+  imports: [FormsModule],
+  template: `
+    <input [(ngModel)]="userName" />
+    <!-- the line above is shorthand for: -->
+    <input [ngModel]="userName" (ngModelChange)="userName = $event" />
+    <p>Hello, {{ userName }}</p>
+  `,
+})
+export class NameFormComponent {
+  userName = "";
+}
+```
+```text
+Typing "Asha" -> the paragraph shows "Hello, Asha" in both versions
+```
+**Why it matters:** Angular's "two-way" is syntax sugar. The value is still set by an explicit event, so debugging is not as different from React as the table suggests.
+
+### Example 2 — Parent and child communication
+The note says in React "you pass a callback down". Angular does the same with an output event. Here is a `Counter` child that shows a value and asks the parent to change it.
+
+React:
+```tsx
+import { useState } from "react";
+
+function Counter({ value, onChange }: { value: number; onChange: (next: number) => void }) {
+  return <button onClick={() => onChange(value + 1)}>Clicked {value}</button>;
+}
+
+export function Parent() {
+  const [count, setCount] = useState(0);
+  return (
+    <>
+      <Counter value={count} onChange={setCount} />
+      <p>Parent sees: {count}</p>
+    </>
+  );
+}
+```
+Angular 17.2+ (signal-based `input()` and `output()`):
+```ts
+import { Component, input, output, signal } from "@angular/core";
+
+@Component({
+  selector: "app-counter",
+  standalone: true,
+  template: `<button (click)="changed.emit(value() + 1)">Clicked {{ value() }}</button>`,
+})
+export class CounterComponent {
+  value = input.required<number>();   // like a prop
+  changed = output<number>();         // like an onChange callback
+}
+
+@Component({
+  selector: "app-parent",
+  standalone: true,
+  imports: [CounterComponent],
+  template: `
+    <app-counter [value]="count()" (changed)="count.set($event)" />
+    <p>Parent sees: {{ count() }}</p>
+  `,
+})
+export class ParentComponent {
+  count = signal(0);
+}
+```
+**Why it matters:** In both frameworks the child never changes the parent's data directly. It reports, and the parent decides.
+
+### Example 3 — Dependency injection: built in vs built with Context
+Angular gives you DI. In React you can get the same testability by putting a service object in Context.
+
+Angular (service plus `inject`):
+```ts
+import { Injectable, inject } from "@angular/core";
+import { HttpClient } from "@angular/common/http";
+
+export interface User { id: number; name: string }
+
+@Injectable({ providedIn: "root" })
+export class UserApi {
+  private http = inject(HttpClient);
+  list() { return this.http.get<User[]>("/api/users"); }
+}
+
+// In a component:  private api = inject(UserApi);
+// In a test:       providers: [{ provide: UserApi, useValue: fakeApi }]
+```
+React (a typed context holds the service; tests pass a fake):
+```tsx
+import { createContext, ReactNode, useContext } from "react";
+
+interface User { id: number; name: string }
+interface UserApi { list(): Promise<User[]> }
+
+const realApi: UserApi = {
+  list: () => fetch("/api/users").then((r) => r.json()),
+};
+
+const ApiContext = createContext<UserApi>(realApi); // default = the real service
+
+export const useUserApi = () => useContext(ApiContext);
+
+export function ApiProvider({ api, children }: { api: UserApi; children: ReactNode }) {
+  return <ApiContext.Provider value={api}>{children}</ApiContext.Provider>;
+}
+
+// In a test:
+// render(<ApiProvider api={{ list: async () => [{ id: 1, name: "Test" }] }}><UserList /></ApiProvider>);
+```
+**Why it matters:** The React version is about 10 lines, so "React has no DI" is less a limit than a choice you build yourself.
+
+### Example 4 — Sharing state between unrelated components
+Angular uses a service holding a signal. React uses a small store; Zustand is the usual pick. Both examples keep a shopping cart.
+
+Angular:
+```ts
+import { Injectable, computed, signal } from "@angular/core";
+
+export interface CartItem { sku: string; price: number; qty: number }
+
+@Injectable({ providedIn: "root" })
+export class CartStore {
+  private items = signal<CartItem[]>([]);
+  readonly all = this.items.asReadonly();
+  readonly total = computed(() => this.items().reduce((s, i) => s + i.price * i.qty, 0));
+
+  add(item: CartItem) {
+    this.items.update((list) => [...list, item]);
+  }
+}
+// Any component:  cart = inject(CartStore);   template: {{ cart.total() }}
+```
+React with Zustand:
+```tsx
+import { create } from "zustand";
+
+interface CartItem { sku: string; price: number; qty: number }
+interface CartState {
+  items: CartItem[];
+  add: (item: CartItem) => void;
+}
+
+export const useCart = create<CartState>((set) => ({
+  items: [],
+  add: (item) => set((s) => ({ items: [...s.items, item] })),
+}));
+
+// Select only what you need, so the component re-renders only when the total changes
+export function CartTotal() {
+  const total = useCart((s) => s.items.reduce((sum, i) => sum + i.price * i.qty, 0));
+  return <p>Total: {total}</p>;
+}
+```
+```text
+add({ sku: "A", price: 10, qty: 2 }) then add({ sku: "B", price: 5, qty: 1 })  ->  Total: 25
+```
+**Why it matters:** This is the "decision fatigue" from the note in practice: Angular has one standard way, React has several (Context, Redux Toolkit, Zustand, Jotai).
+
+### Practice
+1. Rewrite `[(ngModel)]="userName"` without the banana-in-a-box syntax.
+   **Answer:** `[ngModel]="userName" (ngModelChange)="userName = $event"`.
+2. In React, why do you write `onChange={(e) => setUserName(e.target.value)}` for an input that has `value`?
+   **Answer:** A controlled input shows only what state says. Without the handler, typing does nothing because state never changes.
+3. What are the Angular equivalents of React `props` and of a callback prop like `onChange`?
+   **Answer:** `input()` for props and `output()` (with `.emit()`) for callbacks. Older code uses `@Input()` and `@Output() EventEmitter`.
+<!-- examples:end -->

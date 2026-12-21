@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# comprehensive list of React interview questions.
+<!-- part: Interview Question Banks -->
+# React Interview Question Bank — Core, Hooks, Router & Testing with Answers
 > From your notes · React · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -410,3 +410,238 @@ useEffect(() => {
 
 #### **What are Pure Components?**
 **Answer:** `React.PureComponent` is similar to `React.Component`, but it automatically implements `shouldComponentUpdate()` with a shallow prop and state comparison. If props/state haven't changed, it skips the re-render.
+
+<!-- examples:start -->
+## More examples & practice
+
+The answers in this note are explained in words with a few short snippets. These six examples give a working, code-backed answer for questions that have none: `cloneElement`, lifting state up, Redux basics, `NavLink`, hydration and `fireEvent` vs `userEvent`.
+
+### Example 1 — "createElement vs cloneElement" with a RadioGroup
+The note says `cloneElement` helps parents pass implicit props to children. A `RadioGroup` can inject `name`, `checked` and `onChange` into each `Radio` so the user does not repeat them.
+```tsx
+import { Children, cloneElement, isValidElement, ReactElement, useState } from "react";
+
+type RadioProps = { value: string; label: string; name?: string; checked?: boolean; onChange?: (v: string) => void };
+
+function Radio({ value, label, name, checked, onChange }: RadioProps) {
+  return (
+    <label>
+      <input type="radio" name={name} checked={checked} onChange={() => onChange?.(value)} />
+      {label}
+    </label>
+  );
+}
+
+function RadioGroup({ name, children }: { name: string; children: ReactElement<RadioProps>[] }) {
+  const [selected, setSelected] = useState("");
+
+  return (
+    <fieldset>
+      {Children.map(children, child =>
+        isValidElement<RadioProps>(child)
+          ? cloneElement(child, { name, checked: child.props.value === selected, onChange: setSelected })
+          : child
+      )}
+    </fieldset>
+  );
+}
+
+export const Demo = () => (
+  <RadioGroup name="size">
+    <Radio value="s" label="Small" />
+    <Radio value="m" label="Medium" />
+  </RadioGroup>
+);
+```
+> [!TIP]
+> `cloneElement` is rarely needed in new code. Context-based compound components are usually clearer, but interviewers still ask about it.
+
+**Why it matters:** `createElement` builds a new element from scratch, `cloneElement` copies an existing element and overrides some props.
+
+### Example 2 — "Lifting state up": the temperature calculator
+The note names this scenario. Two inputs stay in sync because the parent owns one value (Celsius) and passes it down.
+```tsx
+import { useState } from "react";
+
+const toF = (c: number) => (c * 9) / 5 + 32;
+const toC = (f: number) => ((f - 32) * 5) / 9;
+
+type Props = { label: string; value: string; onChange: (v: string) => void };
+
+function TemperatureInput({ label, value, onChange }: Props) {
+  return (
+    <label>
+      {label}: <input value={value} onChange={e => onChange(e.target.value)} />
+    </label>
+  );
+}
+
+export function Calculator() {
+  // Single source of truth, stored as the text the user last typed
+  const [state, setState] = useState({ scale: "c" as "c" | "f", text: "" });
+
+  const num = parseFloat(state.text);
+  const celsius = state.scale === "c" ? state.text : Number.isNaN(num) ? "" : String(+toC(num).toFixed(1));
+  const fahrenheit = state.scale === "f" ? state.text : Number.isNaN(num) ? "" : String(+toF(num).toFixed(1));
+
+  return (
+    <>
+      <TemperatureInput label="Celsius" value={celsius} onChange={text => setState({ scale: "c", text })} />
+      <TemperatureInput label="Fahrenheit" value={fahrenheit} onChange={text => setState({ scale: "f", text })} />
+    </>
+  );
+}
+```
+```text
+Type 100 in Celsius    -> Fahrenheit shows 212
+Type 32 in Fahrenheit  -> Celsius shows 0
+```
+**Why it matters:** the second input is derived from the first, never copied into its own state, so they cannot drift apart.
+
+### Example 3 — "Store, Actions, Reducers" in plain code
+The note defines the three Redux terms. This runs without any React so you can see the data flow.
+```ts
+import { configureStore } from "@reduxjs/toolkit";
+
+type State = { count: number };
+type Action = { type: "increment" } | { type: "add"; payload: number } | { type: "reset" };
+
+// Reducer: a pure function (state, action) => new state
+function counterReducer(state: State = { count: 0 }, action: Action): State {
+  switch (action.type) {
+    case "increment": return { count: state.count + 1 };
+    case "add":       return { count: state.count + action.payload };
+    case "reset":     return { count: 0 };
+    default:          return state;
+  }
+}
+
+const store = configureStore({ reducer: counterReducer });
+
+store.subscribe(() => console.log("state:", store.getState()));
+
+store.dispatch({ type: "increment" });          // actions are plain objects
+store.dispatch({ type: "add", payload: 5 });
+store.dispatch({ type: "reset" });
+```
+```text
+state: { count: 1 }
+state: { count: 6 }
+state: { count: 0 }
+```
+**Why it matters:** because reducers are pure, the same list of actions always gives the same state, which is what makes time-travel debugging possible.
+
+### Example 4 — "Link vs NavLink" with an active style
+Both navigate without a page reload. `NavLink` also knows whether its route is active. In React Router v6 you give `className` a function.
+```tsx
+import { BrowserRouter, NavLink, Route, Routes } from "react-router-dom";
+
+const linkClass = ({ isActive }: { isActive: boolean }) =>
+  isActive ? "nav-link active" : "nav-link";
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <nav>
+        {/* "end" stops "/" from being active on every page */}
+        <NavLink to="/" end className={linkClass}>Home</NavLink>
+        <NavLink to="/orders" className={linkClass}>Orders</NavLink>
+        <NavLink
+          to="/profile"
+          style={({ isActive }) => ({ fontWeight: isActive ? "bold" : "normal" })}
+        >
+          Profile
+        </NavLink>
+      </nav>
+      <Routes>
+        <Route path="/" element={<h1>Home</h1>} />
+        <Route path="/orders" element={<h1>Orders</h1>} />
+        <Route path="/profile" element={<h1>Profile</h1>} />
+      </Routes>
+    </BrowserRouter>
+  );
+}
+```
+```text
+URL /orders  ->  <a class="nav-link active" aria-current="page" href="/orders">
+```
+**Why it matters:** the note mentions `activeClassName`, which is the v5 API. In v6 and v7 use the `isActive` function and the automatic `active` class.
+
+### Example 5 — "What is hydration?" server render then hydrateRoot
+The server sends ready-made HTML (fast first paint, good SEO). The browser then attaches event handlers to that HTML instead of rebuilding it.
+```tsx
+// App.tsx (shared by server and client)
+import { useState } from "react";
+export function App() {
+  const [n, setN] = useState(0);
+  return <button onClick={() => setN(n + 1)}>Clicked {n} times</button>;
+}
+```
+```tsx
+// server.tsx (Node, e.g. with Express)
+import express from "express";
+import { renderToString } from "react-dom/server";
+import { App } from "./App";
+
+const app = express();
+app.use("/static", express.static("dist"));
+app.get("/", (_req, res) => {
+  const html = renderToString(<App />);
+  res.send(`<!doctype html><div id="root">${html}</div><script type="module" src="/static/client.js"></script>`);
+});
+app.listen(3000);
+```
+```tsx
+// client.tsx
+import { hydrateRoot } from "react-dom/client";
+import { App } from "./App";
+
+// Reuses the server HTML and only attaches listeners
+hydrateRoot(document.getElementById("root")!, <App />);
+```
+> [!WARNING]
+> The first client render must produce the same markup as the server. Using `Date.now()` or `Math.random()` while rendering causes a hydration mismatch warning.
+
+**Why it matters:** hydration is what turns static server HTML into an interactive app.
+
+### Example 6 — "fireEvent vs userEvent" shows a real difference
+A click by a real user also moves focus to the input first. `fireEvent.click` skips that, so a test can pass or fail for the wrong reason.
+```tsx
+import { useState } from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test } from "vitest";
+
+function Field() {
+  const [focused, setFocused] = useState(false);
+  return (
+    <>
+      <input aria-label="Name" onFocus={() => setFocused(true)} />
+      {focused && <p>Editing</p>}
+    </>
+  );
+}
+
+test("fireEvent.click does not focus", () => {
+  render(<Field />);
+  fireEvent.click(screen.getByLabelText("Name"));
+  expect(screen.queryByText("Editing")).not.toBeInTheDocument();
+});
+
+test("userEvent.click focuses like a real user", async () => {
+  const user = userEvent.setup();
+  render(<Field />);
+  await user.click(screen.getByLabelText("Name"));
+  expect(screen.getByText("Editing")).toBeInTheDocument();
+});
+```
+**Why it matters:** this is the practical reason the note says `userEvent` is preferred: it fires the whole chain of events (pointer, focus, click, input).
+
+### Practice
+1. In Example 1, what does `child.props.value === selected` decide?
+   **Answer:** It sets `checked` for each radio, so only the radio whose value equals the selected value is checked.
+2. Add a `"decrement"` action to the reducer in Example 3 so the count never goes below 0.
+   **Answer:** add `| { type: "decrement" }` to `Action` and `case "decrement": return { count: Math.max(0, state.count - 1) };`
+3. In `hydrateRoot`, what happens if the server renders `Clicked 0 times` but the client renders `Clicked 1 times`?
+   **Answer:** React logs a hydration mismatch warning (and may re-render that part on the client). Render the same output on both sides and move random or time-based values into `useEffect`.
+<!-- examples:end -->

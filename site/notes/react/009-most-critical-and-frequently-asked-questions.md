@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# most critical and frequently asked questions
+<!-- part: Interview Question Banks -->
+# Most Critical React Interview Questions — Curated Answers with Examples
 > From your notes · React · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -324,3 +324,202 @@ Due to the extensive list of questions (over 100+), providing a detailed explana
 #### **Preventing Race Conditions in API Calls**
 *   **Detailed Explanation:** Ensure that if a user triggers multiple rapid searches, only the result of the last one is displayed.
 *   **Solution:** Use `AbortController` (as shown in Section 5) or an incremented request ID to verify if the response matches the latest request.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note gives explanations and short snippets, but a few answers stop before the code: the Context vs Redux re-render problem, virtualization, secure JWT storage and the "request id" fix for race conditions. These examples complete them.
+
+### Example 1 — Context vs Redux: one big context re-renders everyone
+The note says Context can cause unnecessary re-renders for frequently changing state. Here a clock value changes every second, and the theme badge re-renders even though the theme never changed.
+```tsx
+import { createContext, ReactNode, useContext, useEffect, useMemo, useState } from "react";
+
+// BAD: theme and seconds share one context value
+const AppContext = createContext({ theme: "dark", seconds: 0 });
+
+function BadProvider({ children }: { children: ReactNode }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setSeconds(s => s + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <AppContext.Provider value={{ theme: "dark", seconds }}>{children}</AppContext.Provider>;
+}
+
+function BadThemeBadge() {
+  const { theme } = useContext(AppContext);
+  console.log("BadThemeBadge render");        // logs every second
+  return <span>{theme}</span>;
+}
+
+// GOOD: one context per concern, with a stable value
+const ThemeContext = createContext("dark");
+const ClockContext = createContext(0);
+
+function GoodProvider({ children }: { children: ReactNode }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setSeconds(s => s + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const theme = useMemo(() => "dark", []);
+  return (
+    <ThemeContext.Provider value={theme}>
+      <ClockContext.Provider value={seconds}>{children}</ClockContext.Provider>
+    </ThemeContext.Provider>
+  );
+}
+
+function GoodThemeBadge() {
+  const theme = useContext(ThemeContext);
+  console.log("GoodThemeBadge render");       // logs once
+  return <span>{theme}</span>;
+}
+```
+```text
+After 3 seconds:
+BadThemeBadge render   x4
+GoodThemeBadge render  x1
+```
+> [!TIP]
+> This is the practical reason the note suggests Context for rarely changing data (theme, auth user) and Redux or Zustand for frequently changing data.
+
+**Why it matters:** a component that uses `useContext` re-renders whenever the context value changes, even if it only needs one field.
+
+### Example 2 — Virtualization: render 20 rows out of 10,000
+The note says without virtualization 10,000 log entries would crash the page. This uses TanStack Virtual, which only renders the rows in view.
+```tsx
+import { useRef } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+
+const logs = Array.from({ length: 10_000 }, (_, i) => `Log entry #${i + 1}`);
+
+export function LogViewer() {
+  const parentRef = useRef<HTMLDivElement>(null);
+
+  const virtualizer = useVirtualizer({
+    count: logs.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => 28,   // row height in px
+    overscan: 5,              // extra rows above and below the viewport
+  });
+
+  return (
+    <div ref={parentRef} style={{ height: 400, overflow: "auto" }}>
+      {/* A tall spacer gives the scrollbar the real size of the list */}
+      <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+        {virtualizer.getVirtualItems().map(item => (
+          <div
+            key={item.key}
+            style={{
+              position: "absolute", top: 0, left: 0, width: "100%", height: item.size,
+              transform: `translateY(${item.start}px)`,
+            }}
+          >
+            {logs[item.index]}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+```
+```text
+DOM nodes (rows) in the page:
+without virtualization: 10000
+with virtualization:    about 19  (400px / 28px = 14 visible + overscan)
+```
+**Why it matters:** cost now depends on the viewport size, not on the number of records.
+
+### Example 3 — JWT in an HttpOnly cookie, end to end
+The note says to store the JWT in an HttpOnly cookie and use `credentials: 'include'`. This shows both sides of that sentence.
+```ts
+// server.ts (Express)
+import express from "express";
+import jwt from "jsonwebtoken";
+
+const app = express();
+app.use(express.json());
+
+app.post("/api/login", (req, res) => {
+  // ...check the password first...
+  const token = jwt.sign({ sub: "42", role: "user" }, process.env.JWT_SECRET!, { expiresIn: "15m" });
+
+  res.cookie("access_token", token, {
+    httpOnly: true,         // JavaScript (and XSS) cannot read it
+    secure: true,           // HTTPS only
+    sameSite: "lax",        // basic CSRF protection
+    maxAge: 15 * 60 * 1000,
+  });
+  res.json({ ok: true });
+});
+```
+```tsx
+// client: the browser attaches the cookie, our code never sees the token
+async function login(email: string, password: string) {
+  const res = await fetch("https://api.example.com/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",          // send and accept cookies cross-origin
+    body: JSON.stringify({ email, password }),
+  });
+  if (!res.ok) throw new Error("Login failed");
+}
+```
+```text
+HTTP/1.1 200 OK
+Set-Cookie: access_token=eyJhbGciOi...; Max-Age=900; Path=/; HttpOnly; Secure; SameSite=Lax
+```
+> [!IMPORTANT]
+> For a cross-origin API the server must also send `Access-Control-Allow-Credentials: true` and a specific (not `*`) `Access-Control-Allow-Origin`.
+
+**Why it matters:** with `localStorage`, any XSS bug can steal the token. With HttpOnly, the script can still make requests as the user but cannot copy the token.
+
+### Example 4 — Race condition fixed with a request id
+The note offers "an incremented request ID" as an alternative to `AbortController`. This works even when the API client cannot be cancelled.
+```tsx
+import { useRef, useState } from "react";
+
+async function searchApi(q: string): Promise<string[]> {
+  const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+  return res.json();
+}
+
+export function Search() {
+  const [results, setResults] = useState<string[]>([]);
+  const latestRequest = useRef(0);   // a ref: changing it does not re-render
+
+  async function onChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const id = ++latestRequest.current;       // this request's number
+    const data = await searchApi(e.target.value);
+
+    // A newer request started while we waited: ignore this stale answer
+    if (id !== latestRequest.current) return;
+    setResults(data);
+  }
+
+  return (
+    <>
+      <input onChange={onChange} placeholder="Search..." />
+      <ul>{results.map(r => <li key={r}>{r}</li>)}</ul>
+    </>
+  );
+}
+```
+```text
+type "React"        -> request #1 (slow, 900 ms)
+type "React Hooks"  -> request #2 (fast, 200 ms)
+#2 returns -> shown
+#1 returns -> ignored (id 1 !== latest 2)
+```
+**Why it matters:** without the check, the slow first response would replace the correct results.
+
+### Practice
+1. In Example 1, how many times does `GoodThemeBadge` render after the provider's `seconds` changes 10 times?
+   **Answer:** Still once. Its context value (`"dark"`) did not change, and the badge only reads `ThemeContext`.
+2. In Example 2, you change the row height to 50px. Which line do you change?
+   **Answer:** `estimateSize: () => 50`. The total height and positions are computed from it.
+3. Why is `sameSite: "lax"` or `"strict"` added to the cookie in Example 3?
+   **Answer:** Cookies are sent automatically by the browser, so a malicious site could trigger requests. SameSite stops the cookie being sent on most cross-site requests (CSRF defense).
+<!-- examples:end -->

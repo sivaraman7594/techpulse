@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Clean Architecture, Microservices & Event-Driven Architecture — Complete Deep-Di (Claude)
+<!-- part: Architecture Fundamentals & Patterns -->
+# Clean Architecture, Microservices & Event-Driven Architecture — Deep Dive (Claude)
 > From your notes · Claude · updated 6 Aug 2026
 
 <!-- visual:start -->
@@ -59,7 +59,7 @@ Full end-to-end coverage: what each architecture actually is, why it exists, how
 
 ---
 
-# PART 1: CLEAN ARCHITECTURE
+# Clean Architecture, Microservices & Event-Driven Architecture — Deep Dive (Claude)
 
 ## 1.1 What It Is and Why It Exists
 
@@ -212,7 +212,7 @@ A: DTOs typically live in the Application layer (or a shared Contracts project),
 
 ---
 
-# PART 2: MICROSERVICES ARCHITECTURE
+# Clean Architecture, Microservices & Event-Driven Architecture — Deep Dive (Claude)
 
 ## 2.1 What It Is and Why It Exists
 
@@ -332,7 +332,7 @@ A: Start from Domain-Driven Design's Bounded Contexts — identify distinct busi
 
 ---
 
-# PART 3: EVENT-DRIVEN ARCHITECTURE (EDA)
+# Clean Architecture, Microservices & Event-Driven Architecture — Deep Dive (Claude)
 
 ## 3.1 What It Is and Why It Exists
 
@@ -470,7 +470,7 @@ await _sender.SendMessageAsync(new ServiceBusMessage(JsonSerializer.Serialize(ne
 
 ---
 
-# PART 4: HOW THE THREE ARCHITECTURES FIT TOGETHER IN ONE REAL SYSTEM
+# Clean Architecture, Microservices & Event-Driven Architecture — Deep Dive (Claude)
 
 **The key insight for interviews — these aren't competing choices, they're COMPOSABLE at different levels:**
 
@@ -503,7 +503,7 @@ A: They're addressing completely different concerns and are fully complementary.
 
 ---
 
-# PART 5: AZURE CONFIGURATION — A REALISTIC END-TO-END SETUP
+# Clean Architecture, Microservices & Event-Driven Architecture — Deep Dive (Claude)
 
 ```bicep
 // Simplified Bicep - one microservice + its messaging + its database
@@ -542,3 +542,237 @@ resource orderPlacedTopic 'Microsoft.ServiceBus/namespaces/topics@2022-10-01-pre
 ## Final Interview Framing
 
 For any question in this space, the strongest answers explicitly name **the specific problem being solved** before describing the solution — "Clean Architecture solves the problem of business logic becoming tangled with infrastructure, which breaks testability and makes swapping technology painful" is a far stronger opening than jumping straight into layer names. Similarly, always be ready to explain the SMALL details that reveal real experience: the dual-write problem and Outbox Pattern, idempotent consumers, the claim-check pattern for large payloads, and the choreography-vs-orchestration trade-off in Sagas — these are exactly the details that separate a candidate who's read about these architectures from one who's actually built and debugged them in production.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains the payoff of Clean Architecture, sagas, idempotency, ordering and event sourcing in words. These examples show the actual tests and code behind those claims.
+
+### Example 1 — Unit testing a use case with a fake repository (no database)
+The note says `ConfirmOrderHandler` can be tested with an in-memory fake `IOrderRepository`. Here is what that test looks like, including a domain rule failing inside the entity.
+```csharp
+using Xunit;
+
+// A hand-written fake: lives in the test project, no EF Core, no SQL Server.
+public class FakeOrderRepository : IOrderRepository
+{
+    public Order? Stored { get; set; }
+    public int SaveCalls { get; private set; }
+
+    public Task<Order?> GetByIdAsync(int id) => Task.FromResult(Stored);
+    public Task AddAsync(Order order) { Stored = order; return Task.CompletedTask; }
+    public Task SaveChangesAsync() { SaveCalls++; return Task.CompletedTask; }
+}
+
+public class ConfirmOrderHandlerTests
+{
+    [Fact]
+    public async Task Confirm_order_with_lines_succeeds_and_saves()
+    {
+        var order = new Order();
+        order.AddLine("Keyboard", 1, 49.90m);
+        var repo = new FakeOrderRepository { Stored = order };
+        var handler = new ConfirmOrderHandler(repo);
+
+        var result = await handler.Handle(new ConfirmOrderCommand(1), CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(OrderStatus.Confirmed, order.Status);
+        Assert.Equal(1, repo.SaveCalls);
+    }
+
+    [Fact]
+    public async Task Confirm_empty_order_is_rejected_by_the_domain()
+    {
+        var repo = new FakeOrderRepository { Stored = new Order() };
+        var handler = new ConfirmOrderHandler(repo);
+
+        // The rule lives in Order.Confirm(), so the exception comes from the entity.
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => handler.Handle(new ConfirmOrderCommand(1), CancellationToken.None));
+        Assert.Equal(0, repo.SaveCalls);
+    }
+}
+```
+```text
+Passed!  - Failed: 0, Passed: 2, Skipped: 0, Total: 2, Duration: 41 ms
+```
+**Why it matters:** Two use-case tests run in milliseconds with no connection string. That speed comes directly from the Dependency Rule.
+
+### Example 2 — An orchestrated saga with compensation
+Placing an order touches Order, Inventory and Billing, each with its own database. A central orchestrator runs the local steps and undoes the earlier ones if a later step fails.
+```csharp
+public interface IInventoryClient
+{
+    Task ReserveAsync(Guid orderId, CancellationToken ct);
+    Task ReleaseAsync(Guid orderId, CancellationToken ct);
+}
+public interface IBillingClient { Task ChargeAsync(Guid orderId, decimal amount, CancellationToken ct); }
+public interface IOrderStatusStore { Task SetStatusAsync(Guid orderId, string status, CancellationToken ct); }
+
+public class PlaceOrderSaga(
+    IOrderStatusStore orders,
+    IInventoryClient inventory,
+    IBillingClient billing,
+    ILogger<PlaceOrderSaga> log)
+{
+    public async Task<bool> RunAsync(Guid orderId, decimal amount, CancellationToken ct)
+    {
+        await orders.SetStatusAsync(orderId, "Pending", ct);               // step 1
+        await inventory.ReserveAsync(orderId, ct);                          // step 2
+
+        try
+        {
+            await billing.ChargeAsync(orderId, amount, ct);                 // step 3
+            await orders.SetStatusAsync(orderId, "Confirmed", ct);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "Payment failed for {OrderId}, compensating", orderId);
+            await inventory.ReleaseAsync(orderId, ct);                      // undo step 2
+            await orders.SetStatusAsync(orderId, "Failed", ct);             // undo step 1
+            return false;
+        }
+    }
+}
+```
+```text
+warn: PlaceOrderSaga[0] Payment failed for 7c1e..., compensating
+Order 7c1e...: Pending -> Failed   (stock released)
+```
+**Why it matters:** The failure path is written in one visible place. In production, persist the saga state (or use Durable Functions or MassTransit) so a crash between steps can resume.
+
+### Example 3 — An idempotent consumer that is safe under parallel redelivery
+The note's `AnyAsync` check followed by an insert has a gap. Two copies of the same message processed at once can both pass the check. A primary key on the event id closes that gap.
+```csharp
+public class ProcessedEvent
+{
+    public Guid EventId { get; set; }          // configured as the primary key
+    public DateTime ProcessedAt { get; set; }
+}
+
+public class OrderPlacedHandler(InventoryDbContext db)
+{
+    public async Task HandleAsync(OrderPlacedEvent evt, CancellationToken ct)
+    {
+        // Business change and "processed" marker go into ONE SaveChanges (one transaction).
+        db.Reservations.Add(new Reservation { OrderId = evt.OrderId, Quantity = evt.Quantity });
+        db.ProcessedEvents.Add(new ProcessedEvent { EventId = evt.EventId, ProcessedAt = DateTime.UtcNow });
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex)
+            when (ex.InnerException is Microsoft.Data.SqlClient.SqlException { Number: 2627 or 2601 })
+        {
+            // Duplicate key: this event was already handled. Swallow it and let the broker complete the message.
+        }
+    }
+}
+```
+**Why it matters:** The database enforces "once" even when two consumers race. Both writes succeed or neither does, so a duplicate can never leave a half-applied state.
+
+> [!TIP]
+> Numbers 2627 and 2601 are SQL Server's unique constraint and unique index violations.
+
+### Example 4 — Ordered processing with sessions and reading the dead-letter queue
+`OrderCreated` and `OrderCancelled` for the same order must be handled in order. Use the order id as the session id, and watch the dead-letter queue for poison messages.
+```bash
+# Queue with sessions on, and a message moved to the dead-letter queue after 5 failed deliveries
+az servicebus queue create --resource-group rg-orders --namespace-name orders-messaging \
+  --name order-events --enable-session true --max-delivery-count 5
+```
+```csharp
+await using var client = new ServiceBusClient("orders-messaging.servicebus.windows.net", new DefaultAzureCredential());
+
+// Producer: same SessionId means same order, processed in order by one consumer at a time
+var sender = client.CreateSender("order-events");
+await sender.SendMessageAsync(new ServiceBusMessage("created")   { SessionId = "order-42", Subject = "OrderCreated" });
+await sender.SendMessageAsync(new ServiceBusMessage("cancelled") { SessionId = "order-42", Subject = "OrderCancelled" });
+
+// Consumer: one session at a time per worker slot
+var processor = client.CreateSessionProcessor("order-events",
+    new ServiceBusSessionProcessorOptions { MaxConcurrentSessions = 4 });
+processor.ProcessMessageAsync += async args =>
+{
+    if (args.Message.Subject == "Bad") // a message we know can never succeed
+        await args.DeadLetterMessageAsync(args.Message, "BadPayload", "Cannot parse body");
+    else
+        await args.CompleteMessageAsync(args.Message);
+};
+processor.ProcessErrorAsync += args => { Console.WriteLine(args.Exception.Message); return Task.CompletedTask; };
+await processor.StartProcessingAsync();
+
+// Operations: look inside the dead-letter queue
+var dlq = client.CreateReceiver("order-events", new ServiceBusReceiverOptions { SubQueue = SubQueue.DeadLetter });
+foreach (var m in await dlq.PeekMessagesAsync(10))
+    Console.WriteLine($"{m.MessageId} {m.DeadLetterReason}: {m.DeadLetterErrorDescription}");
+```
+```text
+a1f3... BadPayload: Cannot parse body
+```
+**Why it matters:** Sessions fix out-of-order events per key. The dead-letter queue stops one poison message from blocking everything behind it.
+
+### Example 5 — Event sourcing: balance derived by replaying events
+The note says a `Balance` column is replaced by stored `Deposited` and `Withdrawn` events. This shows the replay and the point-in-time view.
+```csharp
+// Top-level statements first, type declarations after them
+var stream = new AccountEvent[]
+{
+    new Deposited(100m, new DateTime(2026, 1, 1)),
+    new Withdrawn(30m,  new DateTime(2026, 1, 5)),
+    new Deposited(50m,  new DateTime(2026, 1, 9)),
+};
+Console.WriteLine(Account.Replay(stream).Balance);
+Console.WriteLine(Account.Replay(stream, new DateTime(2026, 1, 6)).Balance);
+
+public abstract record AccountEvent(DateTime At);
+public record Deposited(decimal Amount, DateTime At) : AccountEvent(At);
+public record Withdrawn(decimal Amount, DateTime At) : AccountEvent(At);
+
+public class Account
+{
+    public decimal Balance { get; private set; }
+
+    public static Account Replay(IEnumerable<AccountEvent> events, DateTime? asOf = null)
+    {
+        var account = new Account();
+        foreach (var e in events.Where(e => asOf is null || e.At <= asOf).OrderBy(e => e.At))
+            account.Apply(e);
+        return account;
+    }
+
+    private void Apply(AccountEvent e) => Balance += e switch
+    {
+        Deposited d => d.Amount,
+        Withdrawn w => -w.Amount,
+        _ => 0m
+    };
+}
+```
+```text
+120
+70
+```
+**Why it matters:** You get a full audit trail and "balance on 6 January" for free. The cost is replaying events, which is why a read-model projection is usually added.
+
+### Practice
+1. Write a test showing that `AddLine` on a confirmed order throws.
+   **Answer:**
+   ```csharp
+   [Fact]
+   public void AddLine_after_confirm_throws()
+   {
+       var order = new Order();
+       order.AddLine("Pen", 1, 2m);
+       order.Confirm();
+       Assert.Throws<InvalidOperationException>(() => order.AddLine("Pad", 1, 3m));
+   }
+   ```
+2. In the note's `OutboxPublisher`, the process crashes after `SendMessageAsync` but before `SaveChangesAsync`. What happens on restart?
+   **Answer:** The row is still `Published = false`, so the message is sent again. Delivery is at-least-once, so consumers must be idempotent (Example 3).
+3. Which project references would let `MyApp.Domain` call EF Core? What should you do instead?
+   **Answer:** None should. Keep the Domain project free of references. Define an interface in Application and implement it in Infrastructure.
+<!-- examples:end -->

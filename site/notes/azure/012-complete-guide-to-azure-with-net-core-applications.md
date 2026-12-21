@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Complete Guide to Azure with .NET Core Applications (Deepseek)
+<!-- part: Azure for .NET Core Applications -->
+# Azure with .NET Core Applications — Complete Developer Guide (Deepseek)
 > From your notes · Deepseek · updated 13 Aug 2026
 
 <!-- visual:start -->
@@ -33,7 +33,7 @@ flowchart TD
 ```bash
 az webapp config appsettings set -g MyRG -n my-app \
   --settings "My__Hierarchical__Key=value" "ASPNETCORE_ENVIRONMENT=Production"
-# Reads in code as builder.Configuration["My:Hierarchical:Key"]
+# Azure with .NET Core Applications — Complete Developer Guide (Deepseek)
 ```
 
 > [!TIP]
@@ -407,7 +407,7 @@ Scalers Supported:
 KEDA Scaler Configuration:
 
 ```yaml
-# In Azure Container Apps, scaling is configured via the ARM template
+# Azure with .NET Core Applications — Complete Developer Guide (Deepseek)
 apiVersion: app.containers.azure.com/v1alpha1
 kind: ContainerApp
 metadata:
@@ -602,7 +602,7 @@ var hierarchicalValue = builder.Configuration["My:Hierarchical:Config:Data"];
 Setting in Azure:
 
 ```bash
-# Using Azure CLI
+# Azure with .NET Core Applications — Complete Developer Guide (Deepseek)
 az webapp config appsettings set \
     --name <app-name> \
     --resource-group <resource-group> \
@@ -643,7 +643,7 @@ var connectionString = builder.Configuration.GetConnectionString("MyDbConnection
 Role Assignment Example:
 
 ```bash
-# Assign user identity to roles in Azure portal or via CLI
+# Azure with .NET Core Applications — Complete Developer Guide (Deepseek)
 az role assignment create \
     --assignee <managed-identity-client-id> \
     --role "Azure Event Hubs Data Sender" \
@@ -655,7 +655,7 @@ az role assignment create \
 9.1 CI/CD Pipeline
 
 ```yaml
-# .github/workflows/azure-container-apps.yml
+# Azure with .NET Core Applications — Complete Developer Guide (Deepseek)
 name: Deploy to Container Apps
 
 on:
@@ -849,7 +849,7 @@ Pattern Implementation:
 ```
 
 ```yaml
-# Container App scaling based on queue length
+# Azure with .NET Core Applications — Complete Developer Guide (Deepseek)
 scale:
   minReplicas: 0
   maxReplicas: 20
@@ -966,3 +966,249 @@ This architecture provides:
 · Observability: Distributed tracing, metrics, logs
 · Security: Managed identities, RBAC, Key Vault
 · Cost Optimization: Serverless consumption, scaling to zero
+
+<!-- examples:start -->
+## More examples & practice
+
+The note describes the outbox pattern, KEDA scaling, resilience and Dapr with sketches and interfaces. These examples fill in the missing parts: a concrete EF Core outbox, a Container Apps scale rule in Bicep, a .NET 8 resilience pipeline, and the Dapr component and subscription wiring.
+
+### Example 1 — A working outbox with EF Core
+The note's handler uses `_outbox.Enqueue` and a publisher loop, but not the table or the transaction. With EF Core, one `SaveChangesAsync` writes the order and the outbox row together.
+```csharp
+public class OutboxMessage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Type { get; set; } = default!;
+    public string Payload { get; set; } = default!;
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? PublishedUtc { get; set; }
+}
+
+public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
+{
+    public DbSet<Order> Orders => Set<Order>();
+    public DbSet<OutboxMessage> Outbox => Set<OutboxMessage>();
+}
+
+// Handler: business row + outbox row, ONE transaction
+public async Task<Guid> PlaceOrder(AppDbContext db, PlaceOrderCommand cmd, CancellationToken ct)
+{
+    var order = Order.Place(cmd.CustomerId, cmd.Lines);
+    db.Orders.Add(order);
+    db.Outbox.Add(new OutboxMessage
+    {
+        Type = nameof(OrderPlacedIntegrationEvent),
+        Payload = JsonSerializer.Serialize(
+            new OrderPlacedIntegrationEvent(order.Id, order.Total.Amount, DateTimeOffset.UtcNow))
+    });
+    await db.SaveChangesAsync(ct);   // both rows commit, or neither does
+    return order.Id;
+}
+
+// Publisher: a BackgroundService must create its own scope for the DbContext
+public sealed class OutboxPublisher(IServiceScopeFactory scopes, ServiceBusSender sender)
+    : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+            var batch = await db.Outbox
+                .Where(m => m.PublishedUtc == null)
+                .OrderBy(m => m.CreatedUtc)
+                .Take(50)
+                .ToListAsync(stoppingToken);
+
+            foreach (var m in batch)
+            {
+                await sender.SendMessageAsync(new ServiceBusMessage(m.Payload)
+                {
+                    MessageId = m.Id.ToString(),   // lets Service Bus duplicate detection help
+                    Subject = m.Type
+                }, stoppingToken);
+                m.PublishedUtc = DateTime.UtcNow;
+            }
+            await db.SaveChangesAsync(stoppingToken);
+            await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+        }
+    }
+}
+```
+If the app crashes after sending but before `SaveChangesAsync`, the row is sent again on restart. That is why consumers need the inbox check shown in the note, and why `MessageId` is set.
+
+**Why it matters:** the event can never be lost, because it lives in the same database transaction as the order. Duplicates are possible, so the consumer must be idempotent.
+
+### Example 2 — A queue-length scale rule for Container Apps in Bicep
+The note's KEDA YAML uses an ARM-style layout, and `messageCount: "true"` is not a number. In Bicep, a Service Bus scale rule takes the queue name, a numeric `messageCount`, and an authentication reference.
+```bicep
+param location string = resourceGroup().location
+param environmentId string
+param image string
+param serviceBusNamespace string = 'mynamespace'
+@secure()
+param serviceBusConnectionString string
+
+resource processor 'Microsoft.App/containerApps@2023-05-01' = {
+  name: 'order-processor'
+  location: location
+  properties: {
+    managedEnvironmentId: environmentId
+    configuration: {
+      secrets: [
+        { name: 'sb-connection', value: serviceBusConnectionString }
+      ]
+    }
+    template: {
+      containers: [
+        {
+          name: 'processor'
+          image: image
+          resources: { cpu: json('0.5'), memory: '1Gi' }
+        }
+      ]
+      scale: {
+        minReplicas: 0
+        maxReplicas: 10
+        rules: [
+          {
+            name: 'queue-length'
+            custom: {
+              type: 'azure-servicebus'
+              metadata: {
+                queueName: 'orders-queue'
+                namespace: serviceBusNamespace
+                messageCount: '20'          // one replica per 20 waiting messages
+              }
+              auth: [
+                { secretRef: 'sb-connection', triggerParameter: 'connection' }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+```
+Rough scaling result:
+```text
+Queue length   Replicas
+0              0   (scaled to zero)
+45             3   (ceil(45 / 20))
+400            10  (capped by maxReplicas)
+```
+**Why it matters:** scaling on queue length reacts before CPU rises, and `minReplicas: 0` means you pay nothing while the queue is empty. Expect a cold start on the first message.
+
+### Example 3 — Retry and circuit breaker with the .NET 8 resilience handler
+The note uses the older `Policy.WrapAsync` style around a raw `HttpClient`. In .NET 8, `Microsoft.Extensions.Http.Resilience` attaches the same ideas to a typed client in a few lines.
+```csharp
+// dotnet add package Microsoft.Extensions.Http.Resilience
+using Microsoft.Extensions.Http.Resilience;
+using Polly;
+
+builder.Services.AddHttpClient<IPaymentApi, PaymentApi>(c =>
+        c.BaseAddress = new Uri("https://payments.example.com"))
+    .AddResilienceHandler("payments", pipeline =>
+    {
+        pipeline.AddTimeout(TimeSpan.FromSeconds(10));              // total budget
+
+        pipeline.AddRetry(new HttpRetryStrategyOptions
+        {
+            MaxRetryAttempts = 3,
+            Delay = TimeSpan.FromSeconds(1),
+            BackoffType = DelayBackoffType.Exponential,
+            UseJitter = true                                         // avoids retry storms
+        });
+
+        pipeline.AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions
+        {
+            FailureRatio = 0.5,                                      // open at 50% failures
+            SamplingDuration = TimeSpan.FromSeconds(30),
+            MinimumThroughput = 8,
+            BreakDuration = TimeSpan.FromSeconds(60)
+        });
+    });
+
+public interface IPaymentApi { Task<bool> CaptureAsync(Guid orderId, decimal amount); }
+
+public class PaymentApi(HttpClient http) : IPaymentApi
+{
+    public async Task<bool> CaptureAsync(Guid orderId, decimal amount)
+    {
+        var response = await http.PostAsJsonAsync("/capture", new { orderId, amount });
+        return response.IsSuccessStatusCode;
+    }
+}
+```
+When the circuit is open, calls fail immediately with `BrokenCircuitException` instead of waiting 10 seconds each. If you just want sensible defaults, `.AddStandardResilienceHandler()` adds a similar pipeline in one call.
+
+**Why it matters:** the policies live in DI configuration, not scattered through business code, and every call through this client gets them.
+
+### Example 4 — Dapr publish and subscribe in Container Apps, end to end
+The note shows `[Topic]` on a class method and the `DaprClient` calls, but not the component file or the endpoint mapping. Dapr calls your app over HTTP, so the subscriber must be an endpoint.
+```yaml
+# pubsub.yaml - Dapr component for Container Apps (az containerapp env dapr-component set)
+componentType: pubsub.azure.servicebus.topics
+version: v1
+metadata:
+  - name: namespaceName
+    value: "mynamespace.servicebus.windows.net"
+  - name: azureClientId          # managed identity of the app
+    value: "<user-assigned-identity-client-id>"
+scopes:
+  - order-service
+  - billing-service
+```
+```csharp
+// dotnet add package Dapr.AspNetCore
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddDaprClient();
+var app = builder.Build();
+
+app.UseCloudEvents();      // Dapr wraps messages in CloudEvents
+app.MapSubscribeHandler(); // exposes /dapr/subscribe so Dapr discovers the topics
+
+// billing-service: subscriber
+app.MapPost("/order-placed", [Topic("pubsub", "order-events")] (OrderPlaced evt, ILogger<Program> log) =>
+{
+    log.LogInformation("Billing order {OrderId} for {Total}", evt.OrderId, evt.Total);
+    return Results.Ok();
+});
+
+// order-service: publisher
+app.MapPost("/orders", async (OrderPlaced evt, DaprClient dapr) =>
+{
+    await dapr.PublishEventAsync("pubsub", "order-events", evt);
+    return Results.Accepted();
+});
+
+app.Run();
+
+public record OrderPlaced(Guid OrderId, decimal Total);
+```
+```text
+order-service   -> POST /orders                 202 Accepted
+billing-service -> Billing order 5b1c... for 129.90
+```
+**Why it matters:** the code only knows the component name `pubsub`. Moving from Service Bus to another broker changes the YAML file, not the C#.
+
+> [!TIP]
+> The note's `[Topic]` attribute on a service class method does nothing by itself. Dapr needs an HTTP endpoint (or a controller action) to call.
+
+### Practice
+1. Set the app setting `My__Hierarchical__Config__Data` on a Linux App Service from the CLI and read it in C#.
+   **Answer:**
+   ```bash
+   az webapp config appsettings set -g MyRG -n my-app --settings "My__Hierarchical__Config__Data=hello"
+   ```
+   ```csharp
+   var value = builder.Configuration["My:Hierarchical:Config:Data"]; // "hello"
+   ```
+2. In Example 2, the queue holds 100 messages and `messageCount` is `20`. How many replicas will KEDA ask for, with `maxReplicas: 10`?
+   **Answer:** 5 (100 / 20). Below `maxReplicas`, so 5.
+3. In Example 1, why is it safe that the publisher can send the same message twice?
+   **Answer:** the outbox guarantees at-least-once delivery. The consumer records the `MessageId` in an inbox and skips messages it has already handled, so a duplicate has no effect.
+<!-- examples:end -->

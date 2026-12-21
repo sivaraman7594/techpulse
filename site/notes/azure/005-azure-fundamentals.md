@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Azure Fundamentals
+<!-- part: Azure Fundamentals & Service Overviews -->
+# Azure Fundamentals — Services by Category, Pricing, Regions & Best Practices
 > From your notes · Azure · updated 23 Jan 2026
 
 <!-- visual:start -->
@@ -33,11 +33,11 @@ flowchart LR
 
 ### Quick example
 ```bash
-# Explore what is available
+# Azure Fundamentals — Services by Category, Pricing, Regions & Best Practices
 az account list-locations --query "[?metadata.regionType=='Physical'].name" -o tsv | head -5
 az provider list --query "[?registrationState=='Registered'].namespace" -o tsv | head -5
-# Microsoft.Compute
-# Microsoft.Storage ...
+# Azure Fundamentals — Services by Category, Pricing, Regions & Best Practices
+# Azure Fundamentals — Services by Category, Pricing, Regions & Best Practices
 ```
 
 > [!TIP]
@@ -219,3 +219,126 @@ Features: Zero Trust model, encryption at rest/transit, compliance with GDPR, HI
 - Monitor with eG Innovations or native tools for performance.
 
 This covers the essentials for your document. If you need deeper dives (e.g., on a specific service like Azure DevOps) or expansions (e.g., code examples), let me know!
+
+<!-- examples:start -->
+## More examples & practice
+
+The note is a catalogue of services with no commands. These examples show how the basic ideas (subscription, resource group, region, IaaS/PaaS/serverless) look in practice, and how to call two of the AI services from C#.
+
+### Example 1 — The hierarchy in practice: subscription, resource group, region and tags
+You want to see which subscription you are working in, create a resource group with tags, and list what is inside it.
+```bash
+az account show --query "{name:name, id:id, tenant:tenantId}" -o table
+
+az group create --name rg-learning --location westeurope \
+  --tags Environment=Dev Owner=TeamA
+
+az resource list --resource-group rg-learning \
+  --query "[].{Name:name, Type:type, Region:location}" -o table
+```
+```text
+Name              Id                                    Tenant
+----------------  ------------------------------------  ------------------------------------
+Visual Studio...  00000000-0000-0000-0000-000000000000  11111111-1111-1111-1111-111111111111
+
+(Resource group is empty at first, so the last command prints nothing.)
+```
+Deleting the group removes everything inside it in one step:
+```bash
+az group delete --name rg-learning --yes --no-wait
+```
+**Why it matters:** The resource group is the unit of lifecycle. Put things that live and die together in one group and cleanup is a single command.
+
+### Example 2 — The same idea in three service models
+A small .NET 8 web app can run as IaaS, PaaS or serverless. What changes is how much you manage.
+```bash
+# IaaS: a virtual machine. You patch the OS, install .NET, configure the web server.
+az vm create -g rg-learning -n vm-web --image Ubuntu2204 --size Standard_B1s \
+  --admin-username azureuser --generate-ssh-keys
+
+# PaaS: App Service. You deploy code; Azure runs the OS, runtime and load balancing.
+az appservice plan create -g rg-learning -n plan-web --sku B1 --is-linux
+az webapp create -g rg-learning -p plan-web -n web-learning-4821 --runtime "DOTNETCORE:8.0"
+
+# Serverless PaaS: Azure Functions on the Consumption plan. You pay per execution.
+az storage account create -g rg-learning -n stfunclearning4821 --sku Standard_LRS
+az functionapp create -g rg-learning -n func-learning-4821 \
+  --consumption-plan-location westeurope --runtime dotnet-isolated \
+  --functions-version 4 --storage-account stfunclearning4821
+```
+| Option | You manage | Azure manages | Typical use |
+|---|---|---|---|
+| Virtual Machine (IaaS) | OS, runtime, app, patches | Hardware, virtualization | Legacy apps, full OS control |
+| App Service (PaaS) | App and settings | OS, runtime, scaling | Web apps and APIs |
+| Functions (serverless PaaS) | Function code | Everything else, scales to zero | Event-driven tasks |
+
+> [!TIP]
+> If asked to place a service, answer with both the category and the model, for example: "Azure Functions: compute, serverless PaaS."
+
+**Why it matters:** More control means more operational work. Start from the most managed option that still fits.
+
+### Example 3 — Azure AI Services: sentiment analysis from C#
+The note lists Azure AI Services (Language) with the use case "sentiment analysis in customer feedback". Here is that use case with the `Azure.AI.TextAnalytics` package.
+```csharp
+using Azure;
+using Azure.AI.TextAnalytics;
+
+var endpoint = new Uri(Environment.GetEnvironmentVariable("LANGUAGE_ENDPOINT")!);
+var key = new AzureKeyCredential(Environment.GetEnvironmentVariable("LANGUAGE_KEY")!);
+var client = new TextAnalyticsClient(endpoint, key);
+
+string[] reviews =
+{
+    "The delivery was fast and the support team was helpful.",
+    "The app keeps crashing and nobody answers my emails."
+};
+
+foreach (var text in reviews)
+{
+    DocumentSentiment result = client.AnalyzeSentiment(text);
+    Console.WriteLine($"{result.Sentiment} " +
+                      $"(positive {result.ConfidenceScores.Positive:P0}, " +
+                      $"negative {result.ConfidenceScores.Negative:P0})");
+}
+```
+```text
+Positive (positive 99%, negative 0%)
+Negative (positive 0%, negative 98%)
+```
+**Why it matters:** A prebuilt AI service needs no model training. You create the resource, copy the endpoint and key (store the key in Key Vault, not in code), and call it.
+
+### Example 4 — Azure OpenAI: a chat call using Entra ID instead of a key
+Azure OpenAI is listed for generative models. With the `Azure.AI.OpenAI` 2.x package you call a model deployment (the name you gave it in the portal, not the base model name).
+```csharp
+using Azure.AI.OpenAI;
+using Azure.Identity;
+using OpenAI.Chat;
+
+var client = new AzureOpenAIClient(
+    new Uri("https://my-openai.openai.azure.com/"),
+    new DefaultAzureCredential());
+
+ChatClient chat = client.GetChatClient("gpt-4o-mini");   // deployment name
+
+ChatCompletion completion = chat.CompleteChat(
+    new SystemChatMessage("You explain Azure terms in one sentence."),
+    new UserChatMessage("What is a resource group?"));
+
+Console.WriteLine(completion.Content[0].Text);
+```
+```text
+A resource group is a logical container that holds related Azure resources so you can manage, secure and delete them together.
+```
+> [!IMPORTANT]
+> The identity must have the `Cognitive Services OpenAI User` role on the resource. Without it the call returns 401 even though you are signed in.
+
+**Why it matters:** Using `DefaultAzureCredential` means no API key to leak or rotate.
+
+### Practice
+1. Write the command that lists all regions your subscription can use, showing only their names.
+   **Answer:** `az account list-locations --query "[].name" -o tsv`
+2. You need a nightly job that runs 2 minutes and costs nothing when idle. Which category and model fit?
+   **Answer:** Compute, serverless PaaS: Azure Functions with a Timer trigger on the Consumption plan.
+3. What single command deletes a test environment made of a VM, a web app and a storage account that are all in `rg-learning`?
+   **Answer:** `az group delete --name rg-learning --yes`
+<!-- examples:end -->

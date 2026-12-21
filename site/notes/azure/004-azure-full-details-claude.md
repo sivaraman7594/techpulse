@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Azure full details (Claude)
+<!-- part: Azure Fundamentals & Service Overviews -->
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 > From your notes · Claude · updated 27 Jul 2026
 
 <!-- visual:start -->
@@ -35,7 +35,7 @@ flowchart LR
 az group create --name MyResourceGroup --location centralindia
 az appservice plan create -g MyResourceGroup -n MyPlan --sku B1
 az webapp create -g MyResourceGroup -p MyPlan -n my-unique-app-123 --runtime "dotnet:8"
-# Creates plan and web app; app is reachable at https://my-unique-app-123.azurewebsites.net
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 ```
 
 > [!TIP]
@@ -46,7 +46,7 @@ az webapp create -g MyResourceGroup -p MyPlan -n my-unique-app-123 --runtime "do
 
 ---
 
-# 1. Azure Fundamentals
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ## 1.1 What is Azure?
 Microsoft's cloud platform offering Compute, Storage, Networking, Databases, AI, DevOps, and Security services on a pay-as-you-go model.
@@ -63,7 +63,7 @@ Microsoft's cloud platform offering Compute, Storage, Networking, Databases, AI,
 | ARM (Azure Resource Manager) | The management layer for creating/updating/deleting all Azure resources |
 
 ```bash
-# Azure CLI - create a resource group
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 az group create --name MyResourceGroup --location centralindia
 ```
 
@@ -78,18 +78,18 @@ az group create --name MyResourceGroup --location centralindia
 
 ---
 
-# 2. Compute Services
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ## 2.1 Azure App Service (most common for .NET web apps/APIs)
 
 Fully managed PaaS for hosting web apps, APIs, and mobile backends — no server management needed.
 
 ```bash
-# Create App Service Plan and Web App
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 az appservice plan create --name MyPlan --resource-group MyResourceGroup --sku B1 --is-linux
 az webapp create --name MyDotNetApp --resource-group MyResourceGroup --plan MyPlan --runtime "DOTNETCORE:8.0"
 
-# Deploy from local build
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 az webapp deploy --resource-group MyResourceGroup --name MyDotNetApp --src-path ./publish.zip --type zip
 ```
 
@@ -179,7 +179,7 @@ az containerapp create --name my-container-app --resource-group MyResourceGroup 
 
 ---
 
-# 3. Storage Services
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ## 3.1 Azure Blob Storage (unstructured data — files, images, backups)
 
@@ -235,7 +235,7 @@ await queueClient.SendMessageAsync("New order created: #1234");
 
 ---
 
-# 4. Database Services
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ## 4.1 Azure SQL Database
 
@@ -309,7 +309,7 @@ while (query.HasMoreResults)
 
 ---
 
-# 5. Security & Identity
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ## 5.1 Microsoft Entra ID (formerly Azure AD)
 
@@ -378,7 +378,7 @@ az role assignment create --assignee "user@company.com" \
 
 ---
 
-# 6. Networking
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ## 6.1 Virtual Network (VNet)
 Isolated private network within Azure, controls inbound/outbound traffic via subnets and Network Security Groups (NSGs).
@@ -405,7 +405,7 @@ az network vnet create --resource-group MyResourceGroup --name MyVNet \
 
 ---
 
-# 7. Messaging Services
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ## 7.1 Azure Service Bus (enterprise messaging, queues + topics)
 
@@ -446,7 +446,7 @@ public void Run([EventGridTrigger] EventGridEvent eventGridEvent)
 
 ---
 
-# 8. Configuration & App Settings for .NET Apps
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ## 8.1 App Service Configuration (Application Settings & Connection Strings)
 
@@ -485,7 +485,7 @@ if (await featureManager.IsEnabledAsync("NewCheckoutFlow"))
 ```bash
 az webapp deployment slot create --name MyDotNetApp --resource-group MyResourceGroup --slot staging
 
-# Swap staging into production (zero-downtime deployment)
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 az webapp deployment slot swap --name MyDotNetApp --resource-group MyResourceGroup --slot staging --target-slot production
 ```
 
@@ -493,7 +493,7 @@ Deployment slots let you test in a production-like environment, then swap with z
 
 ---
 
-# 9. Monitoring & Diagnostics
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ## 9.1 Application Insights
 
@@ -531,7 +531,7 @@ requests
 
 ---
 
-# 10. CI/CD — Azure DevOps & GitHub Actions
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ## 10.1 Azure DevOps Pipeline (YAML) for a .NET App
 
@@ -587,7 +587,7 @@ jobs:
 
 ---
 
-# 11. Infrastructure as Code (IaC)
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ## 11.1 ARM Templates (JSON)
 
@@ -640,7 +640,7 @@ az deployment group create --resource-group MyResourceGroup --template-file main
 
 ---
 
-# 12. Caching — Azure Cache for Redis
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ```csharp
 builder.Services.AddStackExchangeRedisCache(options =>
@@ -658,7 +658,7 @@ var value = await _cache.GetStringAsync("key1");
 
 ---
 
-# 13. Scaling
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 ## 13.1 Vertical vs Horizontal Scaling
 
@@ -669,17 +669,17 @@ var value = await _cache.GetStringAsync("key1");
 | Downtime | Sometimes required | None (rolling addition) |
 
 ```bash
-# Manual scale out
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 az appservice plan update --name MyPlan --resource-group MyResourceGroup --number-of-workers 3
 
-# Autoscale rule based on CPU
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 az monitor autoscale create --resource-group MyResourceGroup --resource MyPlan \
   --resource-type Microsoft.Web/serverfarms --name autoscale-setting --min-count 1 --max-count 5 --count 1
 ```
 
 ---
 
-# 14. Azure Storage/Compute Redundancy Options
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 | Type | Description |
 |---|---|
@@ -690,7 +690,7 @@ az monitor autoscale create --resource-group MyResourceGroup --resource MyPlan \
 
 ---
 
-# 15. Common Full .NET + Azure Integration Example
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 **Program.cs — putting several pieces together:**
 ```csharp
@@ -723,7 +723,7 @@ app.Run();
 
 ---
 
-# 16. Quick-Fire Azure Terms Cheat Sheet
+# Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)
 
 | Term A | Term B | Key Difference |
 |---|---|---|
@@ -745,3 +745,250 @@ app.Run();
 3. Practice describing a **CI/CD pipeline** end-to-end: code push → build → test → deploy to staging slot → swap to production.
 4. Understand how **appsettings.json + App Service Application Settings** work together (App Service settings override JSON at runtime).
 5. Be comfortable explaining **Key Vault + DefaultAzureCredential** — this is the modern, secretless way of connecting .NET apps to Azure resources.
+
+<!-- examples:start -->
+## More examples & practice
+
+This note lists most Azure services with short snippets. These examples complete the pieces that are only sketched: a full Bicep deployment with a slot, a secure deploy-and-swap pipeline, Cosmos DB costs, storage lifecycle rules, autoscale rules and a file upload endpoint.
+
+### Example 1 — A complete Bicep file: Linux plan, web app, identity and staging slot
+The note's Bicep creates a plan and an app, but a real .NET 8 app needs a Linux runtime, HTTPS-only, a managed identity and a Standard plan (slots are not available on Basic).
+```bicep
+param location string = resourceGroup().location
+param appName string = 'my-unique-app-123'
+
+resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
+  name: 'plan-${appName}'
+  location: location
+  kind: 'linux'
+  sku: { name: 'S1', tier: 'Standard' }
+  properties: { reserved: true }          // reserved = Linux
+}
+
+resource app 'Microsoft.Web/sites@2023-12-01' = {
+  name: appName
+  location: location
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    serverFarmId: plan.id
+    httpsOnly: true
+    siteConfig: {
+      linuxFxVersion: 'DOTNETCORE|8.0'
+      healthCheckPath: '/health'
+      appSettings: [
+        { name: 'ASPNETCORE_ENVIRONMENT', value: 'Production' }
+      ]
+    }
+  }
+}
+
+resource staging 'Microsoft.Web/sites/slots@2023-12-01' = {
+  parent: app
+  name: 'staging'
+  location: location
+  identity: { type: 'SystemAssigned' }
+  properties: { serverFarmId: plan.id, httpsOnly: true }
+}
+
+output appUrl string = 'https://${app.properties.defaultHostName}'
+```
+```bash
+az deployment group what-if -g MyResourceGroup --template-file main.bicep
+az deployment group create  -g MyResourceGroup --template-file main.bicep
+```
+```text
+"appUrl": { "type": "String", "value": "https://my-unique-app-123.azurewebsites.net" }
+```
+**Why it matters:** The same file recreates the whole environment. `what-if` shows what would change before you deploy.
+
+### Example 2 — GitHub Actions deploying to a staging slot with OIDC, then swapping
+The note's workflow uses a publish profile secret. This version logs in with OIDC (no stored secret), deploys to staging, smoke-tests it and swaps.
+```yaml
+name: Deploy to Azure
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write      # needed for OIDC login
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet publish -c Release -o ./publish
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: my-unique-app-123
+          slot-name: staging
+          package: ./publish
+
+      - name: Smoke test staging
+        run: curl --fail --retry 5 --retry-delay 5 https://my-unique-app-123-staging.azurewebsites.net/health
+
+      - name: Swap staging into production
+        run: |
+          az webapp deployment slot swap -g MyResourceGroup -n my-unique-app-123 \
+            --slot staging --target-slot production
+```
+```text
+Run curl ... -> HTTP 200 Healthy
+Swap completed: staging -> production
+```
+> [!TIP]
+> The AZURE_* values are not secrets in the password sense (they are IDs), but keep them in repository secrets or variables. The login works because a federated credential on the app registration trusts this repository and branch.
+
+**Why it matters:** If the smoke test fails, the job stops before the swap and production is untouched.
+
+### Example 3 — Cosmos DB: point read versus query, and the request charge
+The note's Cosmos sample uses a query. Reading by id and partition key is far cheaper, and the response tells you the cost in Request Units (RU).
+```csharp
+using Azure.Identity;
+using Microsoft.Azure.Cosmos;
+
+var endpoint = "https://my-cosmos.documents.azure.com:443/";
+var client = new CosmosClient(endpoint, new DefaultAzureCredential());
+var container = client.GetContainer("shop", "Orders");   // partition key path: /customerId
+
+// Point read: id + partition key
+ItemResponse<Order> read = await container.ReadItemAsync<Order>(
+    "order-1", new PartitionKey("cust-42"));
+Console.WriteLine($"Point read: {read.RequestCharge} RU");
+
+// Query without a partition key: fans out to every partition
+var query = container.GetItemQueryIterator<Order>(
+    new QueryDefinition("SELECT * FROM c WHERE c.total > @min").WithParameter("@min", 100));
+double ru = 0;
+while (query.HasMoreResults)
+{
+    FeedResponse<Order> page = await query.ReadNextAsync();
+    ru += page.RequestCharge;
+}
+Console.WriteLine($"Cross-partition query: {ru} RU");
+
+public record Order(string id, string customerId, decimal total);
+```
+```text
+Point read: 1 RU
+Cross-partition query: 7.62 RU
+```
+**Why it matters:** The charge grows as data and partitions grow. Choose a partition key you can supply on most requests and prefer point reads.
+
+### Example 4 — A storage lifecycle policy for Hot, Cool and Archive tiers
+The note describes the tiers but not how to move data automatically. A lifecycle rule does it by blob age.
+```json
+{
+  "rules": [
+    {
+      "enabled": true,
+      "name": "age-out-uploads",
+      "type": "Lifecycle",
+      "definition": {
+        "filters": { "blobTypes": ["blockBlob"], "prefixMatch": ["uploads/"] },
+        "actions": {
+          "baseBlob": {
+            "tierToCool":    { "daysAfterModificationGreaterThan": 30 },
+            "tierToArchive": { "daysAfterModificationGreaterThan": 180 },
+            "delete":        { "daysAfterModificationGreaterThan": 365 }
+          }
+        }
+      }
+    }
+  ]
+}
+```
+```bash
+az storage account management-policy create \
+  --account-name mystorage --resource-group MyResourceGroup --policy @policy.json
+```
+| Blob age | Tier | Cost profile |
+|---|---|---|
+| 0-30 days | Hot | Higher storage, cheap access |
+| 31-180 days | Cool | Cheaper storage, dearer access |
+| 181-365 days | Archive | Cheapest storage, rehydration takes hours |
+| over 365 days | Deleted | none |
+
+**Why it matters:** You pay Hot prices only while the data is actually being used.
+
+### Example 5 — Autoscale rules that add and remove instances
+The note creates an autoscale setting but gives it no rules, so it never scales. Add one rule to scale out and one to scale in.
+```bash
+az monitor autoscale create -g MyResourceGroup --resource MyPlan \
+  --resource-type Microsoft.Web/serverfarms --name autoscale-setting \
+  --min-count 1 --max-count 5 --count 1
+
+az monitor autoscale rule create -g MyResourceGroup --autoscale-name autoscale-setting \
+  --condition "CpuPercentage > 70 avg 10m" --scale out 1
+
+az monitor autoscale rule create -g MyResourceGroup --autoscale-name autoscale-setting \
+  --condition "CpuPercentage < 30 avg 10m" --scale in 1
+```
+| Average CPU over 10 min | Action | Instances |
+|---|---|---|
+| 82% | scale out 1 | 1 to 2 |
+| 75% (still high) | scale out 1 | 2 to 3 |
+| 25% | scale in 1 | 3 to 2 |
+
+**Why it matters:** Use a gap between the two thresholds (70 and 30). If they were close, the plan would flip back and forth.
+
+### Example 6 — A minimal API file upload to Blob Storage with managed identity
+The note's blob sample uses a connection string and a stream variable it never defines. This is a full endpoint for .NET 8 that uploads a form file.
+```csharp
+using Azure.Identity;
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddSingleton(_ => new BlobServiceClient(
+    new Uri(builder.Configuration["AzureStorage:BlobEndpoint"]!),
+    new DefaultAzureCredential()));
+
+var app = builder.Build();
+
+app.MapPost("/upload", async (IFormFile file, BlobServiceClient blobs) =>
+{
+    var container = blobs.GetBlobContainerClient("uploads");
+    await container.CreateIfNotExistsAsync();
+
+    var blob = container.GetBlobClient($"{Guid.NewGuid()}-{Path.GetFileName(file.FileName)}");
+    await using var stream = file.OpenReadStream();
+    await blob.UploadAsync(stream, new BlobHttpHeaders { ContentType = file.ContentType });
+
+    return Results.Created(blob.Uri, new { name = blob.Name });
+})
+.DisableAntiforgery();   // required in .NET 8 for form endpoints without antiforgery tokens
+
+app.Run();
+```
+```bash
+curl -F "file=@report.pdf" https://my-unique-app-123.azurewebsites.net/upload
+```
+```json
+{ "name": "0b6c1e0e-4c0f-4f3b-9a58-2f2c7a6d1b11-report.pdf" }
+```
+> [!WARNING]
+> Turning antiforgery off is fine for an API called with bearer tokens. For a browser form that uses cookies, keep antiforgery on.
+
+**Why it matters:** The app needs the `Storage Blob Data Contributor` role on the storage account, and no key is stored in `appsettings.json`.
+
+### Practice
+1. Create a slot swap command that sends staging traffic to production, then undo it.
+   **Answer:** `az webapp deployment slot swap -g MyResourceGroup -n MyDotNetApp --slot staging --target-slot production`. Run the same command again to swap back.
+2. Which `az` command lists your web app's settings so you can check an override of `Logging__LogLevel__Default`?
+   **Answer:** `az webapp config appsettings list -g MyResourceGroup -n MyDotNetApp -o table`
+3. A Cosmos container uses `/customerId` as the partition key. Which call is cheapest for loading one known order?
+   **Answer:** `ReadItemAsync` with the order id and `new PartitionKey(customerId)`, not a query.
+<!-- examples:end -->

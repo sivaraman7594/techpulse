@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# ONE Complete System, End-to-End: Microservices + Event-Driven Architecture on Az (Claude)
+<!-- part: Microservices & Event-Driven Systems -->
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 > From your notes · Claude · updated 9 Aug 2026
 
 <!-- visual:start -->
@@ -42,7 +42,7 @@ az servicebus topic create --resource-group rg-ecommerce-prod \
   --namespace-name sb-ecommerce-prod --name order-placed
 az servicebus topic subscription create --resource-group rg-ecommerce-prod \
   --namespace-name sb-ecommerce-prod --topic-name order-placed --name inventory-sub
-# each consumer gets its own subscription, so every service sees every event
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 ```
 
 > [!TIP]
@@ -55,7 +55,7 @@ This is not a reference — this is ONE real system, built completely, so you ca
 
 ---
 
-# THE SYSTEM WE'RE BUILDING
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 
 ```
 Order Service        — accepts orders, publishes "OrderPlaced" events
@@ -69,28 +69,28 @@ Every service owns its own database. They never call each other's databases dire
 
 ---
 
-# PART 1: PROVISION EVERY AZURE RESOURCE THIS SYSTEM NEEDS
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 
 Run these in order. This is the COMPLETE resource list for the entire system — nothing added later, nothing missing.
 
 ```bash
-# 1. Foundation
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 az group create --name rg-ecommerce-prod --location centralindia
 az keyvault create --name kv-ecommerce-prod --resource-group rg-ecommerce-prod
 
-# 2. Container Registry - all 4 services' Docker images live here
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 az acr create --name acrecommerce --resource-group rg-ecommerce-prod --sku Standard
 
-# 3. Container Apps Environment - shared hosting environment for all 4 services
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 az containerapp env create --name cae-ecommerce-prod --resource-group rg-ecommerce-prod --location centralindia
 
-# 4. Databases - ONE per service, never shared
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 az sql server create --name sql-ecommerce-prod --resource-group rg-ecommerce-prod --admin-user sqladmin --admin-password "<StrongPassword>"
 az sql db create --resource-group rg-ecommerce-prod --server sql-ecommerce-prod --name OrdersDb --service-objective S1
 az sql db create --resource-group rg-ecommerce-prod --server sql-ecommerce-prod --name InventoryDb --service-objective S1
 az sql db create --resource-group rg-ecommerce-prod --server sql-ecommerce-prod --name BillingDb --service-objective S1
 
-# 5. Service Bus - the event backbone connecting all services
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 az servicebus namespace create --name sb-ecommerce-prod --resource-group rg-ecommerce-prod --sku Standard
 az servicebus topic create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --name order-placed
 az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --topic-name order-placed --name inventory-sub
@@ -104,16 +104,16 @@ az servicebus topic create --resource-group rg-ecommerce-prod --namespace-name s
 az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --topic-name payment-processed --name order-sub
 az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --topic-name payment-processed --name notification-sub
 
-# 6. SignalR Service - real-time push to the browser
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 az signalr create --name signalr-ecommerce-prod --resource-group rg-ecommerce-prod --sku Standard_S1 --unit-count 1
 
-# 7. API Management - the single entry point for the frontend
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 az apim create --name apim-ecommerce-prod --resource-group rg-ecommerce-prod --publisher-email admin@ecommerce.com --publisher-name "Ecommerce" --sku-name Developer
 
-# 8. Application Insights - one per service for isolated telemetry, or shared - here shared for simplicity
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 az monitor app-insights component create --app appi-ecommerce-prod --location centralindia --resource-group rg-ecommerce-prod
 
-# 9. Static Web App - the Angular/React frontend
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 az staticwebapp create --name swa-ecommerce-frontend --resource-group rg-ecommerce-prod --location centralus
 ```
 
@@ -121,7 +121,7 @@ az staticwebapp create --name swa-ecommerce-frontend --resource-group rg-ecommer
 
 ---
 
-# PART 2: CREATE THE 4 CONTAINER APPS WITH PER-SERVICE MANAGED IDENTITY
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 
 ```bash
 for service in order-service inventory-service billing-service notification-service; do
@@ -134,17 +134,17 @@ done
 
 **Grant each service's identity access to EXACTLY what it needs, nothing more:**
 ```bash
-# Order Service: its OWN database secret + Service Bus send rights on order-placed
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 ORDER_PRINCIPAL=$(az containerapp identity show --name order-service --resource-group rg-ecommerce-prod --query principalId -o tsv)
 az keyvault set-policy --name kv-ecommerce-prod --object-id $ORDER_PRINCIPAL --secret-permissions get list
 
-# Repeat identically for inventory-service, billing-service, notification-service,
-# each getting Key Vault access for ONLY its own database connection string secret
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 ```
 
 ---
 
-# PART 3: STORE EVERY SECRET (Never Once in App Settings Directly)
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 
 ```bash
 az keyvault secret set --vault-name kv-ecommerce-prod --name "OrdersDbConnection" --value "Server=tcp:sql-ecommerce-prod.database.windows.net;Database=OrdersDb;..."
@@ -158,7 +158,7 @@ az keyvault secret set --vault-name kv-ecommerce-prod --name "SignalRConnection"
 
 ---
 
-# PART 4: COMPLETE .NET CONFIGURATION — ORDER SERVICE
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 
 This is the FULL `Program.cs` — every piece wired up, nothing omitted.
 
@@ -297,7 +297,7 @@ public class OutboxPublisherService : BackgroundService
 
 ---
 
-# PART 5: COMPLETE .NET CONFIGURATION — INVENTORY SERVICE
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 
 ```csharp
 // InventoryService/Program.cs
@@ -370,7 +370,7 @@ public class OrderPlacedConsumer : BackgroundService
 
 ---
 
-# PART 6: BILLING SERVICE — CONSUMES "StockReserved", PUBLISHES "PaymentProcessed"
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 
 ```csharp
 public class StockReservedConsumer : BackgroundService
@@ -422,7 +422,7 @@ public class PaymentProcessedConsumer : BackgroundService   // lives back in Ord
 
 ---
 
-# PART 7: NOTIFICATION SERVICE — THE REAL-TIME BRIDGE
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 
 ```csharp
 // NotificationService/Program.cs
@@ -473,13 +473,13 @@ public class AllEventsConsumer : BackgroundService
 
 ---
 
-# PART 8: API MANAGEMENT — WIRING THE FRONTEND TO EVERYTHING
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 
 ```bash
 az apim api create --resource-group rg-ecommerce-prod --service-name apim-ecommerce-prod \
   --api-id orders-api --path orders --display-name "Orders" --service-url "https://order-service.internal"
 
-# JWT validation policy applied globally, per your challenges guide
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 az apim api policy create --resource-group rg-ecommerce-prod --service-name apim-ecommerce-prod \
   --api-id orders-api --policy-format xml --value @jwt-validation-policy.xml
 ```
@@ -494,7 +494,7 @@ export const environment = {
 
 ---
 
-# PART 9: THE COMPLETE END-TO-END FLOW — TRACING ONE USER ACTION
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 
 **A user clicks "Place Order" in the Angular app. Here is EVERY system this touches, in order:**
 
@@ -552,7 +552,7 @@ export const environment = {
 
 ---
 
-# PART 10: LOCAL DEVELOPMENT FOR THIS ENTIRE SYSTEM
+# End-to-End Microservices & Event-Driven System on Azure — E-Commerce Platform (Claude)
 
 ```json
 // Order Service - local.settings.json / appsettings.Development.json
@@ -581,3 +581,265 @@ export const environment = {
 | Static Web Apps | Hosts the Angular/React frontend |
 
 This is the complete, working system — every Azure resource justified by a specific need, every `.NET` file shown in full, and the full request lifecycle traced end to end.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note traces the happy path of one order. These examples add what production needs on top: the failure paths (no stock, payment failed), a race-safe stock update, role-based access instead of connection strings, a handler test, and message filtering.
+
+### Example 1 — The failure path: StockUnavailable cancels the order
+The note's Inventory consumer reads the stock, subtracts, and always publishes `StockReserved`. Two orders arriving together can both pass and oversell. This version does one conditional `UPDATE` and publishes `StockUnavailable` when it finds nothing to reserve.
+```bash
+# New topic and its subscriptions
+az servicebus topic create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod --name stock-unavailable
+az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod \
+  --topic-name stock-unavailable --name order-sub
+az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod \
+  --topic-name stock-unavailable --name notification-sub
+```
+```csharp
+// Inventory service: called by OrderPlacedConsumer for each message
+public class ReserveStockHandler(InventoryDbContext db)
+{
+    public async Task HandleAsync(OrderPlacedEvent evt, string messageId, CancellationToken ct)
+    {
+        // Required because the DbContext uses EnableRetryOnFailure and we open our own transaction
+        var strategy = db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+            if (await db.ProcessedEvents.AnyAsync(e => e.EventId == messageId, ct)) return;   // duplicate delivery
+
+            // ONE atomic statement: decrement only if enough stock is left
+            var rows = await db.Stock
+                .Where(s => s.ProductId == evt.ProductId && s.Quantity >= evt.Quantity)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Quantity, x => x.Quantity - evt.Quantity), ct);
+
+            if (rows == 1)
+            {
+                db.Reservations.Add(new Reservation { OrderId = evt.OrderId, ProductId = evt.ProductId, Quantity = evt.Quantity });
+                db.OutboxMessages.Add(new OutboxMessage
+                {
+                    EventType = "StockReserved",
+                    Payload = JsonSerializer.Serialize(new StockReservedEvent { OrderId = evt.OrderId })
+                });
+            }
+            else
+            {
+                db.OutboxMessages.Add(new OutboxMessage
+                {
+                    EventType = "StockUnavailable",
+                    Payload = JsonSerializer.Serialize(new StockUnavailableEvent { OrderId = evt.OrderId })
+                });
+            }
+
+            db.ProcessedEvents.Add(new ProcessedEvent { EventId = messageId });
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        });
+    }
+}
+
+// Order service: the consumer for stock-unavailable / order-sub applies the compensation
+public void Cancel(string reason)      // method on the Order aggregate
+{
+    if (Status != OrderStatus.Pending) throw new DomainException("Only pending orders can be cancelled.");
+    Status = OrderStatus.Cancelled;
+    CancelReason = reason;
+}
+```
+```sql
+-- What ExecuteUpdateAsync sends (one round trip, no read-then-write gap)
+UPDATE [s] SET [s].[Quantity] = [s].[Quantity] - @qty
+FROM [Stock] AS [s]
+WHERE [s].[ProductId] = @productId AND [s].[Quantity] >= @qty;
+```
+```mermaid
+sequenceDiagram
+    participant O as Order service
+    participant I as Inventory service
+    participant N as Notification service
+    O->>I: order-placed
+    I->>I: update stock only if enough left
+    I->>O: stock-unavailable
+    I->>N: stock-unavailable
+    O->>O: Cancel the order
+    N-->>N: push status Out of stock
+```
+| Stock before | Order qty | Rows updated | Event published | Final order status |
+|---|---|---|---|---|
+| 5 | 2 | 1 | StockReserved | continues to billing |
+| 1 | 2 | 0 | StockUnavailable | Cancelled |
+
+**Why it matters:** The condition and the subtraction happen in one statement, so two concurrent orders cannot both take the last item.
+
+### Example 2 — Compensation when the payment fails
+When `PaymentProcessed` arrives with `Success = false`, the stock that was reserved for the order must be returned. Inventory adds a second subscription on the existing topic and uses the `Reservation` row from Example 1.
+```bash
+az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod \
+  --topic-name payment-processed --name inventory-sub
+```
+```csharp
+public class ReleaseStockHandler(InventoryDbContext db)
+{
+    public async Task HandleAsync(PaymentProcessedEvent evt, CancellationToken ct)
+    {
+        if (evt.Success) return;                         // nothing to undo
+
+        var strategy = db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+            var reservation = await db.Reservations
+                .FirstOrDefaultAsync(r => r.OrderId == evt.OrderId && !r.Released, ct);
+            if (reservation is null) return;             // already released, or never reserved: safe to ignore
+
+            await db.Stock.Where(s => s.ProductId == reservation.ProductId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Quantity, x => x.Quantity + reservation.Quantity), ct);
+
+            reservation.Released = true;
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        });
+    }
+}
+```
+```text
+Stock for product 5:   10  -> 8   (order reserved 2)
+Payment fails          ->  8  -> 10  (ReleaseStockHandler)
+Same event delivered again -> reservation already Released, stock stays 10
+```
+**Why it matters:** This is the compensating action in the saga. The `Released` flag makes it safe to run twice.
+
+### Example 3 — Replace connection strings with Managed Identity and roles
+The note stores a root Service Bus connection string in Key Vault, which gives every service full rights on the whole namespace. Roles scoped to single topics give each service only what it uses.
+```bash
+RG=rg-ecommerce-prod
+NS=sb-ecommerce-prod
+
+ORDER_PRINCIPAL=$(az containerapp identity show --name order-service --resource-group $RG --query principalId -o tsv)
+INV_PRINCIPAL=$(az containerapp identity show --name inventory-service --resource-group $RG --query principalId -o tsv)
+
+# Order service may SEND to order-placed
+ORDER_PLACED_ID=$(az servicebus topic show --resource-group $RG --namespace-name $NS --name order-placed --query id -o tsv)
+az role assignment create --assignee $ORDER_PRINCIPAL --role "Azure Service Bus Data Sender" --scope $ORDER_PLACED_ID
+
+# Inventory service may only RECEIVE from its own subscription
+INV_SUB_ID=$(az servicebus topic subscription show --resource-group $RG --namespace-name $NS \
+  --topic-name order-placed --name inventory-sub --query id -o tsv)
+az role assignment create --assignee $INV_PRINCIPAL --role "Azure Service Bus Data Receiver" --scope $INV_SUB_ID
+```
+```csharp
+// Program.cs: no secret at all, the container app's identity is used in Azure and az login locally
+builder.Services.AddSingleton(new ServiceBusClient(
+    "sb-ecommerce-prod.servicebus.windows.net",
+    new DefaultAzureCredential()));
+```
+```text
+Order service tries to send to stock-reserved  -> UnauthorizedAccessException (no role on that topic)
+Inventory service reads from order-placed/inventory-sub -> OK
+```
+**Why it matters:** If one service is compromised, the attacker can use only the topics that service already used, and there is no shared key to rotate.
+
+### Example 4 — Testing the Outbox rule without Azure
+The note's key promise is "order and event are saved together, or not at all". A test with the EF Core in-memory provider and a fake stock client checks it without Service Bus or SQL Server.
+```csharp
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+public class FakeInventoryClient(bool available) : IInventoryQueryClient
+{
+    public Task<bool> CheckStockAsync(int productId, int quantity) => Task.FromResult(available);
+}
+
+public class CreateOrderHandlerTests
+{
+    private static OrdersDbContext NewDb() =>
+        new(new DbContextOptionsBuilder<OrdersDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+
+    // CreateOrderDto shape assumed: CustomerId, ProductId, Quantity
+    private static CreateOrderCommand Command() =>
+        new(new CreateOrderDto { CustomerId = 1, ProductId = 5, Quantity = 2 });
+
+    [Fact]
+    public async Task In_stock_saves_order_and_OrderPlaced_outbox_row()
+    {
+        await using var db = NewDb();
+        var handler = new CreateOrderHandler(db, new FakeInventoryClient(available: true));
+
+        var result = await handler.Handle(Command(), CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(1, await db.Orders.CountAsync());
+        var outbox = await db.OutboxMessages.SingleAsync();
+        Assert.Equal("OrderPlaced", outbox.EventType);
+        Assert.False(outbox.Published);
+    }
+
+    [Fact]
+    public async Task Out_of_stock_saves_nothing()
+    {
+        await using var db = NewDb();
+        var handler = new CreateOrderHandler(db, new FakeInventoryClient(available: false));
+
+        var result = await handler.Handle(Command(), CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("Out of stock", result.Error);
+        Assert.Equal(0, await db.Orders.CountAsync());
+        Assert.Equal(0, await db.OutboxMessages.CountAsync());   // no event for an order that never existed
+    }
+}
+```
+```text
+Passed!  - Failed: 0, Passed: 2, Skipped: 0, Total: 2
+```
+> [!NOTE]
+> The in-memory provider does not enforce transactions or SQL behaviour. It proves the handler's logic, so keep a few tests against a real SQL Server (for example in a container) for the atomic commit itself.
+
+**Why it matters:** The business rule "no event without an order" is protected by a test that runs in a fraction of a second.
+
+### Example 5 — A filtered subscription for large orders
+Suppose a fraud-review team only wants orders of 100 items or more. A SQL filter on the subscription lets Service Bus do the selecting. The Order service just adds a property to each message.
+```csharp
+// OutboxPublisherService: add a routing property, keep the payload as it is
+var evt = JsonSerializer.Deserialize<OrderPlacedEvent>(msg.Payload)!;
+var message = new ServiceBusMessage(msg.Payload) { MessageId = msg.Id.ToString() };
+message.ApplicationProperties["quantity"] = evt.Quantity;
+await sender.SendMessageAsync(message, stoppingToken);
+```
+```bash
+az servicebus topic subscription create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod \
+  --topic-name order-placed --name bulk-review-sub
+
+# A new subscription starts with a rule that matches everything. Remove it first.
+az servicebus topic subscription rule delete --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod \
+  --topic-name order-placed --subscription-name bulk-review-sub --name '$Default'
+
+az servicebus topic subscription rule create --resource-group rg-ecommerce-prod --namespace-name sb-ecommerce-prod \
+  --topic-name order-placed --subscription-name bulk-review-sub --name BulkOnly \
+  --filter-sql-expression "quantity >= 100"
+```
+```text
+OrderPlaced quantity=2    -> inventory-sub, notification-sub
+OrderPlaced quantity=250  -> inventory-sub, notification-sub, bulk-review-sub
+```
+**Why it matters:** The Order service does not know the fraud team exists. A new consumer was added with only infrastructure changes.
+
+### Practice
+1. In Example 1, two orders for 2 items each arrive at the same moment and only 3 are in stock. What happens?
+   **Answer:** SQL Server runs the two `UPDATE`s one after the other. The first changes 3 to 1. The second finds `Quantity >= 2` false, updates 0 rows, and publishes `StockUnavailable`.
+2. Which Azure CLI command lets the Billing service send to `payment-processed` and nothing else?
+   **Answer:** `az role assignment create --assignee $BILLING_PRINCIPAL --role "Azure Service Bus Data Sender" --scope $PAYMENT_PROCESSED_TOPIC_ID`, where the scope is the topic's resource id.
+3. Add a third test to Example 4 that checks the order starts as `Pending`.
+   **Answer:**
+   ```csharp
+   var order = await db.Orders.SingleAsync();
+   Assert.Equal(OrderStatus.Pending, order.Status);
+   ```
+<!-- examples:end -->

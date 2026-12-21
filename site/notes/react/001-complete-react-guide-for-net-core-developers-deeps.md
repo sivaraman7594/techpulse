@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Complete React Guide for .NET Core Developers (Deepseek)
+<!-- part: Fundamentals & Complete Guides -->
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
 > From your notes · Deepseek · updated 13 Aug 2026
 
 <!-- visual:start -->
@@ -128,38 +128,38 @@ React is a JavaScript library for building user interfaces, created by Facebook.
 **Option 1: Create React App (CRA) - Traditional Approach**
 
 ```bash
-# Create new React app with TypeScript template
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
 npx create-react-app my-app --template typescript
 
-# Navigate to project folder
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
 cd my-app
 
-# Start development server
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
 npm start
 ```
 
 **Option 2: Vite (Modern, Faster Alternative)**
 
 ```bash
-# Create new React app with Vite
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
 npm create vite@latest my-app -- --template react-ts
 
-# Navigate to project folder
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
 cd my-app
 
-# Install dependencies
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
 npm install
 
-# Start development server
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
 npm run dev
 ```
 
 **Option 3: Visual Studio Built-in Template**
 
 ```bash
-# Create new project in Visual Studio 2022
-# Search for "React and ASP.NET Core" template
-# Select .NET 8 as target framework
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
 ```
 
 ### 2.3 Setting Up Proxy for Development
@@ -1330,17 +1330,17 @@ const App: React.FC = () => {
 ### 14.1 Building for Production
 
 ```bash
-# Build for production
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
 npm run build
 
-# Build with environment variables
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
 VITE_API_BASE_URL=https://api.example.com npm run build
 ```
 
 ### 14.2 Docker Deployment
 
 ```dockerfile
-# Dockerfile
+# Complete React Guide for .NET Core Developers — Setup to Testing (Deepseek)
 FROM node:20-alpine AS builder
 WORKDIR /app
 COPY package*.json ./

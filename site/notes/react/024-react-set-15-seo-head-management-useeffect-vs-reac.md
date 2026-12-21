@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 15 - SEO & Head Management: useEffect vs. React Helmet, Third-Party Scripts: Script Tags vs. Scri…
+<!-- part: Sets 10–16 — API, Data & Architecture Patterns -->
+# React Interview Set 15 — React Helmet, Skeleton Screens & Normalization
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -257,3 +257,225 @@ state.authors.entities[1].name = 'Bob';
 // Now both posts automatically reflect the new name!
 ```
 **Why it simplifies:** It eliminates data synchronization bugs. This pattern is the foundation of Redux and React Query (which normalizes data internally), enabling complex applications where data relations remain consistent without manual merging.
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples add React 19 native metadata and Next.js `generateMetadata`, a `useScript` hook for plain React apps, a layout-matching skeleton with Suspense, and a normalized store with immutable updates.
+
+### Example 1 — Metadata without a library (React 19 and Next.js)
+React 19 hoists `<title>` and `<meta>` rendered anywhere in a component into the document head. In Next.js, the App Router has its own metadata API that runs on the server.
+```tsx
+// React 19 (client or server rendered), no Helmet needed
+export function BlogPost({ title, description }: { title: string; description: string }) {
+  return (
+    <article>
+      <title>{`${title} | My Blog`}</title>
+      <meta name="description" content={description} />
+      <meta property="og:title" content={title} />
+      <h1>{title}</h1>
+    </article>
+  );
+}
+```
+```tsx
+// Next.js 15 App Router: app/blog/[slug]/page.tsx
+import type { Metadata } from "next";
+import { getPost } from "@/lib/posts";
+
+type Props = { params: Promise<{ slug: string }> };
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { slug } = await params;
+  const post = await getPost(slug);
+  return {
+    title: `${post.title} | My Blog`,
+    description: post.excerpt,
+    openGraph: { title: post.title, type: "article" },
+  };
+}
+
+export default async function Page({ params }: Props) {
+  const { slug } = await params;
+  const post = await getPost(slug);
+  return <h1>{post.title}</h1>;
+}
+```
+```text
+<head> in the server HTML:
+<title>Intro to React | My Blog</title>
+<meta name="description" content="A short intro">
+```
+**Why it matters:** crawlers that do not run JavaScript still see the right title, because the tags are part of the first HTML response.
+
+### Example 2 — Loading a third-party script only where it is needed
+In Next.js use the `Script` component. In a plain Vite app you can write a small hook that loads the script once and reports its status.
+```tsx
+// Next.js: load after the page is idle, only on this route
+import Script from "next/script";
+
+export default function MapPage() {
+  return (
+    <>
+      <Script
+        src="https://maps.example.com/api.js"
+        strategy="lazyOnload"          // other options: "afterInteractive" (default), "beforeInteractive"
+        onLoad={() => console.log("map script ready")}
+      />
+      <div id="map" style={{ height: 400 }} />
+    </>
+  );
+}
+```
+```tsx
+// Vite / plain React: useScript.ts
+import { useEffect, useState } from "react";
+
+export function useScript(src: string): "loading" | "ready" | "error" {
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+
+  useEffect(() => {
+    const existing = document.querySelector<HTMLScriptElement>(`script[src="${src}"]`);
+    const el = existing ?? Object.assign(document.createElement("script"), { src, async: true });
+
+    if (el.dataset.loaded === "true") { setStatus("ready"); return; }
+
+    const onLoad = () => { el.dataset.loaded = "true"; setStatus("ready"); };
+    const onError = () => setStatus("error");
+    el.addEventListener("load", onLoad);
+    el.addEventListener("error", onError);
+    if (!existing) document.body.appendChild(el);
+
+    return () => {
+      el.removeEventListener("load", onLoad);
+      el.removeEventListener("error", onError);
+    };
+  }, [src]);
+
+  return status;
+}
+
+// const status = useScript("https://maps.example.com/api.js");
+// if (status !== "ready") return <p>Loading map...</p>;
+```
+**Why it matters:** the script is downloaded once, never blocks the first render, and only on pages that call the hook.
+
+### Example 3 — A skeleton that matches the real layout, with Suspense
+A skeleton prevents layout shift only if it has the same size as the content. Suspense shows it while a query is loading, with no `isLoading` ternaries in the component.
+```tsx
+import { Suspense } from "react";
+import { useSuspenseQuery } from "@tanstack/react-query";
+
+interface Post { id: number; title: string; body: string }
+
+function PostView({ id }: { id: number }) {
+  const { data } = useSuspenseQuery({
+    queryKey: ["posts", id],
+    queryFn: async (): Promise<Post> => {
+      const res = await fetch(`/api/posts/${id}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    },
+  });
+  return (
+    <article className="post">
+      <h2 className="post-title">{data.title}</h2>
+      <p className="post-body">{data.body}</p>
+    </article>
+  );
+}
+
+function PostSkeleton() {
+  return (
+    <div className="post" aria-busy="true" aria-label="Loading post">
+      <div className="skeleton post-title" />
+      <div className="skeleton post-body" />
+    </div>
+  );
+}
+
+export function PostPage({ id }: { id: number }) {
+  return (
+    <Suspense fallback={<PostSkeleton />}>
+      <PostView id={id} />
+    </Suspense>
+  );
+}
+```
+```css
+.post-title { height: 1.75rem; margin-bottom: 1rem; }
+.post-body  { min-height: 6rem; }              /* same reserved height in both states */
+.skeleton {
+  background: linear-gradient(90deg, #e5e7eb 25%, #f3f4f6 50%, #e5e7eb 75%);
+  background-size: 200% 100%;
+  border-radius: 4px;
+  animation: shimmer 1.2s infinite;
+}
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+```
+> [!TIP]
+> Wrap the `Suspense` in an error boundary too, because a failed query with `useSuspenseQuery` throws during render.
+
+**Why it matters:** the title and body keep the same height before and after loading, so nothing jumps.
+
+### Example 4 — Normalize once, update once, with immutable state
+The note changes `state.authors.entities[1].name = 'Bob'` directly. In React state that mutation would not trigger a re-render. Here is the same idea with immutable updates and a selector that joins the data again.
+```ts
+interface Author { id: number; name: string }
+interface Post { id: number; title: string; authorId: number }
+interface ApiPost { id: number; title: string; author: Author }
+
+function normalize(apiPosts: ApiPost[]) {
+  const postsById: Record<number, Post> = {};
+  const authorsById: Record<number, Author> = {};
+  for (const p of apiPosts) {
+    authorsById[p.author.id] = p.author;                       // overwritten, never duplicated
+    postsById[p.id] = { id: p.id, title: p.title, authorId: p.author.id };
+  }
+  return { postsById, authorsById, postIds: apiPosts.map(p => p.id) };
+}
+type Store = ReturnType<typeof normalize>;
+
+const renameAuthor = (s: Store, id: number, name: string): Store => ({
+  ...s,
+  authorsById: { ...s.authorsById, [id]: { ...s.authorsById[id], name } },
+});
+
+const selectPosts = (s: Store) =>
+  s.postIds.map(id => {
+    const post = s.postsById[id];
+    return { ...post, authorName: s.authorsById[post.authorId].name };
+  });
+
+const api: ApiPost[] = [
+  { id: 1, title: "Hello", author: { id: 1, name: "Alice" } },
+  { id: 2, title: "World", author: { id: 1, name: "Alice" } },
+];
+
+let store = normalize(api);
+store = renameAuthor(store, 1, "Bob");           // one change
+console.log(selectPosts(store));
+```
+```text
+[
+  { id: 1, title: 'Hello', authorId: 1, authorName: 'Bob' },
+  { id: 2, title: 'World', authorId: 1, authorName: 'Bob' }
+]
+```
+**Why it matters:** the author exists once, so both posts show "Bob" after a single update. Redux Toolkit's `createEntityAdapter` generates this same `ids` and `entities` structure for you.
+
+### Practice
+1. In Example 3, how many skeleton lines should a list of 5 comments show while loading?
+   **Answer:** 5 skeleton items with the same height as a real comment, for example `Array.from({ length: 5 }, (_, i) => <CommentSkeleton key={i} />)`. Index keys are fine because the list is static.
+2. Add a `deleteAuthor` rule to Example 4 that removes the author and all of their posts.
+   **Answer:**
+   ```ts
+   const deleteAuthor = (s: Store, id: number): Store => {
+     const postIds = s.postIds.filter(pid => s.postsById[pid].authorId !== id);
+     const postsById = Object.fromEntries(postIds.map(pid => [pid, s.postsById[pid]]));
+     const { [id]: _removed, ...authorsById } = s.authorsById;
+     return { postsById, authorsById, postIds };
+   };
+   ```
+<!-- examples:end -->

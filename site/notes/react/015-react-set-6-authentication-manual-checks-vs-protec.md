@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React Set 6 - Authentication: Manual Checks vs. Protected Routes, Search Inputs: Immediate Events vs. Debou…
+<!-- part: Sets 2–9 — Core Patterns, Basic vs Advanced -->
+# React Interview Set 6 — Protected Routes, Debouncing, forwardRef & Focus
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -297,3 +297,285 @@ const ModalAdvanced = ({ isOpen, onClose, triggerRef }) => {
 };
 ```
 **Why it simplifies:** It transforms your app from "visual only" to "usable by everyone." In real-world enterprise applications, this isn't optional; it's a legal requirement. Using advanced patterns ensures you meet these standards without hacking the DOM.
+
+<!-- examples:start -->
+## More examples & practice
+
+This note covers route guards, debouncing, refs and focus management at a basic level. These examples add the missing real-world parts: an auth state that avoids the "flicker", role-based guards that return the user to the page they wanted, a tested debounce hook, typed refs (including React 19) and a modal with a real focus trap.
+
+### Example 1 — Auth context with a loading state (no login flicker)
+The note's guard checks `if (!user)`. On a page reload `user` is `null` for a moment while the app asks the server who you are, so a logged-in user is wrongly sent to `/login`. A three-state status fixes that.
+```tsx
+import { createContext, ReactNode, useContext, useEffect, useState } from "react";
+
+type User = { id: number; name: string; role: "user" | "admin" };
+
+type AuthState =
+  | { status: "loading" }
+  | { status: "anonymous" }
+  | { status: "authenticated"; user: User };
+
+const AuthContext = createContext<AuthState>({ status: "loading" });
+export const useAuth = () => useContext(AuthContext);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [auth, setAuth] = useState<AuthState>({ status: "loading" });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    // The session cookie tells the server who we are
+    fetch("/api/me", { credentials: "include", signal: controller.signal })
+      .then(res => (res.ok ? (res.json() as Promise<User>) : null))
+      .then(user => setAuth(user ? { status: "authenticated", user } : { status: "anonymous" }))
+      .catch(err => {
+        if (err.name !== "AbortError") setAuth({ status: "anonymous" });
+      });
+    return () => controller.abort();
+  }, []);
+
+  return <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>;
+}
+```
+```text
+Reload /dashboard while logged in:
+t=0 ms    status "loading"        -> guard shows "Checking session..."
+t=120 ms  status "authenticated"  -> Dashboard renders (no redirect to /login)
+```
+**Why it matters:** "not known yet" and "not logged in" are different states, and treating them as the same causes the flicker the note describes.
+
+### Example 2 — A guard with roles that sends you back after login
+The note's `ProtectedRoute` wraps each element. As a layout route it can guard a whole group of pages with one line, support roles, and remember where the user was going.
+```tsx
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "./auth";   // from Example 1
+
+export function RequireAuth({ roles }: { roles?: Array<"user" | "admin"> }) {
+  const auth = useAuth();
+  const location = useLocation();
+
+  if (auth.status === "loading") return <p>Checking session...</p>;
+
+  if (auth.status === "anonymous") {
+    // Remember the page the user asked for
+    return <Navigate to="/login" replace state={{ from: location }} />;
+  }
+
+  if (roles && !roles.includes(auth.user.role)) {
+    return <Navigate to="/forbidden" replace />;
+  }
+  return <Outlet />;               // render the child routes
+}
+
+function LoginPage() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const from = (location.state as { from?: { pathname: string } } | null)?.from?.pathname ?? "/dashboard";
+
+  async function onSubmit() {
+    await fetch("/api/login", { method: "POST", credentials: "include" /* ...body */ });
+    navigate(from, { replace: true });          // back to where they were going
+  }
+  return <button onClick={onSubmit}>Sign in</button>;
+}
+
+export const AppRoutes = () => (
+  <Routes>
+    <Route path="/login" element={<LoginPage />} />
+    <Route path="/forbidden" element={<h1>No access</h1>} />
+
+    <Route element={<RequireAuth />}>                      {/* any signed-in user */}
+      <Route path="/dashboard" element={<h1>Dashboard</h1>} />
+      <Route path="/settings" element={<h1>Settings</h1>} />
+    </Route>
+
+    <Route element={<RequireAuth roles={["admin"]} />}>    {/* admins only */}
+      <Route path="/admin" element={<h1>Admin</h1>} />
+    </Route>
+  </Routes>
+);
+```
+```text
+Anonymous user opens /settings -> redirected to /login
+Signs in                       -> sent to /settings (not just /dashboard)
+Normal user opens /admin       -> redirected to /forbidden
+```
+> [!IMPORTANT]
+> As the note says, this is only user experience. The API must check the token and the role on every request.
+
+**Why it matters:** adding a page to a group is a single `<Route>` line, so nobody can forget the check.
+
+### Example 3 — A debounce hook and a test that proves it works
+The note imports `useDebouncedValue` from a library. Writing it yourself takes six lines, and fake timers let you prove it only fires after the pause.
+```tsx
+// useDebouncedValue.ts
+import { useEffect, useState } from "react";
+
+export function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(id);       // typing again cancels the previous timer
+  }, [value, delayMs]);
+  return debounced;
+}
+```
+```tsx
+// useDebouncedValue.test.ts
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { useDebouncedValue } from "./useDebouncedValue";
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+test("updates only after the delay with no new input", () => {
+  const { result, rerender } = renderHook(({ q }) => useDebouncedValue(q, 500), {
+    initialProps: { q: "" },
+  });
+
+  rerender({ q: "R" });
+  rerender({ q: "Re" });
+  rerender({ q: "React" });
+
+  act(() => { vi.advanceTimersByTime(499); });
+  expect(result.current).toBe("");              // still waiting
+
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(result.current).toBe("React");         // one update, last value only
+});
+```
+```text
+ PASS  useDebouncedValue.test.ts
+   updates only after the delay with no new input
+```
+**Why it matters:** the test shows the three intermediate values ("R", "Re") never reach the API.
+
+### Example 4 — Passing a ref to a custom input: forwardRef and React 19
+The note's `forwardRef` has no types, and React 19 makes it optional. Here are both versions with TypeScript.
+```tsx
+import { ComponentProps, ComponentPropsWithoutRef, forwardRef, useRef } from "react";
+
+type FieldProps = { label: string };
+
+// React 18 and earlier: forwardRef
+export const TextField = forwardRef<HTMLInputElement, ComponentPropsWithoutRef<"input"> & FieldProps>(
+  function TextField({ label, ...inputProps }, ref) {
+    return (
+      <label>
+        {label}
+        <input ref={ref} {...inputProps} />
+      </label>
+    );
+  }
+);
+
+// React 19: ref is a normal prop on function components
+export function TextField19({ label, ref, ...inputProps }: ComponentProps<"input"> & FieldProps) {
+  return (
+    <label>
+      {label}
+      <input ref={ref} {...inputProps} />
+    </label>
+  );
+}
+
+export function SignupPage() {
+  const emailRef = useRef<HTMLInputElement>(null);
+
+  function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!emailRef.current?.value) emailRef.current?.focus();   // jump to the empty field
+  }
+
+  return (
+    <form onSubmit={onSubmit}>
+      <TextField ref={emailRef} label="Email" type="email" />
+      <button>Continue</button>
+    </form>
+  );
+}
+```
+```text
+Click "Continue" with an empty email -> the Email input gets keyboard focus
+```
+**Why it matters:** the parent can focus the real `<input>`, and the custom component still accepts every normal input prop (`type`, `placeholder`, `aria-*`).
+
+### Example 5 — An accessible dialog: focus in, Tab trap, Escape, focus back
+The note moves focus in and out, but its effect also runs on the first render while `isOpen` is `false`, which would move focus to the trigger button when the page loads. This version only acts while the dialog is open, keeps Tab inside it and restores focus on close.
+```tsx
+import { ReactNode, useEffect, useId, useRef } from "react";
+
+type DialogProps = { open: boolean; onClose: () => void; title: string; children: ReactNode };
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])';
+
+export function Dialog({ open, onClose, title, children }: DialogProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+
+  // Keep the latest onClose without re-running the focus effect
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; });
+
+  useEffect(() => {
+    if (!open) return;                                   // nothing to do while closed
+    const dialog = dialogRef.current!;
+    const opener = document.activeElement as HTMLElement | null;   // the trigger button
+    dialog.focus();
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") return onCloseRef.current();
+      if (e.key !== "Tab") return;
+
+      const items = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
+      if (items.length === 0) return e.preventDefault();
+      const first = items[0];
+      const last = items[items.length - 1];
+
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+        e.preventDefault();
+        last.focus();                                    // wrap backwards
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();                                   // wrap forwards
+      }
+    }
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      opener?.focus();                                   // restore focus on close
+    };
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <div className="overlay">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+        <h2 id={titleId}>{title}</h2>
+        {children}
+        <button onClick={onClose}>Close</button>
+      </div>
+    </div>
+  );
+}
+```
+```text
+Tab from the last button  -> focus goes to the first control inside the dialog
+Shift+Tab from the first  -> focus goes to the last control
+Escape                    -> dialog closes, focus returns to the button that opened it
+```
+> [!TIP]
+> The native `<dialog>` element with `showModal()` gives you most of this for free. A hand-made dialog is still a common interview exercise.
+
+**Why it matters:** keyboard and screen reader users stay inside the dialog while it is open and do not lose their place when it closes.
+
+### Practice
+1. In Example 1, why is `{ status: "loading" }` not treated like `anonymous` in the guard?
+   **Answer:** Because we do not know yet whether the user is signed in. Redirecting on `loading` would send signed-in users to `/login` on every reload.
+2. In Example 2, how do you allow both `"user"` and `"admin"` to open `/reports` but nobody else?
+   **Answer:** Wrap it in `<Route element={<RequireAuth roles={["user", "admin"]} />}>` and put the `/reports` route inside it.
+3. In Example 3, what does the test result `""` after `advanceTimersByTime(499)` prove?
+   **Answer:** The debounced value does not change before the 500 ms pause is complete, even though the input value changed three times.
+<!-- examples:end -->

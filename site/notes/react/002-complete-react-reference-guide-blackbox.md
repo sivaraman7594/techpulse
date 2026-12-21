@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# COMPLETE REACT REFERENCE GUIDE (blackbox)
+<!-- part: Fundamentals & Complete Guides -->
+# Complete React Reference — Core Concepts, Hooks, Patterns & Portals (blackbox)
 > From your notes · React · blackbox · updated 4 Apr 2026
 
 <!-- visual:start -->

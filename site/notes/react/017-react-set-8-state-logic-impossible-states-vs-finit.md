@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 8 - State Logic: Impossible States vs. Finite State Machines, Parent-Child Control: Prop Drilling…
+<!-- part: Sets 2–9 — Core Patterns, Basic vs Advanced -->
+# React Interview Set 8 — State Machines, useImperativeHandle, CVA & DI
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->
@@ -321,3 +321,216 @@ const TestApp = () => {
 };
 ```
 **Why it simplifies:** This is the foundation of scalable architecture. It allows you to swap your entire backend, implement "Preview Mode" (using a different API), or write unit tests without complex environment setup.
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples show a state machine with guarded transitions and exhaustive rendering, a typed `useImperativeHandle` (React 18 and 19), CVA variants, and a tested dependency-injection setup.
+
+### Example 1 — Guarded transitions with an exhaustive render
+The quick example only shows the state shapes. A real machine also ignores actions that are not allowed in the current state, and TypeScript checks that every state is rendered.
+```tsx
+import { useReducer } from "react";
+
+type State =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "success"; data: string[] }
+  | { status: "error"; message: string };
+
+type Action =
+  | { type: "fetch" }
+  | { type: "resolve"; data: string[] }
+  | { type: "reject"; message: string }
+  | { type: "reset" };
+
+function reducer(state: State, action: Action): State {
+  switch (state.status) {
+    case "idle":
+      return action.type === "fetch" ? { status: "loading" } : state;
+    case "loading":
+      if (action.type === "resolve") return { status: "success", data: action.data };
+      if (action.type === "reject") return { status: "error", message: action.message };
+      return state;                       // "fetch" while loading is ignored (no double request)
+    case "error":
+      return action.type === "fetch" ? { status: "loading" } : state; // retry
+    case "success":
+      return action.type === "reset" ? { status: "idle" } : state;
+  }
+}
+
+export function Names() {
+  const [state, dispatch] = useReducer(reducer, { status: "idle" });
+
+  async function load() {
+    dispatch({ type: "fetch" });
+    try {
+      const res = await fetch("/api/names");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      dispatch({ type: "resolve", data: await res.json() });
+    } catch (e) {
+      dispatch({ type: "reject", message: e instanceof Error ? e.message : "Unknown error" });
+    }
+  }
+
+  switch (state.status) {
+    case "idle":    return <button onClick={load}>Load</button>;
+    case "loading": return <p>Loading...</p>;
+    case "error":   return <button onClick={load}>{state.message} - retry</button>;
+    case "success": return <ul>{state.data.map(n => <li key={n}>{n}</li>)}</ul>;
+    default: {
+      const unreachable: never = state;   // compile error if a status is not handled
+      return unreachable;
+    }
+  }
+}
+```
+```text
+idle --fetch--> loading --resolve--> success
+                loading --reject---> error --fetch--> loading
+```
+**Why it matters:** `state.data` only exists inside the `success` branch, so you cannot read data from an error state by mistake.
+
+### Example 2 — A typed useImperativeHandle (React 19 and React 18)
+The child exposes only `focus` and `clear`. The handle type is the contract between parent and child.
+```tsx
+import { useImperativeHandle, useRef, type Ref } from "react";
+
+export interface FancyInputHandle {
+  focus(): void;
+  clear(): void;
+}
+
+// React 19: ref is a normal prop, no forwardRef needed
+export function FancyInput({ ref }: { ref?: Ref<FancyInputHandle> }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useImperativeHandle(ref, () => ({
+    focus: () => inputRef.current?.focus(),
+    clear: () => { if (inputRef.current) inputRef.current.value = ""; },
+  }), []);
+
+  return <input ref={inputRef} className="fancy-border" />;
+}
+
+export function App() {
+  const handle = useRef<FancyInputHandle>(null);
+  return (
+    <>
+      <FancyInput ref={handle} />
+      <button onClick={() => handle.current?.focus()}>Focus</button>
+      <button onClick={() => handle.current?.clear()}>Clear</button>
+    </>
+  );
+}
+```
+The React 18 version of the child uses `forwardRef`:
+```tsx
+import { forwardRef, useImperativeHandle, useRef } from "react";
+
+export const FancyInput18 = forwardRef<FancyInputHandle>(function FancyInput18(_props, ref) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  useImperativeHandle(ref, () => ({
+    focus: () => inputRef.current?.focus(),
+    clear: () => { if (inputRef.current) inputRef.current.value = ""; },
+  }), []);
+  return <input ref={inputRef} className="fancy-border" />;
+});
+```
+> [!TIP]
+> Prefer props and state for most parent-to-child control. Use an imperative handle only for things that are truly commands: focus, scroll, play, reset.
+
+**Why it matters:** the note's version passes `(props, ref)` to a plain function, which only works when wrapped in `forwardRef`. These versions run as written.
+
+### Example 3 — Variants with class-variance-authority (CVA)
+`clsx` joins class names. CVA goes further and turns "variant" props into a typed API.
+```tsx
+import { cva, type VariantProps } from "class-variance-authority";
+import type { ButtonHTMLAttributes } from "react";
+
+const button = cva("inline-flex items-center rounded font-medium disabled:opacity-50", {
+  variants: {
+    intent: {
+      primary: "bg-blue-600 text-white hover:bg-blue-700",
+      danger:  "bg-red-600 text-white hover:bg-red-700",
+      ghost:   "bg-transparent text-blue-600 hover:bg-blue-50",
+    },
+    size: {
+      sm: "px-2 py-1 text-sm",
+      lg: "px-4 py-2 text-base",
+    },
+  },
+  compoundVariants: [
+    { intent: "danger", size: "lg", class: "uppercase tracking-wide" },
+  ],
+  defaultVariants: { intent: "primary", size: "sm" },
+});
+
+interface ButtonProps
+  extends ButtonHTMLAttributes<HTMLButtonElement>,
+    VariantProps<typeof button> {}
+
+export function Button({ intent, size, className, ...rest }: ButtonProps) {
+  return <button className={button({ intent, size, className })} {...rest} />;
+}
+
+// <Button intent="danger" size="lg">Delete</Button>
+// <Button intent="oops">   -> TypeScript error: "oops" is not a valid intent
+```
+```text
+button({ intent: "danger", size: "lg" })
+-> "inline-flex items-center rounded font-medium disabled:opacity-50 bg-red-600 text-white hover:bg-red-700 px-4 py-2 text-base uppercase tracking-wide"
+```
+**Why it matters:** a misspelled variant is a compile error, not a silently unstyled button.
+
+### Example 4 — Dependency injection with a typed context, and a test that uses it
+The note's `createContext()` has no type and no safety. This version fails loudly if the provider is missing and makes the test one line of setup.
+```tsx
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+
+export interface User { name: string }
+export interface ApiClient { fetchUser(signal?: AbortSignal): Promise<User> }
+
+const ApiContext = createContext<ApiClient | null>(null);
+
+export function ApiProvider({ client, children }: { client: ApiClient; children: ReactNode }) {
+  return <ApiContext.Provider value={client}>{children}</ApiContext.Provider>;
+}
+
+export function useApi(): ApiClient {
+  const api = useContext(ApiContext);
+  if (!api) throw new Error("useApi must be used inside <ApiProvider>");
+  return api;
+}
+
+export function UserProfile() {
+  const api = useApi();
+  const [user, setUser] = useState<User | null>(null);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    api.fetchUser(ctrl.signal).then(setUser).catch(() => {});
+    return () => ctrl.abort();
+  }, [api]);
+  return <div>{user ? user.name : "Loading..."}</div>;
+}
+```
+```tsx
+// UserProfile.test.tsx
+import { render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
+import { ApiProvider, UserProfile, type ApiClient } from "./api";
+
+it("renders the injected user", async () => {
+  const mock: ApiClient = { fetchUser: async () => ({ name: "Test User" }) };
+  render(<ApiProvider client={mock}><UserProfile /></ApiProvider>);
+  expect(await screen.findByText("Test User")).toBeTruthy();
+});
+```
+**Why it matters:** no module mocking is needed. The test swaps the client just by passing a different value.
+
+### Practice
+1. Add a `cancel` action to the reducer in Example 1 that moves `loading` back to `idle`.
+   **Answer:** in the `loading` case add `if (action.type === "cancel") return { status: "idle" };` and add `| { type: "cancel" }` to `Action`.
+2. Add a CVA variant so that `size="icon"` gives `h-8 w-8 p-0`. What changes in the component?
+   **Answer:** only the `size` object: `icon: "h-8 w-8 p-0"`. `VariantProps` updates the allowed values automatically, so the component code does not change.
+<!-- examples:end -->

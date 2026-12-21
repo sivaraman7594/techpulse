@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# React set 21 - Search & Filter Performance, State Persistence, Input Validation, Responsive Layouts, Asset…
+<!-- part: Sets 17–22 — Everyday Patterns, Basic to Advanced -->
+# React Interview Set 21 — Search Performance, Persistence, Validation & Responsive
 > From your notes · React · updated 15 Mar 2026
 
 <!-- visual:start -->

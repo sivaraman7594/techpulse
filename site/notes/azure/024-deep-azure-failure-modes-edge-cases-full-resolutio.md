@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# Deep Azure Failure Modes, Edge Cases & Full Resolution Guide (Grok)
+<!-- part: Failure Scenarios, Challenges & Resolutions -->
+# Deep Azure Failure Modes — Service Bus, Cosmos DB, SQL & Key Vault Edge Cases (Grok)
 > From your notes · Azure · Grok · updated 7 Aug 2026
 
 <!-- visual:start -->
@@ -485,3 +485,199 @@ Or classic Polly for full control.
 This level of detail is what you need for production systems. Every major failure mode of the core Azure services used with .NET Core is covered with exact behaviour and the code/configuration required to handle it correctly.
 
 If you want me to go even deeper on any single service (for example only Service Bus sessions + transactions + duplicate detection, or only Cosmos DB multi-region conflict resolution, or only Azure SQL failover groups + connection resiliency), tell me which one and I will expand it further.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains what happens during each failure and gives short snippets. These examples add complete handlers for the fixes it names: race-safe idempotency, Claim Check, dead-letter resubmit, Storage Queue poison handling and ETag retries.
+
+### Example 1 — Race-safe idempotency with a unique key
+The note checks `AnyAsync` before processing. Two copies of the same message handled at the same moment can both pass that check. A primary key on the message id closes the gap, because the database accepts only one insert.
+```csharp
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+
+public class ProcessedMessage
+{
+    public string MessageId { get; set; } = "";   // primary key
+    public DateTime ProcessedAtUtc { get; set; }
+}
+
+// DbContext: modelBuilder.Entity<ProcessedMessage>().HasKey(x => x.MessageId);
+
+processor.ProcessMessageAsync += async args =>
+{
+    var msg = args.Message;
+    using var scope = scopes.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
+
+    var order = msg.Body.ToObjectFromJson<Order>();
+    db.Orders.Add(order);
+    db.ProcessedMessages.Add(new ProcessedMessage
+    {
+        MessageId = msg.MessageId,
+        ProcessedAtUtc = DateTime.UtcNow
+    });
+
+    try
+    {
+        await db.SaveChangesAsync(args.CancellationToken);   // one transaction: order + marker
+    }
+    catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2627 or 2601 })
+    {
+        // Duplicate key: this message was already handled
+    }
+    await args.CompleteMessageAsync(msg);
+};
+```
+```text
+Delivery 1: order saved, marker saved, message completed
+Delivery 2 (same MessageId): unique violation 2627, ignored, message completed
+```
+**Why it matters:** The order and the "done" marker are saved together, so you never get one without the other. Completing the message on a duplicate stops the redelivery loop.
+
+### Example 2 — Claim Check for large payloads and lock-lost errors
+Processing a 20 MB document keeps the lock too long, and large messages are slow. Store the payload in Blob Storage and send only a reference.
+```csharp
+using Azure.Messaging.ServiceBus;
+using Azure.Storage.Blobs;
+
+// Sender
+var blobName = $"{Guid.NewGuid()}.json";
+await container.GetBlobClient(blobName).UploadAsync(BinaryData.FromObjectAsJson(report), overwrite: true);
+
+var message = new ServiceBusMessage { MessageId = blobName, Subject = "ReportReady" };
+message.ApplicationProperties["blobName"] = blobName;
+await sender.SendMessageAsync(message);
+
+// Receiver
+processor.ProcessMessageAsync += async args =>
+{
+    var name = (string)args.Message.ApplicationProperties["blobName"];
+    var blob = container.GetBlobClient(name);
+
+    BinaryData data = (await blob.DownloadContentAsync(args.CancellationToken)).Value.Content;
+    var report = data.ToObjectFromJson<Report>();
+    await HandleAsync(report, args.CancellationToken);
+
+    await args.CompleteMessageAsync(args.Message);
+    await blob.DeleteIfExistsAsync(cancellationToken: args.CancellationToken);
+};
+```
+**Why it matters:** The message stays tiny, so locks are short. Delete the blob only after `Complete`, or a redelivery will find nothing to read.
+
+### Example 3 — Inspect and resubmit dead-lettered messages
+The note says to inspect and resubmit poison messages. This tool reads the dead-letter sub-queue, sends a copy back to the main queue and completes the original.
+```csharp
+using Azure.Messaging.ServiceBus;
+
+await using var client = new ServiceBusClient(ns, new DefaultAzureCredential());
+await using var dlq = client.CreateReceiver("orders",
+    new ServiceBusReceiverOptions { SubQueue = SubQueue.DeadLetter });
+await using var sender = client.CreateSender("orders");
+
+var messages = await dlq.ReceiveMessagesAsync(maxMessages: 20, maxWaitTime: TimeSpan.FromSeconds(5));
+foreach (var m in messages)
+{
+    Console.WriteLine($"{m.MessageId} | {m.DeadLetterReason} | {m.DeadLetterErrorDescription}");
+
+    if (m.DeadLetterReason == "MaxDeliveryCountExceeded")   // the bug was fixed, so retry
+    {
+        var copy = new ServiceBusMessage(m);                // copies body and properties
+        copy.ApplicationProperties["resubmitted"] = true;
+        await sender.SendMessageAsync(copy);
+        await dlq.CompleteMessageAsync(m);
+    }
+}
+```
+```text
+a1f3... | MaxDeliveryCountExceeded | Delivery count of 10 exceeded
+b7c9... | InvalidPayload | Required field 'CustomerId' missing
+```
+> [!WARNING]
+> A resubmitted message keeps its `MessageId`. If duplicate detection is on and the window has not passed, the copy can be dropped as a duplicate.
+
+**Why it matters:** The dead-letter reason decides what to do. Retry transient failures. Fix or discard bad data.
+
+### Example 4 — A Storage Queue worker with a poison queue
+Storage Queues have no dead-letter queue. This loop uses `DequeueCount` to move a message that keeps failing, and extends visibility for slow work.
+```csharp
+using Azure.Storage.Queues;
+
+var queue = new QueueClient(new Uri("https://stmyapp.queue.core.windows.net/jobs"), new DefaultAzureCredential());
+var poison = new QueueClient(new Uri("https://stmyapp.queue.core.windows.net/jobs-poison"), new DefaultAzureCredential());
+
+while (!ct.IsCancellationRequested)
+{
+    var batch = await queue.ReceiveMessagesAsync(maxMessages: 10,
+        visibilityTimeout: TimeSpan.FromSeconds(30), cancellationToken: ct);
+
+    foreach (var m in batch.Value)
+    {
+        if (m.DequeueCount > 5)
+        {
+            await poison.SendMessageAsync(m.MessageText, cancellationToken: ct);
+            await queue.DeleteMessageAsync(m.MessageId, m.PopReceipt, ct);
+            continue;
+        }
+        try
+        {
+            await HandleAsync(m.MessageText, ct);
+            await queue.DeleteMessageAsync(m.MessageId, m.PopReceipt, ct);
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "Job {Id} failed, attempt {N}", m.MessageId, m.DequeueCount);
+            // Do nothing: it reappears after the visibility timeout
+        }
+    }
+    if (batch.Value.Length == 0) await Task.Delay(TimeSpan.FromSeconds(2), ct);
+}
+```
+**Why it matters:** The poison queue keeps one broken message from being retried forever and lets you look at it later.
+
+### Example 5 — Retry on 412 with an ETag (optimistic concurrency)
+Two instances update the same JSON blob. Without a condition, the last write silently wins. With `IfMatch`, the loser gets 412 and reads again.
+```csharp
+using Azure;
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
+using System.Text.Json;
+
+public static async Task IncrementAsync(BlobClient blob, CancellationToken ct)
+{
+    for (var attempt = 0; attempt < 5; attempt++)
+    {
+        var download = (await blob.DownloadContentAsync(ct)).Value;
+        var counter = download.Content.ToObjectFromJson<Counter>()!;
+        counter.Value++;
+
+        try
+        {
+            await blob.UploadAsync(BinaryData.FromObjectAsJson(counter),
+                new BlobUploadOptions
+                {
+                    Conditions = new BlobRequestConditions { IfMatch = download.Details.ETag }
+                }, ct);
+            return;
+        }
+        catch (RequestFailedException ex) when (ex.Status == 412)
+        {
+            // Someone else changed it: read again and retry
+        }
+    }
+    throw new InvalidOperationException("Too many concurrent updates");
+}
+
+public record Counter { public int Value { get; set; } }
+```
+**Why it matters:** The write succeeds only if the blob is unchanged since you read it, so no update is lost.
+
+### Practice
+1. Why is "check with `AnyAsync`, then insert" not enough for idempotency?
+   **Answer:** Two concurrent deliveries can both see "not found" and both insert. Use a unique key so the database rejects the second one.
+2. A Storage Queue message has `DequeueCount = 6`. What should the worker do?
+   **Answer:** Copy it to a poison queue and delete it from the main queue, because Storage Queues have no built-in dead-letter queue.
+3. What HTTP status means "the ETag condition failed"?
+   **Answer:** 412 Precondition Failed.
+<!-- examples:end -->

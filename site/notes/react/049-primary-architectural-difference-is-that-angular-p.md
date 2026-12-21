@@ -1,5 +1,5 @@
 <!-- part: React vs Angular -->
-# primary architectural difference is that Angular provides **Infrastructure** (Interceptors), while React pr…
+# React vs Angular — Interceptors, Token Management & Error Handling
 > From your notes · React vs Angular · updated 5 Mar 2026
 
 <!-- visual:start -->
@@ -278,3 +278,226 @@ class ErrorBoundary extends React.Component {
 If your application has **strict security requirements** (complex token refresh logic, role-based routing), **Angular's Interceptor/Guard** model provides a robust, standardized architecture that is harder to break.
 
 If your application requires **rapid iteration** and simpler state flows, **React's flexible interceptor pattern** combined with libraries like React Query (for API caching) is often more productive than Angular's boilerplate.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note shows class-based Angular interceptors and axios interceptors. These examples add the modern functional style, a refresh flow that does not fire twice, a route guard in both frameworks, a global loading indicator, and form validation side by side.
+
+### Example 1 — A functional Angular interceptor that refreshes the token once (Angular 17)
+The class-based `HttpInterceptor` in the note still works, but new code uses `HttpInterceptorFn`. If five requests get 401 together, they must share one refresh call.
+```ts
+import { HttpErrorResponse, HttpInterceptorFn, HttpRequest } from "@angular/common/http";
+import { inject } from "@angular/core";
+import { Observable, catchError, finalize, shareReplay, switchMap, throwError } from "rxjs";
+import { AuthService } from "./auth.service";
+
+let refreshing$: Observable<string> | null = null; // shared by all failed requests
+
+const withToken = (req: HttpRequest<unknown>, token: string | null) =>
+  token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
+
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  const auth = inject(AuthService); // auth.token(): string | null, auth.refresh(): Observable<string>
+
+  return next(withToken(req, auth.token())).pipe(
+    catchError((err: unknown) => {
+      const is401 = err instanceof HttpErrorResponse && err.status === 401;
+      if (!is401 || req.url.includes("/auth/refresh")) return throwError(() => err);
+
+      refreshing$ ??= auth.refresh().pipe(
+        finalize(() => (refreshing$ = null)),
+        shareReplay(1)
+      );
+      // wait for the single refresh, then replay this request with the new token
+      return refreshing$.pipe(switchMap((token) => next(withToken(req, token))));
+    })
+  );
+};
+```
+```ts
+// app.config.ts
+import { ApplicationConfig } from "@angular/core";
+import { provideHttpClient, withInterceptors } from "@angular/common/http";
+
+export const appConfig: ApplicationConfig = {
+  providers: [provideHttpClient(withInterceptors([authInterceptor]))],
+};
+```
+**Why it matters:** Components call `this.http.get(...)` and never see tokens or refreshes. This is the "infrastructure" the note talks about.
+
+### Example 2 — Route guards: Angular guard vs React wrapper route
+Both protect `/admin`, send anonymous users to login and others to a "forbidden" page.
+
+Angular (functional guard returning a `UrlTree`, with a lazy standalone component):
+```ts
+import { inject } from "@angular/core";
+import { CanActivateFn, Router, Routes } from "@angular/router";
+import { AuthService } from "./auth.service";
+
+export const roleGuard = (role: string): CanActivateFn => () => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+  if (!auth.isLoggedIn()) return router.createUrlTree(["/login"]);
+  return auth.hasRole(role) || router.createUrlTree(["/forbidden"]);
+};
+
+export const routes: Routes = [
+  {
+    path: "admin",
+    canActivate: [roleGuard("admin")],
+    // the code for this page is downloaded only if the guard passes
+    loadComponent: () => import("./admin.component").then((m) => m.AdminComponent),
+  },
+];
+```
+React (React Router v6 layout route):
+```tsx
+import { lazy, Suspense } from "react";
+import { Navigate, Outlet, Route, Routes } from "react-router-dom";
+
+declare function useAuth(): { user: { role: string } | null };
+
+const Admin = lazy(() => import("./Admin"));
+
+function RequireRole({ role }: { role: string }) {
+  const { user } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+  return user.role === role ? <Outlet /> : <Navigate to="/forbidden" replace />;
+}
+
+export function AppRoutes() {
+  return (
+    <Suspense fallback={<p>Loading...</p>}>
+      <Routes>
+        <Route element={<RequireRole role="admin" />}>
+          <Route path="/admin" element={<Admin />} />
+        </Route>
+      </Routes>
+    </Suspense>
+  );
+}
+```
+> [!WARNING]
+> Both are only UI protection. The API must enforce the role too.
+
+### Example 3 — A global loading indicator
+The note says Angular interceptors can emit loading events. Here is a counter in a service (so overlapping requests work), and the React equivalent.
+
+Angular:
+```ts
+import { Injectable, computed, signal } from "@angular/core";
+import { HttpInterceptorFn } from "@angular/common/http";
+import { inject } from "@angular/core";
+import { finalize } from "rxjs";
+
+@Injectable({ providedIn: "root" })
+export class LoadingService {
+  private active = signal(0);
+  readonly isLoading = computed(() => this.active() > 0);
+  start() { this.active.update((n) => n + 1); }
+  stop() { this.active.update((n) => n - 1); }
+}
+
+export const loadingInterceptor: HttpInterceptorFn = (req, next) => {
+  const loading = inject(LoadingService);
+  loading.start();
+  return next(req).pipe(finalize(() => loading.stop())); // runs on success, error and cancel
+};
+
+// app.component template:  @if (loading.isLoading()) { <div class="spinner"></div> }
+```
+React with TanStack Query (it already counts the in-flight requests):
+```tsx
+import { useIsFetching, useIsMutating } from "@tanstack/react-query";
+
+export function GlobalSpinner() {
+  const busy = useIsFetching() + useIsMutating();
+  return busy > 0 ? <div className="spinner" role="status" aria-label="Loading" /> : null;
+}
+```
+**Why it matters:** A simple boolean breaks when two requests overlap (the first to finish hides the spinner). A counter does not.
+
+### Example 4 — Form validation: Angular Reactive Forms vs React Hook Form with Zod
+Same rule in both: valid email, password at least 8 characters, and the confirmation must match.
+
+Angular (typed reactive form with a group validator):
+```ts
+import { Component, inject } from "@angular/core";
+import { AbstractControl, FormBuilder, ReactiveFormsModule, ValidationErrors, Validators } from "@angular/forms";
+
+const passwordsMatch = (g: AbstractControl): ValidationErrors | null =>
+  g.get("password")?.value === g.get("confirm")?.value ? null : { mismatch: true };
+
+@Component({
+  selector: "app-signup",
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    <form [formGroup]="form" (ngSubmit)="submit()">
+      <input formControlName="email" />
+      @if (form.controls.email.touched && form.controls.email.invalid) { <small>Valid email required</small> }
+      <input type="password" formControlName="password" />
+      <input type="password" formControlName="confirm" />
+      @if (form.errors?.['mismatch'] && form.controls.confirm.touched) { <small>Passwords differ</small> }
+      <button [disabled]="form.invalid">Sign up</button>
+    </form>
+  `,
+})
+export class SignupComponent {
+  private fb = inject(FormBuilder).nonNullable;
+  form = this.fb.group(
+    {
+      email: ["", [Validators.required, Validators.email]],
+      password: ["", [Validators.required, Validators.minLength(8)]],
+      confirm: [""],
+    },
+    { validators: passwordsMatch }
+  );
+  submit() { console.log(this.form.getRawValue()); }
+}
+```
+React:
+```tsx
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+
+const schema = z
+  .object({
+    email: z.string().email("Valid email required"),
+    password: z.string().min(8, "At least 8 characters"),
+    confirm: z.string(),
+  })
+  .refine((d) => d.password === d.confirm, { path: ["confirm"], message: "Passwords differ" });
+
+type FormData = z.infer<typeof schema>;
+
+export function Signup() {
+  const { register, handleSubmit, formState: { errors, isValid } } = useForm<FormData>({
+    resolver: zodResolver(schema),
+    mode: "onTouched",
+  });
+
+  return (
+    <form onSubmit={handleSubmit((d) => console.log(d))}>
+      <input {...register("email")} />
+      {errors.email && <small>{errors.email.message}</small>}
+      <input type="password" {...register("password")} />
+      <input type="password" {...register("confirm")} />
+      {errors.confirm && <small>{errors.confirm.message}</small>}
+      <button disabled={!isValid}>Sign up</button>
+    </form>
+  );
+}
+```
+**Why it matters:** Angular ships the form engine; in React you pick one (React Hook Form) and a schema library, and you can reuse the Zod schema on a Node server.
+
+### Practice
+1. Why is `refreshing$` declared outside the interceptor function in Example 1?
+   **Answer:** The function runs once per request. A module-level variable lets all concurrent requests see the same in-flight refresh and share it.
+2. Which RxJS operator runs code on success, error and cancellation alike (for hiding a spinner)?
+   **Answer:** `finalize`.
+3. In Angular, how does a guard redirect instead of just blocking navigation?
+   **Answer:** Return a `UrlTree`, for example `router.createUrlTree(["/login"])`, instead of `false`.
+<!-- examples:end -->

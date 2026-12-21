@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# System Design Interview set 2
+<!-- part: System Design Interviews -->
+# System Design Interview Set 2 — High-Traffic Real-Time Systems (BookMyShow Style)
 > From your notes · System Design Interview · updated 24 Jan 2026
 
 <!-- visual:start -->
@@ -193,3 +193,293 @@ Here are four more architect-level system design interview questions, inspired b
    - **Abuse:** CAPTCHA and monitoring.
 
 These designs draw from common patterns in .NET ecosystems for building robust, scalable applications. Practice by adapting them to specific constraints like budget or tech stacks.
+
+<!-- examples:start -->
+## More examples & practice
+
+The four designs (hotel, e-commerce, ride-sharing, social feed) are described by their parts. These examples show one concrete piece of each: room inventory, a Redis cart, driver search, live tracking, feed fan-out and rate limiting.
+
+### Example 1 — Hotel: never oversell a room for a date range
+Booking.com-style inventory is easiest to protect when you store one row per room type per night. A stay of 3 nights decrements 3 rows inside one transaction, and a row version makes two guests fighting for the last room fail safely.
+```csharp
+public class RoomNight
+{
+    public int RoomTypeId { get; set; }
+    public DateOnly Date { get; set; }
+    public int Remaining { get; set; }
+    [Timestamp] public byte[] RowVersion { get; set; } = [];
+}
+public class Reservation
+{
+    public Guid Id { get; set; }
+    public int RoomTypeId { get; set; }
+    public DateOnly CheckIn { get; set; }
+    public DateOnly CheckOut { get; set; }
+    public Guid GuestId { get; set; }
+}
+
+// OnModelCreating: modelBuilder.Entity<RoomNight>().HasKey(n => new { n.RoomTypeId, n.Date });
+
+public static async Task<bool> TryReserveAsync(
+    HotelDb db, int roomTypeId, DateOnly checkIn, DateOnly checkOut, Guid guestId, CancellationToken ct)
+{
+    await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+    var nights = await db.RoomNights
+        .Where(n => n.RoomTypeId == roomTypeId && n.Date >= checkIn && n.Date < checkOut)
+        .ToListAsync(ct);
+
+    int expected = checkOut.DayNumber - checkIn.DayNumber;
+    if (nights.Count != expected || nights.Any(n => n.Remaining < 1))
+        return false;                                  // sold out for at least one night
+
+    foreach (var n in nights) n.Remaining--;
+    db.Reservations.Add(new Reservation
+    {
+        Id = Guid.NewGuid(), RoomTypeId = roomTypeId, CheckIn = checkIn, CheckOut = checkOut, GuestId = guestId
+    });
+
+    try
+    {
+        await db.SaveChangesAsync(ct);                 // fails if another guest changed any night meanwhile
+        await tx.CommitAsync(ct);
+        return true;
+    }
+    catch (DbUpdateConcurrencyException)
+    {
+        return false;                                  // lost the race: show "just sold out"
+    }
+}
+```
+```text
+Room type 5 has Remaining = 1 on 2026-07-10 and 2026-07-11
+Guest A and Guest B both read Remaining = 1
+Guest A SaveChanges -> OK        (Remaining = 0, RowVersion changes)
+Guest B SaveChanges -> DbUpdateConcurrencyException -> returns false
+```
+**Why it matters:** this is the "optimistic locking in EF Core" from the note, shown for date ranges, which is where hotel systems differ from seat booking.
+
+### Example 2 — E-commerce: a Redis cart that expires on its own
+The note keeps carts in Redis keyed by user and syncs to the database at checkout. A Redis hash per user (field = SKU, value = quantity) makes "add item" a single atomic command.
+```csharp
+public sealed class CartStore(IConnectionMultiplexer redis)
+{
+    private IDatabase Db => redis.GetDatabase();
+    private static string Key(string userId) => $"cart:{userId}";
+
+    public async Task AddAsync(string userId, string sku, int qty)
+    {
+        await Db.HashIncrementAsync(Key(userId), sku, qty);       // atomic, creates the field if missing
+        await Db.KeyExpireAsync(Key(userId), TimeSpan.FromDays(7)); // abandoned carts clean themselves
+    }
+
+    public async Task<Dictionary<string, int>> GetAsync(string userId)
+    {
+        var entries = await Db.HashGetAllAsync(Key(userId));
+        return entries.ToDictionary(e => (string)e.Name!, e => (int)e.Value);
+    }
+
+    public Task RemoveAsync(string userId, string sku) => Db.HashDeleteAsync(Key(userId), sku);
+    public Task ClearAsync(string userId) => Db.KeyDeleteAsync(Key(userId));   // after the order is created
+}
+
+// app.MapPost("/cart/{sku}", async (string sku, int qty, ClaimsPrincipal u, CartStore cart) =>
+// {
+//     await cart.AddAsync(u.FindFirstValue(ClaimTypes.NameIdentifier)!, sku, qty);
+//     return Results.NoContent();
+// });
+```
+```text
+Add("u1","SKU-100",2); Add("u1","SKU-200",1); Add("u1","SKU-100",1)
+GetAsync("u1") -> { "SKU-100": 3, "SKU-200": 1 }
+```
+**Why it matters:** two browser tabs adding the same item do not overwrite each other, because `HINCRBY` is atomic.
+
+### Example 3 — Ride-sharing: find the nearest drivers with Redis geo commands
+The matching service must answer "who is within 5 km of this rider?" in milliseconds. Redis stores coordinates in a sorted set and searches by radius.
+```csharp
+public sealed class DriverLocationStore(IConnectionMultiplexer redis)
+{
+    private const string Key = "drivers:blr";            // one geo set per city = natural partition
+    private IDatabase Db => redis.GetDatabase();
+
+    public Task UpdateAsync(string driverId, double lng, double lat) =>
+        Db.GeoAddAsync(Key, lng, lat, driverId);          // longitude first, then latitude
+
+    public async Task<IReadOnlyList<(string DriverId, double Km)>> NearbyAsync(
+        double lng, double lat, double radiusKm, int count)
+    {
+        var hits = await Db.GeoSearchAsync(
+            Key, lng, lat, new GeoSearchCircle(radiusKm, GeoUnit.Kilometers),
+            count, order: Order.Ascending);               // closest first (needs Redis 6.2+)
+
+        return hits.Select(h => (h.Member.ToString(), h.Distance ?? 0)).ToList();
+    }
+}
+```
+The same thing in `redis-cli`:
+```bash
+GEOADD drivers:blr 77.6000 12.9750 d1 77.5800 12.9600 d2 77.6200 12.9900 d3
+GEOSEARCH drivers:blr FROMLONLAT 77.5946 12.9716 BYRADIUS 5 km ASC COUNT 3 WITHDIST
+```
+```text
+1) 1) "d1"
+   2) "0.70"
+2) 1) "d2"
+   2) "2.04"
+3) 1) "d3"
+   2) "3.43"
+```
+(Redis prints more decimals; distances are rounded here.)
+
+> [!WARNING]
+> A geo set has no per-member expiry. A driver who closes the app stays in the set. Keep a separate `driver:{id}:seen` key with a 30-second TTL and ignore drivers whose key is gone, or remove them with `ZREM`.
+
+### Example 4 — Ride-sharing: push live location to the rider with SignalR
+Once a driver is matched, the rider's app must see the car move. A SignalR group per trip means only the two people on that trip receive the updates.
+```csharp
+[Authorize]
+public class TripHub(ITripAccess access) : Hub
+{
+    public async Task JoinTrip(string tripId)
+    {
+        // Never trust the client: check that this user is the rider or driver of the trip
+        if (!await access.IsParticipantAsync(tripId, Context.UserIdentifier!))
+            throw new HubException("Not your trip");
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, $"trip:{tripId}");
+    }
+
+    // Called by the driver app every few seconds
+    public Task SendLocation(string tripId, double lat, double lng) =>
+        Clients.OthersInGroup($"trip:{tripId}")
+               .SendAsync("LocationUpdated", new { tripId, lat, lng, at = DateTimeOffset.UtcNow });
+}
+
+public interface ITripAccess { Task<bool> IsParticipantAsync(string tripId, string userId); }
+
+// Program.cs
+// builder.Services.AddSignalR().AddStackExchangeRedis(redisConnectionString);  // lets many servers share groups
+// app.MapHub<TripHub>("/hubs/trip");
+```
+**Why it matters:** the Redis backplane is what makes this work when MatchingService runs on many pods; without it a rider connected to pod 1 would never get updates sent from pod 2.
+
+### Example 5 — Social feed: hybrid fan-out for normal users and celebrities
+The note says "fan-out on write" with a "hybrid model". Writing a post into 50 million timelines is too slow, so large accounts are skipped at write time and merged in at read time.
+```csharp
+public record PostCreated(long PostId, long AuthorId);
+
+public interface IFollowerStore
+{
+    Task<long> CountAsync(long authorId);
+    IAsyncEnumerable<IReadOnlyList<long>> StreamFollowerIdsAsync(long authorId, int batchSize, CancellationToken ct);
+    Task<IReadOnlyList<long>> GetFollowedCelebritiesAsync(long userId);
+}
+
+public class FanOutConsumer(IConnectionMultiplexer redis, IFollowerStore followers) : IConsumer<PostCreated>
+{
+    private const long CelebrityThreshold = 100_000;
+    private const int TimelineLength = 800;
+
+    public async Task Consume(ConsumeContext<PostCreated> ctx)
+    {
+        var msg = ctx.Message;
+        if (await followers.CountAsync(msg.AuthorId) > CelebrityThreshold)
+            return;                                          // celebrities: followers pull at read time
+
+        var db = redis.GetDatabase();
+        await foreach (var batch in followers.StreamFollowerIdsAsync(msg.AuthorId, 500, ctx.CancellationToken))
+        {
+            await Task.WhenAll(batch.Select(async followerId =>
+            {
+                var key = $"timeline:{followerId}";
+                await db.ListLeftPushAsync(key, msg.PostId);
+                await db.ListTrimAsync(key, 0, TimelineLength - 1);   // keep only the newest 800
+            }));
+        }
+    }
+}
+
+public class FeedReader(IConnectionMultiplexer redis, IFollowerStore followers, IPostRepository posts)
+{
+    public async Task<IReadOnlyList<long>> GetFeedAsync(long userId, int count)
+    {
+        var db = redis.GetDatabase();
+        var pushed = (await db.ListRangeAsync($"timeline:{userId}", 0, count - 1)).Select(v => (long)v);
+
+        var celebs = await followers.GetFollowedCelebritiesAsync(userId);
+        var pulled = await posts.LatestIdsByAuthorsAsync(celebs, count);
+
+        // Post ids are time-ordered (snowflake style), so sorting by id sorts by time
+        return pushed.Concat(pulled).Distinct().OrderByDescending(id => id).Take(count).ToList();
+    }
+}
+
+public interface IPostRepository { Task<IReadOnlyList<long>> LatestIdsByAuthorsAsync(IEnumerable<long> authorIds, int count); }
+```
+```text
+Author with 300 followers posts   -> 300 Redis list pushes (fan-out on write)
+Author with 5 million followers   -> 0 pushes; each reader merges that author's latest posts when loading the feed
+```
+**Why it matters:** this is the answer to "what if a celebrity posts?", which interviewers ask almost every time.
+
+### Example 6 — Rate limiting at the edge with the built-in ASP.NET Core middleware
+The e-commerce design lists "rate limiting with ASP.NET middleware". Since .NET 7 it is built in. This token bucket allows short bursts but a steady 10 requests per second per user.
+```csharp
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
+
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
+    {
+        // one bucket per signed-in user, or per IP for anonymous callers
+        var key = ctx.User.Identity?.IsAuthenticated == true
+            ? ctx.User.Identity.Name!
+            : ctx.Connection.RemoteIpAddress?.ToString() ?? "anonymous";
+
+        return RateLimitPartition.GetTokenBucketLimiter(key, _ => new TokenBucketRateLimiterOptions
+        {
+            TokenLimit = 20,                               // burst size
+            TokensPerPeriod = 10,                          // refill rate
+            ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+            QueueLimit = 0,
+            AutoReplenishment = true
+        });
+    });
+
+    o.OnRejected = (ctx, _) =>
+    {
+        if (ctx.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+            ctx.HttpContext.Response.Headers.RetryAfter = ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
+        return ValueTask.CompletedTask;
+    };
+});
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();      // after authentication so the user name is known
+```
+```text
+21st request inside one second -> HTTP/1.1 429 Too Many Requests
+                                  Retry-After: 1
+```
+> [!TIP]
+> In-process limiters count per server. With many instances, put the global limit in the API gateway (Azure API Management or Front Door) and keep this one as a safety net.
+
+### Practice
+1. In Example 1, how do you stop a guest from booking `checkOut` earlier than `checkIn`?
+   **Answer:** validate before the transaction.
+   ```csharp
+   if (checkOut <= checkIn) return false;   // or return Results.BadRequest(...) in the endpoint
+   ```
+2. Write the Redis command to see the distance between two drivers.
+   **Answer:**
+   ```bash
+   GEODIST drivers:blr d1 d2 km
+   ```
+3. A user adds the same product from two devices at the same moment. Why is the cart total still correct?
+   **Answer:** `HashIncrementAsync` maps to `HINCRBY`, which Redis runs atomically, so both quantities are added instead of one overwriting the other.
+<!-- examples:end -->
