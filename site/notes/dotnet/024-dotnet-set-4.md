@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# dotnet set 4
+<!-- part: Interview Q&A — Differences Series -->
+# .NET Differences Interview Set 4 — Concurrency, Collections, Security & Web API
 > From your notes · differences · updated 10 Mar 2026
 
 <!-- visual:start -->
@@ -286,3 +286,278 @@ When two users fetch the same record and try to update it simultaneously:
 **Real-Time Example:**
 *   **Layered:** A traditional enterprise ERP. You have a strict rule that the UI must not know about the Database. You hire UI devs for the top layer and SQL devs for the bottom.
 *   **Vertical Slice:** A microservice or modern API. You are building a "CreateOrder" feature. You put everything related to that one endpoint in one file/folder. It is easier to understand and delete the feature later.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains these pairs in words, often with only a tiny snippet or none. These examples cover pattern matching vs `as`, thread-safe counters, Sleep vs Delay under load, optimistic concurrency in EF Core, Add vs Attach, and loose coupling with a vertical slice.
+
+### Example 1 — `is` vs `as` vs a cast, and why pattern matching wins
+The note shows `is string str2`. Real code uses patterns to branch on type and properties in one place.
+```csharp
+Console.WriteLine(Describe(new Card("4111111111111111", 5000m)));
+Console.WriteLine(Describe(new Card("5500000000002222", 500m)));
+Console.WriteLine(Describe(new PayPal("a@x.com")));
+Console.WriteLine(Describe(null));
+Console.WriteLine(Describe(5));
+
+static string Describe(object? payment) => payment switch
+{
+    Card { Limit: > 1000 } c => $"Premium card ending {c.Number[^4..]}",
+    Card c                   => $"Card ending {c.Number[^4..]}",
+    PayPal(var email)        => $"PayPal {email}",
+    null                     => "nothing",
+    _                        => "unknown"
+};
+
+// The three ways to convert
+object o = 42;
+string? viaAs = o as string;                           // null, no exception
+Console.WriteLine(viaAs is null);
+try { var viaCast = (string)o; }                       // throws
+catch (InvalidCastException e) { Console.WriteLine(e.Message); }
+int? n = o as int?;                                    // 'as' with a value type needs a nullable type
+Console.WriteLine(n);
+
+abstract record Payment;
+record Card(string Number, decimal Limit) : Payment;
+record PayPal(string Email) : Payment;
+```
+```text
+Premium card ending 1111
+Card ending 2222
+PayPal a@x.com
+nothing
+unknown
+True
+Unable to cast object of type 'System.Int32' to type 'System.String'.
+42
+```
+**Why it matters:** Use `is` with a pattern when you need the converted variable. Use a plain cast when a wrong type is a programming bug and you want the exception. `as` followed by a null check is the older way of writing the same thing.
+
+### Example 2 — Concurrent counting: AddOrUpdate vs a read-modify-write race
+Using `ConcurrentDictionary` does not make your own read-then-write steps atomic. This program shows the correct and the wrong way.
+```csharp
+using System.Collections.Concurrent;
+
+var safe = new ConcurrentDictionary<string, int>();
+Parallel.For(0, 100_000, _ => safe.AddOrUpdate("hits", 1, (_, old) => old + 1));
+Console.WriteLine($"AddOrUpdate:      {safe["hits"]}");
+
+var racy = new ConcurrentDictionary<string, int>();
+racy["hits"] = 0;
+Parallel.For(0, 100_000, _ => racy["hits"] = racy["hits"] + 1);    // two separate operations
+Console.WriteLine($"read then write:  {racy["hits"]}");
+```
+```text
+AddOrUpdate:      100000
+read then write:  61874
+```
+The second number differs on each run because two threads can read the same old value and both write old + 1, so one update is lost. A plain `Dictionary<,>` under the same load can throw `InvalidOperationException` or even corrupt itself and loop forever.
+
+> [!WARNING]
+> The update delegate passed to `AddOrUpdate` or `GetOrAdd` can run more than once under contention. Keep it free of side effects (no database writes, no logging that must happen once).
+
+### Example 3 — Thread.Sleep vs Task.Delay under load, and a polling service
+The note says Sleep wastes a thread. This experiment shows how much, and then the right way to poll.
+```csharp
+using System.Diagnostics;
+
+static async Task Run(string label, Func<Task> work)
+{
+    var sw = Stopwatch.StartNew();
+    await Task.WhenAll(Enumerable.Range(0, 100).Select(_ => Task.Run(work)));
+    Console.WriteLine($"{label}: {sw.Elapsed.TotalSeconds:F1} s");
+}
+
+await Run("Task.Delay  ", async () => await Task.Delay(1000));
+await Run("Thread.Sleep", () => { Thread.Sleep(1000); return Task.CompletedTask; });
+```
+```text
+Task.Delay  : 1.0 s
+Thread.Sleep: 9.4 s
+```
+The second time depends on your CPU count. Each sleeping task holds a pool thread, and the pool adds new threads slowly, so the work queues up (thread pool starvation). In a web app this shows up as requests that suddenly become slow.
+
+For a repeating job, use `PeriodicTimer` in a hosted service:
+```csharp
+public sealed class OrderPoller(IServiceScopeFactory scopes, ILogger<OrderPoller> log) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        while (await timer.WaitForNextTickAsync(stoppingToken))       // no thread is held while waiting
+        {
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDb>();
+            var pending = await db.Orders.CountAsync(stoppingToken);
+            log.LogInformation("Pending orders: {Count}", pending);
+        }
+    }
+}
+
+// Program.cs
+builder.Services.AddHostedService<OrderPoller>();
+```
+**Why it matters:** `PeriodicTimer` also keeps a steady 5-second rhythm, while `await Task.Delay(5000)` in a loop drifts by the time the work takes.
+
+### Example 4 — Optimistic concurrency with a row version: StoreWins vs ClientWins
+The note describes the two policies. This is the code. `Product.RowVersion` is a SQL Server `rowversion` column that changes on every update.
+```csharp
+public class Product
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public int Stock { get; set; }
+    [Timestamp] public byte[] RowVersion { get; set; } = [];
+}
+
+app.MapPost("/products/{id:int}/sell/{qty:int}", async (int id, int qty, AppDb db) =>
+{
+    var product = await db.Products.FindAsync(id);
+    if (product is null) return Results.NotFound();
+
+    product.Stock -= qty;
+    try
+    {
+        await db.SaveChangesAsync();
+        return Results.Ok(new { product.Stock });
+    }
+    catch (DbUpdateConcurrencyException ex)
+    {
+        // StoreWins: someone else changed the row first. Discard our change and tell the client.
+        var entry = ex.Entries.Single();
+        await entry.ReloadAsync();
+        return Results.Conflict(new { message = "Stock changed, please retry", currentStock = ((Product)entry.Entity).Stock });
+    }
+});
+
+// ClientWins variant (use rarely): accept the database values as the baseline, then save again
+//   var dbValues = await entry.GetDatabaseValuesAsync();
+//   entry.OriginalValues.SetValues(dbValues!);
+//   await db.SaveChangesAsync();
+```
+```sql
+-- What EF sends: the WHERE clause includes the version we originally read
+UPDATE [Products] SET [Stock] = @p0
+OUTPUT INSERTED.[RowVersion]
+WHERE [Id] = @p1 AND [RowVersion] = @p2;
+-- 0 rows affected => DbUpdateConcurrencyException
+```
+| Step | User A | User B | DB stock |
+|---|---|---|---|
+| 1 | reads 10 | reads 10 | 10 |
+| 2 | sells 5, saves | | 5 |
+| 3 | | sells 5, saves | 409 Conflict, stock stays 5 |
+
+**Why it matters:** Without the version check, step 3 would write 5 over 5 and the stock would look correct while a sale was silently lost in the logic of user B's screen.
+
+### Example 5 — Add vs Attach vs Update: the SQL each one produces
+Tables `Customers(CustomerId, Name, City)` and `Orders(OrderId, CustomerId, OrderDate, Amount)`.
+```csharp
+// 1. Simplest and best: use the foreign key value, no Attach needed
+var order = new Order { CustomerId = 5, OrderDate = DateTime.UtcNow, Amount = 900m };
+db.Orders.Add(order);
+await db.SaveChangesAsync();
+
+// 2. Attach a stub that you know exists
+var customer = new Customer { CustomerId = 5 };
+db.Customers.Attach(customer);
+Console.WriteLine(db.Entry(customer).State);                       // Unchanged
+
+customer.City = "Pune";                                             // tracked from now on
+Console.WriteLine(db.Entry(customer).Property(c => c.City).IsModified);
+await db.SaveChangesAsync();
+
+// 3. Update on a detached object marks ALL columns as modified
+var fromClient = new Customer { CustomerId = 5, Name = "Ana", City = "Pune" };
+db.Customers.Update(fromClient);
+await db.SaveChangesAsync();
+```
+```text
+Unchanged
+True
+```
+```sql
+INSERT INTO [Orders] ([Amount], [CustomerId], [OrderDate]) VALUES (@p0, @p1, @p2);
+
+UPDATE [Customers] SET [City] = @p0 WHERE [CustomerId] = @p1;            -- only the changed column
+
+UPDATE [Customers] SET [City] = @p0, [Name] = @p1 WHERE [CustomerId] = @p2;   -- Update(): every column
+```
+> [!WARNING]
+> `db.Customers.Add(new Customer { CustomerId = 5, ... })` for an existing customer tries to INSERT again and fails with a primary key or identity error. `Add` means "new row".
+
+### Example 6 — Loose coupling you can test, and a vertical slice
+Tight coupling first, then the same service with an interface, and a fake that makes testing trivial.
+```csharp
+// Tight: cannot be tested without a real SMTP server, cannot switch provider
+public class TightNotificationService
+{
+    private readonly SmtpClient _smtp = new("smtp.example.com");
+    public void Notify(string to) => _smtp.Send("noreply@x.com", to, "Hi", "Welcome");
+}
+
+// Loose: depends on an abstraction supplied from outside
+public interface IEmailClient { Task SendAsync(string to, string subject, string body); }
+
+public class NotificationService(IEmailClient email)
+{
+    public Task NotifyAsync(string to) => email.SendAsync(to, "Hi", "Welcome");
+}
+
+public class FakeEmailClient : IEmailClient
+{
+    public List<string> Sent { get; } = new();
+    public Task SendAsync(string to, string subject, string body) { Sent.Add(to); return Task.CompletedTask; }
+}
+
+[Fact]
+public async Task Notify_sends_to_the_given_address()
+{
+    var fake = new FakeEmailClient();
+    await new NotificationService(fake).NotifyAsync("bob@x.com");
+    Assert.Equal(["bob@x.com"], fake.Sent);
+}
+```
+A vertical slice keeps everything for one feature in one place:
+```text
+Features/
+  Orders/
+    CreateOrder.cs      <- request, response, validation, endpoint and handler
+    GetOrder.cs
+  Customers/
+    RegisterCustomer.cs
+```
+```csharp
+// Features/Orders/CreateOrder.cs
+public static class CreateOrder
+{
+    public record Request(int CustomerId, decimal Amount);
+    public record Response(int OrderId);
+
+    public static void Map(IEndpointRouteBuilder app) => app.MapPost("/orders", Handle);
+
+    private static async Task<IResult> Handle(Request req, AppDb db)
+    {
+        if (req.Amount <= 0) return Results.BadRequest("Amount must be positive");
+        var order = new Order { CustomerId = req.CustomerId, Amount = req.Amount, OrderDate = DateTime.UtcNow };
+        db.Orders.Add(order);
+        await db.SaveChangesAsync();
+        return Results.Created($"/orders/{order.OrderId}", new Response(order.OrderId));
+    }
+}
+
+// Program.cs
+CreateOrder.Map(app);
+```
+**Why it matters:** To add or delete the feature you touch one file, instead of one file in each of Controllers, Services, Repositories and Models.
+
+### Practice
+1. Rewrite `if (o is Card) { var c = (Card)o; ... }` in one line using a pattern.
+   **Answer:** `if (o is Card c) { ... }`. The type test and cast happen together, and `c` is only usable where the test is true.
+2. A single instance of your app must run per machine. Which primitive, and what is the key detail?
+   **Answer:** A named `Mutex`, for example `new Mutex(true, "Global\\MyApp", out bool createdNew)`. If `createdNew` is false another instance owns it. `lock` cannot work here because it only covers one process.
+3. Which status code should the API return on a `DbUpdateConcurrencyException`, and what should the client do?
+   **Answer:** 409 Conflict (or 412 Precondition Failed when using ETags). The client should reload the latest data and ask the user to retry.
+<!-- examples:end -->

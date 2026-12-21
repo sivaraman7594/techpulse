@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Set 3 - Testing, Security, DevOps, Advanced Architecture, and Observability.
+<!-- part: Real-Time Scenarios & Challenges -->
+# Scenario Set 3 — Testing, Security, SignalR, Docker, Azure Integration & Observability
 > From your notes · .net core scenarios · updated 18 Mar 2026
 
 <!-- visual:start -->
@@ -303,7 +303,7 @@ app.Use(async (context, next) =>
 
 **Code:**
 ```dockerfile
-# Build Stage
+# Scenario Set 3 — Testing, Security, SignalR, Docker, Azure Integration & Observability
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src
 COPY ["MyApi.csproj", "./"]
@@ -311,7 +311,7 @@ RUN dotnet restore "MyApi.csproj"
 COPY . .
 RUN dotnet publish "MyApi.csproj" -c Release -o /app/publish
 
-# Runtime Stage
+# Scenario Set 3 — Testing, Security, SignalR, Docker, Azure Integration & Observability
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 WORKDIR /app
 EXPOSE 80
@@ -599,3 +599,362 @@ builder.Services.AddRateLimiter(options =>
 ```
 
 This completes the list of 80 scenario-based questions covering the full stack of modern .NET Core development, Web API, and Azure services.
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples go deeper on the testing, security and DevOps scenarios: a hand-written fake HttpMessageHandler, controller tests for failure paths, a CIDR-based IP safelist, per-environment CORS with security headers, SignalR groups end to end, and a hardened Dockerfile with a CI workflow.
+
+### Example 1 — Testing an HttpClient service with a fake handler (Scenario 58)
+**Problem:** the note's mock returns `{'id':1}`, which is not valid JSON, and needs `Moq.Protected`. A tiny fake handler is simpler and lets you assert on the request that was sent.
+```csharp
+using System.Net;
+using System.Net.Http.Json;
+using Xunit;
+
+public record Product(int Id, string Name);
+
+public class CatalogClient(HttpClient http)
+{
+    public async Task<Product?> GetProductAsync(int id, CancellationToken ct = default)
+    {
+        var response = await http.GetAsync($"products/{id}", ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<Product>(ct);
+    }
+}
+
+public class FakeHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+{
+    public List<HttpRequestMessage> Requests { get; } = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        Requests.Add(request);
+        return Task.FromResult(responder(request));
+    }
+}
+
+public class CatalogClientTests
+{
+    private static CatalogClient Create(FakeHttpMessageHandler handler) =>
+        new(new HttpClient(handler) { BaseAddress = new Uri("https://catalog.test/") });
+
+    [Fact]
+    public async Task Returns_product_on_200()
+    {
+        var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new Product(1, "Keyboard"))
+        });
+
+        var product = await Create(handler).GetProductAsync(1);
+
+        Assert.Equal("Keyboard", product!.Name);
+        Assert.Equal("https://catalog.test/products/1", handler.Requests.Single().RequestUri!.ToString());
+    }
+
+    [Fact]
+    public async Task Returns_null_on_404()
+    {
+        var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        Assert.Null(await Create(handler).GetProductAsync(99));
+    }
+
+    [Fact]
+    public async Task Throws_on_500()
+    {
+        var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        await Assert.ThrowsAsync<HttpRequestException>(() => Create(handler).GetProductAsync(1));
+    }
+}
+```
+```text
+Passed Returns_product_on_200
+Passed Returns_null_on_404
+Passed Throws_on_500
+Total tests: 3. Passed: 3.
+```
+**Why it matters:** you test the happy path and both failure paths with no network, and you can also check the exact URL and headers your code sends.
+
+### Example 2 — Controller tests for the not-found path, with Moq Verify (Scenario 56)
+**Problem:** the note tests only the success case. Real bugs usually live in the other branches.
+```csharp
+using Microsoft.AspNetCore.Mvc;
+using Moq;
+using Xunit;
+
+public class Product { public int Id { get; set; } public string Name { get; set; } = ""; }
+
+public interface IProductService
+{
+    Task<Product?> GetByIdAsync(int id);
+}
+
+[ApiController, Route("api/[controller]")]
+public class ProductsController(IProductService service) : ControllerBase
+{
+    [HttpGet("{id:int}")]
+    public async Task<ActionResult<Product>> Get(int id)
+    {
+        var product = await service.GetByIdAsync(id);
+        return product is null ? NotFound() : Ok(product);
+    }
+}
+
+public class ProductsControllerTests
+{
+    [Fact]
+    public async Task Get_returns_404_when_product_is_missing()
+    {
+        var mock = new Mock<IProductService>();
+        mock.Setup(s => s.GetByIdAsync(99)).ReturnsAsync((Product?)null);
+        var controller = new ProductsController(mock.Object);
+
+        var result = await controller.Get(99);
+
+        Assert.IsType<NotFoundResult>(result.Result);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Get_returns_200_and_calls_service_once(int id)
+    {
+        var mock = new Mock<IProductService>();
+        mock.Setup(s => s.GetByIdAsync(id)).ReturnsAsync(new Product { Id = id, Name = "Test" });
+        var controller = new ProductsController(mock.Object);
+
+        var result = await controller.Get(id);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Equal(id, ((Product)ok.Value!).Id);
+        mock.Verify(s => s.GetByIdAsync(id), Times.Once);
+    }
+}
+```
+```text
+Passed Get_returns_404_when_product_is_missing
+Passed Get_returns_200_and_calls_service_once(id: 1)
+Passed Get_returns_200_and_calls_service_once(id: 2)
+```
+**Why it matters:** with `ActionResult<T>` the result is in `result.Result`, and `Verify` proves the controller talked to the service exactly as expected.
+
+### Example 3 — IP safelist with CIDR ranges and configuration (Scenario 59)
+**Problem:** the note hard-codes two addresses and compares strings. Offices have ranges, and IPv6 sockets report IPv4 clients as `::ffff:a.b.c.d`, so a string comparison fails. .NET 8 has `System.Net.IPNetwork` for range checks.
+```json
+{
+  "IpSafeList": {
+    "AllowedNetworks": [ "127.0.0.1/32", "::1/128", "203.0.113.0/24" ]
+  }
+}
+```
+```csharp
+using System.Net;
+using Microsoft.Extensions.Options;
+
+public class IpSafeListOptions
+{
+    public string[] AllowedNetworks { get; set; } = [];
+}
+
+public class IpSafeListMiddleware(
+    RequestDelegate next, IOptions<IpSafeListOptions> options, ILogger<IpSafeListMiddleware> logger)
+{
+    private readonly IPNetwork[] _networks =
+        options.Value.AllowedNetworks.Select(s => IPNetwork.Parse(s)).ToArray();
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        var ip = context.Connection.RemoteIpAddress;
+        if (ip is not null && ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+
+        if (ip is null || !_networks.Any(n => n.Contains(ip)))
+        {
+            logger.LogWarning("Blocked request from {Ip}", ip);
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+        await next(context);
+    }
+}
+
+// Program.cs
+builder.Services.Configure<IpSafeListOptions>(builder.Configuration.GetSection("IpSafeList"));
+app.UseForwardedHeaders();                       // so RemoteIpAddress is the real client behind a proxy
+app.UseMiddleware<IpSafeListMiddleware>();
+```
+```text
+Client 203.0.113.25   -> 200 OK
+Client 198.51.100.7   -> 403 Forbidden   (log: Blocked request from 198.51.100.7)
+```
+> [!WARNING]
+> Behind a load balancer `RemoteIpAddress` is the proxy unless forwarded headers are configured, and an unconfigured `UseForwardedHeaders` lets clients fake `X-Forwarded-For`. Restrict trusted proxies, or enforce the safelist at the gateway (Front Door, App Service access restrictions) as well.
+
+**Why it matters:** the allowed list lives in configuration, so changing an office network does not need a code change.
+
+### Example 4 — CORS per environment plus security headers (Scenarios 60 and 62)
+**Problem:** the note calls `app.Environment` before `builder.Build()`, when `app` does not exist yet (use `builder.Environment`). It also uses `Headers.Add`, which throws if a header is already set. Use the indexer or `OnStarting`.
+```csharp
+builder.Services.AddCors(options =>
+{
+    if (builder.Environment.IsDevelopment())
+    {
+        options.AddPolicy("Frontend", p => p
+            .WithOrigins("http://localhost:3000", "http://localhost:4200")
+            .AllowAnyHeader()
+            .AllowAnyMethod());
+    }
+    else
+    {
+        // appsettings.Production.json: { "Cors": { "Origins": [ "https://myapp.com" ] } }
+        var origins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [];
+        options.AddPolicy("Frontend", p => p
+            .WithOrigins(origins)
+            .WithMethods("GET", "POST", "PUT", "DELETE")
+            .WithHeaders("Authorization", "Content-Type"));
+    }
+});
+
+var app = builder.Build();
+
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        var headers = context.Response.Headers;
+        headers["X-Content-Type-Options"] = "nosniff";
+        headers["X-Frame-Options"] = "DENY";
+        headers["Referrer-Policy"] = "no-referrer";
+        return Task.CompletedTask;
+    });
+    await next();
+});
+
+app.UseRouting();
+app.UseCors("Frontend");
+```
+Preflight request from the production site:
+```text
+OPTIONS /api/products
+Origin: https://myapp.com
+Access-Control-Request-Method: POST
+
+204 No Content
+Access-Control-Allow-Origin: https://myapp.com
+Access-Control-Allow-Methods: GET,POST,PUT,DELETE
+Access-Control-Allow-Headers: Authorization,Content-Type
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+```
+**Why it matters:** the same policy name works in every environment, production allows only the listed origins, and an origin that is not listed gets no CORS headers, so the browser blocks the call.
+
+### Example 5 — SignalR groups from the server and a TypeScript client (Scenario 64)
+**Problem:** only the people in "ProjectA-Team" should see a build notification. In the note `SendToGroup` sits on the hub, but code outside the hub should use `IHubContext`.
+```csharp
+using Microsoft.AspNetCore.SignalR;
+
+public class NotificationHub : Hub
+{
+    public Task JoinGroup(string groupName) =>
+        Groups.AddToGroupAsync(Context.ConnectionId, groupName);
+
+    public Task LeaveGroup(string groupName) =>
+        Groups.RemoveFromGroupAsync(Context.ConnectionId, groupName);
+}
+
+public record NotifyDto(string Message);
+
+// Program.cs
+builder.Services.AddSignalR();
+app.MapHub<NotificationHub>("/hubs/notifications");
+
+app.MapPost("/projects/{group}/notify", async (string group, NotifyDto dto, IHubContext<NotificationHub> hub) =>
+{
+    await hub.Clients.Group(group).SendAsync("ReceiveMessage", dto.Message);
+    return Results.Accepted();
+});
+```
+```ts
+import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
+
+const group = "ProjectA-Team";
+const connection = new HubConnectionBuilder()
+  .withUrl("/hubs/notifications")
+  .withAutomaticReconnect()
+  .configureLogging(LogLevel.Information)
+  .build();
+
+connection.on("ReceiveMessage", (message: string) => console.log("Notification:", message));
+
+// Group membership is lost when the connection drops, so join again after a reconnect
+connection.onreconnected(() => connection.invoke("JoinGroup", group));
+
+await connection.start();
+await connection.invoke("JoinGroup", group);
+```
+```text
+Client A joined ProjectA-Team, Client B joined ProjectB-Team
+POST /projects/ProjectA-Team/notify {"message":"Build finished"} -> 202 Accepted
+Client A console: Notification: Build finished
+Client B console: (nothing)
+```
+**Why it matters:** groups are kept in memory per connection, not per user, so rejoin after a reconnect. With several servers you also need a backplane such as Azure SignalR Service.
+
+### Example 6 — A hardened Dockerfile and a CI workflow (Scenario 66)
+**Problem:** the note's image runs as root and exposes port 80. Since .NET 8 the images listen on port 8080 and include a non-root user.
+```dockerfile
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+COPY MyApi.csproj ./
+RUN dotnet restore                       # cached until the csproj changes
+COPY . .
+RUN dotnet publish MyApi.csproj -c Release -o /app/publish --no-restore
+
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
+WORKDIR /app
+COPY --from=build /app/publish .
+USER $APP_UID                            # non-root user provided by the base image
+EXPOSE 8080
+ENTRYPOINT ["dotnet", "MyApi.dll"]
+```
+```bash
+docker build -t myapi:1.0 .
+docker run --rm -p 8080:8080 myapi:1.0
+```
+```text
+info: Microsoft.Hosting.Lifetime[14]
+      Now listening on: http://[::]:8080
+```
+GitHub Actions workflow that builds, tests and builds the image on every push:
+```yaml
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet restore
+      - run: dotnet build --no-restore -c Release
+      - run: dotnet test --no-build -c Release --verbosity normal
+      - run: docker build -t myapi:${{ github.sha }} .
+```
+**Why it matters:** copying the `.csproj` and restoring first makes rebuilds fast, and a non-root container limits the damage if the app is compromised.
+
+### Practice
+1. In a Moq test, how do you assert that `Delete` was never called on the service?
+   **Answer:** `mock.Verify(s => s.Delete(It.IsAny<int>()), Times.Never);`
+2. Why must `UseForwardedHeaders()` run before the IP safelist middleware?
+   **Answer:** Behind a proxy, `RemoteIpAddress` is the proxy's address until the forwarded-headers middleware replaces it with the client address from `X-Forwarded-For`. Without it, every request looks like it comes from the proxy.
+3. Write a policy "AdminOrHR" test expectation: which status does a signed-in user with role "User" and no Department claim get on `[Authorize(Policy = "AdminOrHR")]`?
+   **Answer:** 403 Forbidden. The user is authenticated but fails the policy (401 is only for missing or invalid credentials).
+<!-- examples:end -->

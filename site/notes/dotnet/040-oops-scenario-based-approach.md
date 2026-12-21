@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# OOPS scenario-based approach
+<!-- part: .NET Fundamentals, OOP & SOLID -->
+# OOP Pillars Scenario — Smart Home Automation Hub Case Study
 > From your notes · OOPS · updated 5 Mar 2026
 
 <!-- visual:start -->
@@ -342,3 +342,147 @@ Use Overriding to implement **The Strategy Pattern** implicitly.
 3.  Implement `ISchedulable` (Interface) for the light-like behavior.
 
 This demonstrates **Multiple Inheritance of behavior** (via Interfaces) which C# allows, solving the Diamond Problem.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note shows the Smart Home Hub and explains overloading and overriding in words. These examples add the traps that interviewers like: overload resolution by static type, `override` versus `new`, the SmartSpeaker answer in code, and discovering capabilities at runtime.
+
+### Example 1 — Overloading is chosen at compile time, overriding at run time
+The note says "the compiler decides which overload". This example shows what that means when the variable type differs from the object type.
+```csharp
+public class Logger
+{
+    public void Describe(SmartDevice device) => Console.WriteLine("overload: SmartDevice");
+    public void Describe(SmartLight light)   => Console.WriteLine("overload: SmartLight");
+}
+
+SmartDevice device = new SmartLight { Name = "Hall" };
+var logger = new Logger();
+
+logger.Describe(device);            // chosen by the declared type SmartDevice
+logger.Describe((SmartLight)device);// chosen by the declared type SmartLight
+logger.Describe((dynamic)device);   // dynamic: chosen at run time by the real type
+
+device.TurnOn();                    // override: always the real type
+```
+```text
+overload: SmartDevice
+overload: SmartLight
+overload: SmartLight
+Hall: Light is now Bright White.
+```
+**Why it matters:** overloads look at the variable's type, overrides look at the object's type. Mixing the two up is the most common wrong answer.
+
+### Example 2 — `override` versus `new` (method hiding)
+If a child uses `new` instead of `override`, polymorphism silently stops working through the base type.
+```csharp
+public class SmartDevice
+{
+    public virtual void Alert() => Console.WriteLine("Beep!");
+    public void Status() => Console.WriteLine("Device status");
+}
+
+public class SmartLight : SmartDevice
+{
+    public override void Alert() => Console.WriteLine("Flashing red");  // real override
+    public new void Status() => Console.WriteLine("Light status");       // hides, not overrides
+}
+
+SmartDevice d = new SmartLight();
+d.Alert();     // virtual, runtime type decides
+d.Status();    // not virtual, declared type decides
+
+SmartLight l = new SmartLight();
+l.Status();
+```
+```text
+Flashing red
+Device status
+Light status
+```
+> [!WARNING]
+> Without the `new` keyword the compiler gives warning CS0108. Do not ignore it, it usually means you forgot `virtual` on the base method.
+
+### Example 3 — The SmartSpeaker answer in code
+The note's final question (voice controlled and schedulable) is answered in words only. Here is the class, plus the hub using both capabilities.
+```csharp
+public class SmartSpeaker : SmartDevice, IVoiceControllable, ISchedulable
+{
+    public override void TurnOn() => Console.WriteLine($"{Name}: speaker ready");
+
+    public void HandleVoiceCommand(string command) =>
+        Console.WriteLine($"{Name} heard: {command}");
+
+    public void SetSchedule(DateTime startTime, DateTime endTime) =>
+        Console.WriteLine($"{Name} quiet hours {startTime:HH:mm}-{endTime:HH:mm}");
+}
+
+var speaker = new SmartSpeaker { Id = 3, Name = "Kitchen Speaker" };
+speaker.TurnOn();
+
+IVoiceControllable voice = speaker;           // same object, seen as a capability
+voice.HandleVoiceCommand("play jazz");
+
+ISchedulable schedule = speaker;              // another capability
+schedule.SetSchedule(new DateTime(2026, 1, 1, 22, 0, 0), new DateTime(2026, 1, 2, 7, 0, 0));
+```
+```text
+Kitchen Speaker: speaker ready
+Kitchen Speaker heard: play jazz
+Kitchen Speaker quiet hours 22:00-07:00
+```
+**Why it matters:** one base class gives identity, each interface adds a capability, and no diamond appears.
+
+### Example 4 — Finding capabilities across a list with OfType
+Instead of `if (device is ISchedulable)` inside every method, the hub can ask the list for only the devices that support a capability.
+```csharp
+List<SmartDevice> devices =
+[
+    new SmartLight { Id = 1, Name = "Living Room" },
+    new SecurityCamera { Id = 2, Name = "Front Door" },
+    new SmartSpeaker { Id = 3, Name = "Kitchen Speaker" }
+];
+
+var night = (Start: new DateTime(2026, 1, 1, 22, 0, 0), End: new DateTime(2026, 1, 2, 6, 0, 0));
+
+// Only SmartLight and SmartSpeaker implement ISchedulable
+foreach (var item in devices.OfType<ISchedulable>())
+    item.SetSchedule(night.Start, night.End);
+
+// Voice broadcast: only SecurityCamera and SmartSpeaker
+foreach (var item in devices.OfType<IVoiceControllable>())
+    item.HandleVoiceCommand("good night");
+```
+**Why it matters:** adding a new device type to the list needs no change in the hub, because it only depends on the capability interfaces.
+
+### Example 5 — Overloads that look alike
+The summary table warns about overloads that are "too similar". This shows which one the compiler picks.
+```csharp
+static void Show(int value)    => Console.WriteLine("int");
+static void Show(double value) => Console.WriteLine("double");
+static void Show(object value) => Console.WriteLine("object");
+
+Show(5);        // exact match
+Show(5.0f);     // float converts implicitly to double, no conversion to int
+Show('a');      // char converts implicitly to int and to double, int is the better conversion
+Show("text");   // only object fits
+Show(5m);       // decimal does not convert implicitly to double, so object (boxing)
+```
+```text
+int
+double
+int
+object
+object
+```
+**Why it matters:** the last line surprises many people. Keep overloads clearly different, or give them different names.
+
+### Practice
+1. You add a method `public virtual void Alert()` to `SmartDevice`, and `SecurityCamera` declares `public void Alert()` without any keyword. What happens?
+   **Answer:** it compiles with warning CS0108 and the camera method hides the base one (same as `new`). Calls through a `SmartDevice` variable will run the base `Alert`. Fix it with `override`.
+2. Can an abstract class have a constructor?
+   **Answer:** yes. It runs when a child is created, so `SmartDevice(int id, string name)` can set shared state, and children call it with `: base(id, name)`.
+3. How do you stop other developers from inheriting from `SmartLight`?
+   **Answer:** declare it `public sealed class SmartLight : SmartDevice, ISchedulable`.
+<!-- examples:end -->

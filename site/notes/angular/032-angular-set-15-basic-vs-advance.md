@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Set 15 - Basic vs advance
+<!-- part: Modern Angular, State & Architecture -->
+# Angular Interview Set 15 — Basic vs Advanced Forms, Directives & RxJS
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->

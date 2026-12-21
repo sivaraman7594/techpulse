@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# real-time scenario examples for these JWT Authentication
+<!-- part: Real-Time Scenarios -->
+# JWT Authentication Scenarios — Token Refresh, Storage & Permission Routing
 > From your notes · Angular · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -202,3 +202,227 @@ decodeToken(token: string): any {
 // Usage
 const userRole = this.decodeToken(this.token).role;
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains JWT scenarios in words and shows old class-based snippets. These examples give a complete modern version (Angular 17+, functional interceptors and guards, signals) plus the ASP.NET Core side of the HttpOnly refresh cookie.
+
+### Example 1 — An AuthService that survives F5 and decodes the token safely
+Memory is cleared on refresh, so the service restores the token from storage when it is created. The note's `atob(payload)` fails on some tokens because JWTs use base64url and may contain non-ASCII characters. This decoder handles both.
+```ts
+// jwt.util.ts
+export function decodeJwt<T = Record<string, unknown>>(token: string): T | null {
+  try {
+    const part = token.split('.')[1];
+    // base64url -> base64, then restore the padding
+    const base64 = part.replace(/-/g, '+').replace(/_/g, '/')
+      .padEnd(Math.ceil(part.length / 4) * 4, '=');
+    const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes)) as T;   // UTF-8 safe
+  } catch {
+    return null;
+  }
+}
+
+// auth.service.ts
+import { HttpClient } from '@angular/common/http';
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { Router } from '@angular/router';
+import { Observable, map, tap } from 'rxjs';
+
+interface Claims { sub: string; exp: number; [key: string]: unknown }
+const ROLE_URI = 'http://schemas.microsoft.com/ws/2008/06/identity/claims/role';
+
+@Injectable({ providedIn: 'root' })
+export class AuthService {
+  private readonly http = inject(HttpClient);
+  private readonly router = inject(Router);
+
+  // Restored from storage when the app boots, so F5 does not log the user out
+  private readonly _token = signal<string | null>(sessionStorage.getItem('access_token'));
+  readonly accessToken = this._token.asReadonly();
+
+  readonly claims = computed(() => {
+    const t = this._token();
+    return t ? decodeJwt<Claims>(t) : null;
+  });
+
+  readonly roles = computed<string[]>(() => {
+    const raw = this.claims()?.['role'] ?? this.claims()?.[ROLE_URI];
+    return Array.isArray(raw) ? raw : raw ? [String(raw)] : [];
+  });
+
+  isLoggedIn(): boolean {
+    const c = this.claims();
+    return !!c && c.exp * 1000 > Date.now();     // UX check only; the API validates the signature
+  }
+
+  setToken(token: string | null) {
+    token ? sessionStorage.setItem('access_token', token) : sessionStorage.removeItem('access_token');
+    this._token.set(token);
+  }
+
+  refresh(): Observable<string> {
+    return this.http
+      .post<{ accessToken: string }>('/api/auth/refresh', {}, { withCredentials: true })
+      .pipe(map(r => r.accessToken), tap(t => this.setToken(t)));
+  }
+
+  logout() {
+    this.setToken(null);
+    this.router.navigate(['/login']);
+  }
+}
+```
+```text
+Press F5 on /orders -> constructor reads sessionStorage -> isLoggedIn() is true -> user stays on /orders
+```
+> [!TIP]
+> ASP.NET Core writes `ClaimTypes.Role` into the token under the long URI key shown above unless you map it to `role`. That is why the service checks both.
+
+### Example 2 — One refresh for five parallel 401s, with a functional interceptor
+A dashboard fires five requests with an expired token. This interceptor shares one in-flight refresh. If the refresh fails, every waiting request fails and the user is logged out once.
+```ts
+// auth.interceptor.ts
+import { HttpErrorResponse, HttpInterceptorFn, HttpRequest } from '@angular/common/http';
+import { inject } from '@angular/core';
+import { Observable, catchError, finalize, shareReplay, switchMap, throwError } from 'rxjs';
+
+let refresh$: Observable<string> | null = null;   // the single in-flight refresh
+
+const withToken = (req: HttpRequest<unknown>, token: string | null) =>
+  token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
+
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  const auth = inject(AuthService);
+
+  return next(withToken(req, auth.accessToken())).pipe(
+    catchError((err: unknown) => {
+      const is401 = err instanceof HttpErrorResponse && err.status === 401;
+      if (!is401 || req.url.includes('/auth/refresh')) {
+        return throwError(() => err);
+      }
+
+      // The first 401 starts the refresh; the others reuse the same observable
+      refresh$ ??= auth.refresh().pipe(
+        catchError(e => { auth.logout(); return throwError(() => e); }),
+        finalize(() => (refresh$ = null)),
+        shareReplay(1)
+      );
+
+      return refresh$.pipe(switchMap(token => next(withToken(req, token))));
+    })
+  );
+};
+
+// app.config.ts
+export const appConfig: ApplicationConfig = {
+  providers: [provideRouter(routes), provideHttpClient(withInterceptors([authInterceptor]))]
+};
+```
+```text
+GET /api/widgets/1  -> 401
+GET /api/widgets/2  -> 401
+GET /api/widgets/3  -> 401
+GET /api/widgets/4  -> 401
+GET /api/widgets/5  -> 401
+POST /api/auth/refresh -> 200   (only once)
+GET /api/widgets/1..5 retried with the new token -> 200
+```
+**Why it matters:** Sharing the refresh observable is a simpler version of the note's `isRefreshing` flag plus `BehaviorSubject`. It also removes the risk of waiting requests hanging forever when the refresh fails.
+
+### Example 3 — A role guard that returns a UrlTree, plus a template check
+Instead of a class with `CanActivate`, use a guard factory. It redirects cleanly and sends users who are not logged in to the login page with the URL they wanted.
+```ts
+// role.guard.ts
+import { inject } from '@angular/core';
+import { CanActivateFn, Router } from '@angular/router';
+
+export const roleGuard = (...allowed: string[]): CanActivateFn => (_route, state) => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+
+  if (!auth.isLoggedIn()) {
+    return router.createUrlTree(['/login'], { queryParams: { returnUrl: state.url } });
+  }
+  return allowed.some(r => auth.roles().includes(r))
+    ? true
+    : router.createUrlTree(['/dashboard']);          // logged in, but not allowed
+};
+
+// app.routes.ts
+export const routes: Routes = [
+  { path: 'dashboard', component: DashboardComponent, canActivate: [roleGuard('Manager', 'Admin')] },
+  { path: 'admin/settings', component: SettingsComponent, canActivate: [roleGuard('Admin')] },
+  { path: 'login', component: LoginComponent },
+];
+```
+```html
+<!-- dashboard.component.html (Angular 17 control flow) -->
+@if (auth.roles().includes('Admin')) {
+  <button (click)="deleteDatabase()">Delete Database</button>
+}
+```
+```text
+Manager opens /admin/settings -> redirected to /dashboard
+Anonymous user opens /admin/settings -> redirected to /login?returnUrl=%2Fadmin%2Fsettings
+```
+> [!IMPORTANT]
+> Roles decoded in the browser are only for navigation and display. A user can edit them in DevTools, so the API must authorise every call with `[Authorize(Roles = "Admin")]` or a policy.
+
+### Example 4 — The server side of an HttpOnly refresh cookie (ASP.NET Core 8)
+The safest option in the note is to keep the refresh token out of JavaScript. The server sets it as a cookie, and Angular only holds the short-lived access token. `ITokenService` stands for your own code that validates and rotates stored refresh tokens.
+```csharp
+public record TokenPair(string AccessToken, string RefreshToken);
+
+public interface ITokenService
+{
+    Task<TokenPair?> RotateAsync(string refreshToken);   // returns null if unknown, expired or revoked
+}
+
+app.MapPost("/api/auth/refresh", async (HttpContext ctx, ITokenService tokens) =>
+{
+    if (!ctx.Request.Cookies.TryGetValue("refresh_token", out var current))
+        return Results.Unauthorized();
+
+    var pair = await tokens.RotateAsync(current);          // old token is invalidated here
+    if (pair is null)
+        return Results.Unauthorized();
+
+    ctx.Response.Cookies.Append("refresh_token", pair.RefreshToken, new CookieOptions
+    {
+        HttpOnly = true,                                   // JavaScript cannot read it (XSS)
+        Secure = true,
+        SameSite = SameSiteMode.Strict,                    // not sent from other sites (CSRF)
+        Path = "/api/auth",                                // only sent to auth endpoints
+        Expires = DateTimeOffset.UtcNow.AddDays(7)
+    });
+
+    return Results.Ok(new { accessToken = pair.AccessToken });
+});
+```
+```text
+POST /api/auth/refresh
+Cookie: refresh_token=<opaque value>
+
+200 OK
+Set-Cookie: refresh_token=<new value>; path=/api/auth; secure; samesite=strict; httponly
+{ "accessToken": "eyJhbGciOi..." }
+```
+**Why it matters:** This matches `refresh()` in Example 1, which uses `withCredentials: true` so the browser sends the cookie. An XSS attack can still use the app, but it cannot steal the long-lived refresh token.
+
+### Practice
+1. After a successful refresh, the user can still see the old access token in `sessionStorage`. Which line in Example 1 prevents that?
+   **Answer:** `tap(t => this.setToken(t))` inside `refresh()`. It updates both storage and the signal, so the interceptor uses the new token.
+2. Write a guard that allows navigation only if the token expires in more than one minute.
+   **Answer:**
+   ```ts
+   export const freshTokenGuard: CanActivateFn = () => {
+     const exp = inject(AuthService).claims()?.exp ?? 0;
+     return exp * 1000 - Date.now() > 60_000 || inject(Router).createUrlTree(['/login']);
+   };
+   ```
+3. Why does the interceptor skip URLs containing `/auth/refresh`?
+   **Answer:** If the refresh call itself returns 401, handling it would start another refresh and loop forever. It must fail straight away and log the user out.
+<!-- examples:end -->

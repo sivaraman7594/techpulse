@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Webapi fifth set
+<!-- part: Interview Q&A — Web API Series -->
+# Web API Production Topics Set 5 — HybridCache, Output Caching, SSE & Passkeys
 > From your notes · WebApi · updated 23 Jan 2026
 
 <!-- visual:start -->
@@ -292,3 +292,225 @@ Quick pattern:
 If you want a **complete GitHub repo example** combining most of these (Clean Arch + Minimal APIs + JWT + HybridCache + Docker + Tests), or want to dive deep into one specific topic (like gRPC, SignalR real-time, or Blazor integration), just name it.
 
 What would you like next?
+
+<!-- examples:start -->
+## More examples & practice
+
+The note names the newest Web API features. These examples show them in use: the native OpenAPI document with JWT and endpoint metadata, HybridCache with tags and a factory, output-cache invalidation done correctly, and Server-Sent Events with a browser client.
+
+### Example 1 — Native OpenAPI with a JWT scheme and endpoint metadata (.NET 9)
+**Problem:** with Swashbuckle gone from the template, the OpenAPI document must be configured with the built-in package (`Microsoft.AspNetCore.OpenApi`). This version targets .NET 9; .NET 10 moved to a newer Microsoft.OpenApi model, so some type names differ there.
+```csharp
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.OpenApi;
+using Microsoft.OpenApi.Models;
+
+internal sealed class BearerSecuritySchemeTransformer(IAuthenticationSchemeProvider schemes)
+    : IOpenApiDocumentTransformer
+{
+    public async Task TransformAsync(OpenApiDocument document,
+        OpenApiDocumentTransformerContext context, CancellationToken ct)
+    {
+        var authSchemes = await schemes.GetAllSchemesAsync();
+        if (authSchemes.Any(s => s.Name == "Bearer"))      // only when JwtBearer is registered
+        {
+            document.Components ??= new OpenApiComponents();
+            document.Components.SecuritySchemes = new Dictionary<string, OpenApiSecurityScheme>
+            {
+                ["Bearer"] = new()
+                {
+                    Type = SecuritySchemeType.Http,
+                    Scheme = "bearer",
+                    In = ParameterLocation.Header,
+                    BearerFormat = "JWT"
+                }
+            };
+        }
+    }
+}
+
+// Program.cs
+builder.Services.AddOpenApi(o => o.AddDocumentTransformer<BearerSecuritySchemeTransformer>());
+
+var app = builder.Build();
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();                  // GET /openapi/v1.json
+}
+
+app.MapGet("/api/todos", async (bool? isComplete, TodoDb db) =>
+{
+    var query = db.Todos.AsNoTracking();
+    if (isComplete is { } flag) query = query.Where(t => t.IsComplete == flag);
+    return Results.Ok(await query.ToListAsync());
+})
+.WithName("GetTodos")
+.WithSummary("List todos")
+.WithDescription("Optionally filter by completion status.")
+.Produces<List<Todo>>(StatusCodes.Status200OK)
+.ProducesProblem(StatusCodes.Status500InternalServerError);
+```
+Part of `/openapi/v1.json`:
+```json
+{
+  "paths": {
+    "/api/todos": {
+      "get": {
+        "summary": "List todos",
+        "description": "Optionally filter by completion status.",
+        "operationId": "GetTodos",
+        "parameters": [
+          { "name": "isComplete", "in": "query", "schema": { "type": "boolean" } }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "Bearer": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
+    }
+  }
+}
+```
+**Why it matters:** the `bool? isComplete` parameter appears in the document by itself, so you no longer hand-build `OpenApiParameter` objects. `WithOpenApi(...)` is not needed for this and is on the way out in newer versions.
+
+### Example 2 — HybridCache: GetOrCreate, tags and removal
+**Problem:** the note shows the service but not invalidation. HybridCache supports tags, so one call clears every cached todo list after a write.
+```csharp
+using Microsoft.Extensions.Caching.Hybrid;
+
+builder.Services.AddHybridCache(options =>
+{
+    options.DefaultEntryOptions = new HybridCacheEntryOptions
+    {
+        Expiration = TimeSpan.FromMinutes(5),           // L2 / overall lifetime
+        LocalCacheExpiration = TimeSpan.FromSeconds(30) // L1 in-memory lifetime
+    };
+});
+// If an IDistributedCache (e.g. Redis) is registered, it is used automatically as L2.
+
+public class TodoService(HybridCache cache, TodoDb db)
+{
+    public ValueTask<List<TodoDto>> GetTodosAsync(bool? isComplete, CancellationToken ct = default) =>
+        cache.GetOrCreateAsync(
+            $"todos:{isComplete?.ToString() ?? "all"}",
+            async token =>
+            {
+                Console.WriteLine("Loading from database");
+                var query = db.Todos.AsNoTracking();
+                if (isComplete is { } flag) query = query.Where(t => t.IsComplete == flag);
+                return await query.Select(t => new TodoDto(t.Id, t.Name, t.IsComplete)).ToListAsync(token);
+            },
+            tags: ["todos"],
+            cancellationToken: ct);
+
+    public async Task AddAsync(string name, CancellationToken ct = default)
+    {
+        db.Todos.Add(new Todo { Name = name });
+        await db.SaveChangesAsync(ct);
+        await cache.RemoveByTagAsync("todos", ct);      // clears all todos:* entries
+    }
+}
+
+public record TodoDto(long Id, string Name, bool IsComplete);
+```
+```text
+GetTodosAsync(null)   -> "Loading from database"
+GetTodosAsync(null)   -> (served from cache, no log)
+10 parallel callers on a cold key -> "Loading from database" printed once (stampede protection)
+AddAsync("Buy milk")  -> cache entries tagged "todos" are removed
+GetTodosAsync(null)   -> "Loading from database"
+```
+**Why it matters:** many requests asking for the same missing key wait for a single database call. The result must be serializable, which is why the factory returns a DTO and not an EF entity.
+
+### Example 3 — Output cache invalidation with the real API
+**Problem:** the note calls `_outputCacheTagHelperService.RemoveByTagAsync`, which is not an ASP.NET Core type. Output caching is invalidated through `IOutputCacheStore.EvictByTagAsync`.
+```csharp
+builder.Services.AddOutputCache(options =>
+{
+    options.AddBasePolicy(b => b.Expire(TimeSpan.FromSeconds(30)));
+});
+
+var app = builder.Build();
+app.UseOutputCache();
+
+app.MapGet("/api/todos/summary", async (TodoDb db) =>
+{
+    Console.WriteLine("Computing summary");
+    return new
+    {
+        total = await db.Todos.CountAsync(),
+        done = await db.Todos.CountAsync(t => t.IsComplete)
+    };
+}).CacheOutput(p => p.Expire(TimeSpan.FromMinutes(10)).Tag("todos"));
+
+app.MapPost("/api/todos", async (Todo todo, TodoDb db, IOutputCacheStore store, CancellationToken ct) =>
+{
+    db.Todos.Add(todo);
+    await db.SaveChangesAsync(ct);
+    await store.EvictByTagAsync("todos", ct);     // summary is recomputed on the next GET
+    return Results.Created($"/api/todos/{todo.Id}", todo);
+});
+```
+```text
+GET  /api/todos/summary  -> Computing summary   {"total":3,"done":1}
+GET  /api/todos/summary  -> (cached)            {"total":3,"done":1}
+POST /api/todos          -> 201 Created
+GET  /api/todos/summary  -> Computing summary   {"total":4,"done":1}
+```
+> [!TIP]
+> Output caching stores the whole HTTP response, HybridCache stores objects. Use output caching for public GET endpoints, and HybridCache inside services for data that several endpoints share.
+
+**Why it matters:** without eviction you would serve a stale summary for ten minutes after every write.
+
+### Example 4 — Server-Sent Events with a browser client
+**Problem:** push live progress to a web page without SignalR. SSE is one-way (server to browser), works over plain HTTP and reconnects by itself.
+```csharp
+app.MapGet("/api/progress", async (HttpContext ctx, CancellationToken ct) =>
+{
+    ctx.Response.Headers.ContentType = "text/event-stream";
+    ctx.Response.Headers.CacheControl = "no-cache";
+
+    for (var percent = 0; percent <= 100 && !ct.IsCancellationRequested; percent += 20)
+    {
+        await ctx.Response.WriteAsync($"event: progress\ndata: {percent}\n\n", ct);
+        await ctx.Response.Body.FlushAsync(ct);
+        await Task.Delay(1000, ct);
+    }
+    await ctx.Response.WriteAsync("event: done\ndata: finished\n\n", ct);
+});
+```
+```ts
+const source = new EventSource("/api/progress");
+
+source.addEventListener("progress", (e: MessageEvent) => {
+  console.log(`Progress: ${e.data}%`);
+});
+
+source.addEventListener("done", () => {
+  console.log("Job finished");
+  source.close();            // without this the browser reconnects and starts the job again
+});
+```
+```text
+Progress: 0%
+Progress: 20%
+Progress: 40%
+Progress: 60%
+Progress: 80%
+Progress: 100%
+Job finished
+```
+> [!WARNING]
+> Always pass the `CancellationToken` and stop when it fires. It is triggered when the browser closes the page, otherwise the loop runs forever for a client that is gone.
+
+**Why it matters:** each message is a block of `field: value` lines ending with a blank line. That plain text format is why SSE needs no special library on the server.
+
+### Practice
+1. Why can the HybridCache factory not return an EF entity with navigation loops, and what do you return instead?
+   **Answer:** The value is serialized (JSON by default) for the distributed layer, and cycles or lazy proxies break that. Return a flat DTO or record, as in Example 2.
+2. Which tag-removal call clears HybridCache entries, and which one clears output-cache entries?
+   **Answer:** HybridCache: `await cache.RemoveByTagAsync("todos");`. Output cache: `await store.EvictByTagAsync("todos", ct);` through `IOutputCacheStore`.
+3. A client disconnects during an SSE stream. How does the endpoint notice?
+   **Answer:** The `CancellationToken` parameter (`HttpContext.RequestAborted`) is cancelled, so the loop condition `!ct.IsCancellationRequested` ends and `Task.Delay(..., ct)` throws `OperationCanceledException`.
+<!-- examples:end -->

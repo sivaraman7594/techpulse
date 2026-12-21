@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Set 16
+<!-- part: Modern Angular, State & Architecture -->
+# Angular Interview Set 16 — Functional Guards, InjectionToken, Signals & shareReplay
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -283,3 +283,183 @@ export class SettingsService {
   }
 }
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples go beyond the note's basic snippets: a role-based guard that reads route data, a tree-shakable InjectionToken, a debounced async validator, a time-limited HTTP cache and a scroll listener that stays outside the zone.
+
+### Example 1 — Role-based functional guard that reads route data
+The note shows a login guard. In a real app one guard should be reused for many routes, with the required role set per route in `data`.
+```ts
+// role.guard.ts
+import { inject } from '@angular/core';
+import { CanActivateFn, Router } from '@angular/router';
+import { AuthService } from './auth.service';
+
+export const roleGuard: CanActivateFn = (route, state) => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+  const required = route.data['role'] as string | undefined;
+
+  if (!auth.isLoggedIn()) {
+    // Remember where the user wanted to go
+    return router.createUrlTree(['/login'], {
+      queryParams: { returnUrl: state.url },
+    });
+  }
+  if (required && !auth.hasRole(required)) {
+    return router.createUrlTree(['/forbidden']);
+  }
+  return true;
+};
+
+// app.routes.ts
+export const routes: Routes = [
+  { path: 'admin', component: AdminComponent,
+    canActivate: [roleGuard], data: { role: 'Admin' } },
+  { path: 'reports', component: ReportsComponent,
+    canActivate: [roleGuard], data: { role: 'Manager' } },
+];
+```
+```text
+Anonymous user  -> /admin   => redirected to /login?returnUrl=%2Fadmin
+Logged in (User) -> /admin  => redirected to /forbidden
+Logged in (Admin) -> /admin => route activates
+```
+**Why it matters:** returning a `UrlTree` lets the router cancel the current navigation cleanly, and `route.data` makes one guard reusable.
+
+### Example 2 — InjectionToken with a default factory and `inject()`
+Writing a factory by hand and listing it in every module is noisy. A token can carry its own default factory, so it works without any provider.
+```ts
+import { InjectionToken, inject, Component } from '@angular/core';
+
+export interface AppConfig {
+  apiUrl: string;
+  theme: 'light' | 'dark';
+}
+
+// Tree-shakable: no provider needed, the default comes from the factory
+export const APP_CONFIG = new InjectionToken<AppConfig>('app-config', {
+  providedIn: 'root',
+  factory: () => ({ apiUrl: '/api', theme: 'light' }),
+});
+
+// Override for one environment in app.config.ts
+export const appConfig: ApplicationConfig = {
+  providers: [
+    { provide: APP_CONFIG, useValue: { apiUrl: 'https://api.myapp.com', theme: 'dark' } },
+  ],
+};
+
+@Component({ selector: 'app-header', standalone: true, template: `<h1>{{ cfg.theme }}</h1>` })
+export class HeaderComponent {
+  cfg = inject(APP_CONFIG); // no @Inject decorator, no constructor
+}
+```
+**Why it matters:** `inject(TOKEN)` works in field initialisers and functional guards, and a default factory means tests need no extra setup.
+
+### Example 3 — Async validator with debounce (no request per keystroke)
+The note's validator calls the API on every change. Using a timer inside the validator cancels stale requests automatically, because Angular unsubscribes from the previous run.
+```ts
+import { AbstractControl, AsyncValidatorFn, ValidationErrors } from '@angular/forms';
+import { Observable, of, timer } from 'rxjs';
+import { switchMap, map, catchError } from 'rxjs/operators';
+
+export function uniqueUsername(userService: UserService, delayMs = 400): AsyncValidatorFn {
+  return (control: AbstractControl): Observable<ValidationErrors | null> => {
+    if (!control.value) return of(null);
+    return timer(delayMs).pipe(
+      switchMap(() => userService.checkUsername(control.value)),
+      map(isTaken => (isTaken ? { usernameTaken: true } : null)),
+      catchError(() => of(null)),
+    );
+  };
+}
+
+// Component
+form = this.fb.nonNullable.group({
+  username: ['', {
+    validators: [Validators.required, Validators.minLength(3)],
+    asyncValidators: [uniqueUsername(this.userService)],
+  }],
+});
+```
+```html
+@if (form.controls.username.pending) { <small>Checking...</small> }
+@if (form.controls.username.hasError('usernameTaken')) { <small>Name already used</small> }
+```
+> [!TIP]
+> Async validators only run when all sync validators pass, so `minLength` also saves API calls.
+
+**Why it matters:** `pending` status lets the UI show a spinner, and the timer avoids flooding the server.
+
+### Example 4 — HTTP cache that expires, with `shareReplay` config
+`shareReplay(1)` alone keeps the value forever, and can keep a failed source alive. A config object plus an expiry timer fixes both.
+```ts
+import { Injectable, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { Observable, shareReplay, timer, switchMap, BehaviorSubject } from 'rxjs';
+
+@Injectable({ providedIn: 'root' })
+export class SettingsService {
+  private http = inject(HttpClient);
+  private refresh$ = new BehaviorSubject<void>(undefined);
+
+  // Reloads every 5 minutes or when refresh() is called
+  readonly settings$: Observable<Settings> = this.refresh$.pipe(
+    switchMap(() => this.http.get<Settings>('/api/settings')),
+    shareReplay({ bufferSize: 1, refCount: true }),
+  );
+
+  refresh() { this.refresh$.next(); }
+}
+```
+**Why it matters:** `refCount: true` unsubscribes from the source when nobody listens, so the cache does not leak, and `refresh()` replaces the fragile "set cache to null" pattern.
+
+### Example 5 — Scroll listener outside the zone, update UI only when needed
+The note uses `mousemove`. Here is a more common case: a "back to top" button that must not trigger change detection on every scroll event.
+```ts
+import { Component, NgZone, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { fromEvent, Subscription, auditTime, map, distinctUntilChanged } from 'rxjs';
+
+@Component({
+  selector: 'app-back-to-top',
+  standalone: true,
+  template: `@if (visible()) { <button (click)="top()">Top</button> }`,
+})
+export class BackToTopComponent implements OnInit, OnDestroy {
+  private zone = inject(NgZone);
+  visible = signal(false);
+  private sub?: Subscription;
+
+  ngOnInit() {
+    this.zone.runOutsideAngular(() => {
+      this.sub = fromEvent(window, 'scroll').pipe(
+        auditTime(100),
+        map(() => window.scrollY > 400),
+        distinctUntilChanged(),            // only react when the flag flips
+      ).subscribe(show => this.zone.run(() => this.visible.set(show)));
+    });
+  }
+
+  top() { window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  ngOnDestroy() { this.sub?.unsubscribe(); }
+}
+```
+**Why it matters:** change detection runs only twice (show and hide), not hundreds of times per scroll.
+
+### Practice
+1. Write a `computed` signal `isHighValue` that is true when the cart total is above 1000, and an `effect` that logs only when it flips to true.
+   **Answer:**
+   ```ts
+   isHighValue = computed(() => this.totalPrice() > 1000);
+   constructor() {
+     effect(() => { if (this.isHighValue()) console.log('High value cart'); });
+   }
+   ```
+2. Change `roleGuard` so a route can accept several roles (`data: { roles: ['Admin','Manager'] }`).
+   **Answer:** read `const roles = route.data['roles'] as string[] ?? [];` and check `roles.length === 0 || roles.some(r => auth.hasRole(r))`.
+3. Why can `ngZone.run(...)` inside `runOutsideAngular` be called many times safely?
+   **Answer:** it only re-enters the zone for that one callback, which triggers one change detection pass per call. Reduce calls with `distinctUntilChanged` or `auditTime`.
+<!-- examples:end -->

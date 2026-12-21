@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# ADO.net & EF Core
+<!-- part: Data Access — ADO.NET & EF Core -->
+# ADO.NET & EF Core — Foundations, ORM Concepts & Decision Matrix
 > From your notes · EF & ADO · updated 5 Mar 2026
 
 <!-- visual:start -->
@@ -305,3 +305,214 @@ public class HybridService
 4.  **The Solution:** Use EF Core for what it's good at (Modeling/CRUD) and drop down to ADO.NET (or Dapper) for bulk operations or complex reporting queries.
 
 This layered approach ensures you get developer velocity from EF Core and raw execution speed from ADO.NET.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note compares ADO.NET and EF Core in words and warns about bulk inserts, N+1 and reporting. These examples show each of those points in code, with the EF Core 8 features that make the hybrid approach easier.
+
+### Example 1 — Bulk insert: EF Core loop vs SqlBulkCopy
+The note says EF Core "kills performance" for 10,000 rows. Here is the slow way and the fast ADO.NET way, using the same `Trades` table.
+```csharp
+// SLOW: 10,000 tracked entities, many round trips for batches
+foreach (var t in trades) db.Trades.Add(t);
+await db.SaveChangesAsync();
+
+// FAST: SqlBulkCopy streams all rows in one operation
+using Microsoft.Data.SqlClient;
+using System.Data;
+
+public static async Task BulkInsertAsync(string cs, IEnumerable<Trade> trades)
+{
+    var table = new DataTable();
+    table.Columns.Add("Symbol", typeof(string));
+    table.Columns.Add("Quantity", typeof(int));
+    table.Columns.Add("Price", typeof(decimal));
+
+    foreach (var t in trades)
+        table.Rows.Add(t.Symbol, t.Quantity, t.Price);
+
+    using var bulk = new SqlBulkCopy(cs)
+    {
+        DestinationTableName = "dbo.Trades",
+        BatchSize = 5000
+    };
+    bulk.ColumnMappings.Add("Symbol", "Symbol");
+    bulk.ColumnMappings.Add("Quantity", "Quantity");
+    bulk.ColumnMappings.Add("Price", "Price");
+
+    await bulk.WriteToServerAsync(table);
+}
+
+public record Trade(string Symbol, int Quantity, decimal Price);
+```
+Typical timing for 100,000 rows on a local SQL Server (numbers will vary):
+```text
+EF Core AddRange + SaveChanges : ~8-15 seconds
+SqlBulkCopy                    : ~0.5-1 second
+```
+**Why it matters:** SqlBulkCopy uses the bulk-load protocol and skips change tracking, so it is the right tool for imports and trade feeds.
+
+> [!TIP]
+> Prefer the `Microsoft.Data.SqlClient` package. `System.Data.SqlClient`, used in the note, is in maintenance mode and does not get new features.
+
+### Example 2 — The hidden N+1 problem and three ways to fix it
+The note warns about "Hidden N+1" queries. Here a screen lists users with their order counts. Assume `User` has `List<Order> Orders` and `Order` has `Total`.
+```csharp
+// BAD: 1 query for users + 1 query PER user (lazy loading or a loop with queries)
+var users = await db.Users.ToListAsync();
+foreach (var u in users)
+{
+    var count = await db.Orders.CountAsync(o => o.UserId == u.Id);   // N extra queries
+    Console.WriteLine($"{u.FirstName}: {count}");
+}
+
+// FIX 1: Include loads the related rows in the same query
+var withOrders = await db.Users.AsNoTracking()
+    .Include(u => u.Orders)
+    .ToListAsync();
+
+// FIX 2 (best for read screens): project to a DTO, only the columns you need
+var rows = await db.Users.AsNoTracking()
+    .Select(u => new UserOrderCountDto(u.FirstName, u.Orders.Count, u.Orders.Sum(o => o.Total)))
+    .ToListAsync();
+
+// FIX 3: many collections at once? split the query to avoid a huge join
+var split = await db.Users.AsNoTracking()
+    .Include(u => u.Orders)
+    .AsSplitQuery()
+    .ToListAsync();
+
+public record UserOrderCountDto(string FirstName, int OrderCount, decimal TotalSpent);
+```
+Query count for 100 users:
+```text
+BAD    : 101 queries
+FIX 1  : 1 query (JOIN, but loads all order columns)
+FIX 2  : 1 query (GROUP-style SELECT of 3 columns)
+FIX 3  : 2 queries (users, then orders)
+```
+**Why it matters:** the number of database round trips, not the C# code, is usually what makes a page slow. Turn on `LogTo(Console.WriteLine)` while developing to count queries.
+
+### Example 3 — Replacing the manual DataReader with SqlQuery in EF Core 8
+The note's hybrid example opens the connection and maps each column by index. EF Core 8 can run raw SQL and map to any class, with parameters.
+```csharp
+public record UserReportDto(string Name, int OrderCount);
+
+public class ReportService(AppDbContext db)
+{
+    public Task<List<UserReportDto>> GetHeavyReportAsync(int minOrders)
+    {
+        // Interpolated values become real SQL parameters (safe from injection)
+        return db.Database.SqlQuery<UserReportDto>($"""
+                SELECT u.FirstName AS Name, COUNT(o.Id) AS OrderCount
+                FROM Users u
+                JOIN Orders o ON u.Id = o.UserId
+                GROUP BY u.FirstName
+                HAVING COUNT(o.Id) >= {minOrders}
+                ORDER BY OrderCount DESC
+                """)
+            .ToListAsync();
+    }
+}
+```
+The generated command is parameterized:
+```text
+exec sp_executesql N'SELECT u.FirstName AS Name, COUNT(o.Id) AS OrderCount ...
+HAVING COUNT(o.Id) >= @p0 ...', N'@p0 int', @p0=5
+```
+**Why it matters:** you keep raw SQL speed for the report but drop about 15 lines of manual mapping. Column names must match the DTO property names.
+
+> [!WARNING]
+> Never build the SQL with `string.Format` or `+`. Use `SqlQuery` with an interpolated string (not `SqlQueryRaw` with concatenation) so values stay parameters.
+
+### Example 4 — Set-based updates with ExecuteUpdate (no tracking, one statement)
+The note's `UpdateUserEmailAsync` loads an entity and then saves it, which costs two round trips. For simple changes on many rows, EF Core 7+ can run one `UPDATE`.
+```csharp
+// Deactivate every user who has not logged in for a year, in ONE statement
+var cutoff = DateTime.UtcNow.AddYears(-1);
+
+int affected = await db.Users
+    .Where(u => u.LastLogin < cutoff && u.IsActive)
+    .ExecuteUpdateAsync(s => s
+        .SetProperty(u => u.IsActive, false)
+        .SetProperty(u => u.DeactivatedOn, DateTime.UtcNow));
+
+Console.WriteLine($"{affected} users deactivated");
+
+// Delete old log rows the same way
+await db.AuditLogs.Where(l => l.CreatedOn < cutoff).ExecuteDeleteAsync();
+```
+SQL sent to the server:
+```sql
+UPDATE [u]
+SET [u].[IsActive] = CAST(0 AS bit),
+    [u].[DeactivatedOn] = @p
+FROM [Users] AS [u]
+WHERE [u].[LastLogin] < @cutoff AND [u].[IsActive] = CAST(1 AS bit)
+```
+```text
+1342 users deactivated
+```
+**Why it matters:** no entities are loaded and nothing is tracked. Remember that `ExecuteUpdate` bypasses change tracking and `SaveChanges` interceptors, so already-loaded entities in the same context will be stale.
+
+### Example 5 — ADO.NET transaction and Dapper side by side
+The note says Dapper is "a micro ORM on ADO.NET" but shows no code. This shows a transfer between two accounts with a manual ADO.NET transaction, and the same read with Dapper.
+```csharp
+using Dapper;
+using Microsoft.Data.SqlClient;
+
+public class AccountRepository(IConfiguration config)
+{
+    private readonly string _cs = config.GetConnectionString("DefaultConnection")!;
+
+    public async Task TransferAsync(int fromId, int toId, decimal amount)
+    {
+        await using var conn = new SqlConnection(_cs);
+        await conn.OpenAsync();
+        await using var tx = (SqlTransaction)await conn.BeginTransactionAsync();
+        try
+        {
+            // Dapper extension methods accept the transaction
+            await conn.ExecuteAsync(
+                "UPDATE Accounts SET Balance = Balance - @amount WHERE Id = @fromId AND Balance >= @amount",
+                new { amount, fromId }, tx);
+            await conn.ExecuteAsync(
+                "UPDATE Accounts SET Balance = Balance + @amount WHERE Id = @toId",
+                new { amount, toId }, tx);
+
+            await tx.CommitAsync();       // both updates succeed together
+        }
+        catch
+        {
+            await tx.RollbackAsync();     // or neither
+            throw;
+        }
+    }
+
+    public async Task<IEnumerable<UserDto>> GetUsersByCityAsync(string city)
+    {
+        await using var conn = new SqlConnection(_cs);
+        // Dapper maps columns to properties by name: no reader loop
+        return await conn.QueryAsync<UserDto>(
+            "SELECT Id, FirstName, Email FROM Users WHERE City = @city", new { city });
+    }
+}
+
+public record UserDto(int Id, string FirstName, string Email);
+```
+**Why it matters:** the same `SqlConnection` and transaction work under EF Core, Dapper and plain ADO.NET. In EF Core the equivalent is `db.Database.BeginTransactionAsync()`, and `SaveChanges` already wraps its own changes in a transaction.
+
+### Practice
+1. Make this read-only query faster without changing the result: `await db.Users.Where(u => u.IsActive).ToListAsync();`
+   **Answer:** `await db.Users.AsNoTracking().Where(u => u.IsActive).ToListAsync();` because no change tracking snapshots are created.
+2. What is wrong with this code, and how do you fix it?
+   `var cmd = new SqlCommand("SELECT * FROM Users WHERE Name = '" + name + "'", conn);`
+   **Answer:** it is open to SQL injection. Use a parameter:
+   ```csharp
+   var cmd = new SqlCommand("SELECT * FROM Users WHERE Name = @name", conn);
+   cmd.Parameters.Add("@name", SqlDbType.NVarChar, 100).Value = name;
+   ```
+3. Write one EF Core statement that deletes all orders with `Total = 0`.
+   **Answer:** `await db.Orders.Where(o => o.Total == 0).ExecuteDeleteAsync();`
+<!-- examples:end -->

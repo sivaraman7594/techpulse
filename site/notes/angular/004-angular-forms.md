@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Angular Forms
+<!-- part: Forms & RxJS Observables -->
+# Angular Forms — Template-Driven vs Reactive, Validators & Form State
 > From your notes · Angular · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -317,3 +317,212 @@ onSubmit() {
 // You can also reset to specific default values:
 // this.myForm.reset({ firstName: 'John', lastName: '' });
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note gives short snippets for each question. These examples add a full template-driven form, a typed dynamic form with its template, a complete submit flow, and a parameterized validator with a unit test.
+
+### Example 1 — A complete template-driven "Contact Us" form (Q1)
+Q1 says template-driven forms suit small forms like Contact Us, but gives no code.
+```ts
+import { Component } from '@angular/core';
+import { FormsModule, NgForm } from '@angular/forms';
+
+@Component({
+  selector: 'app-contact',
+  standalone: true,
+  imports: [FormsModule],
+  template: `
+    <form #contactForm="ngForm" (ngSubmit)="send(contactForm)">
+      <input name="name" [(ngModel)]="model.name" required minlength="3" #name="ngModel" placeholder="Name">
+      @if (name.invalid && (name.touched || contactForm.submitted)) {
+        <small>
+          @if (name.errors?.['required']) { Name is required } @else { At least 3 characters }
+        </small>
+      }
+
+      <input name="email" type="email" [(ngModel)]="model.email" required email #email="ngModel" placeholder="Email">
+      @if (email.invalid && (email.touched || contactForm.submitted)) { <small>Enter a valid email</small> }
+
+      <textarea name="message" [(ngModel)]="model.message" required placeholder="Message"></textarea>
+
+      <button type="submit" [disabled]="contactForm.invalid">Send</button>
+    </form>
+  `
+})
+export class ContactComponent {
+  model = { name: '', email: '', message: '' };
+
+  send(form: NgForm) {
+    console.log(form.value);
+    form.resetForm();
+  }
+}
+```
+```text
+{ name: 'Raj', email: 'raj@example.com', message: 'Hello' }
+```
+> [!WARNING]
+> Every `ngModel` inside a `<form>` needs a `name` attribute. Without it Angular throws "If ngModel is used within a form tag, either the name attribute must be set or the form control must be defined as 'standalone'".
+
+**Why it matters:** the whole form is just HTML plus a model object, which is why it is quick for small forms. The cost is that you cannot unit test the rules without rendering the template.
+
+### Example 2 — A dynamic form from a JSON config, typed and rendered (Q5)
+Q5 builds the group with `any` and does not show the HTML. This version is typed and shows how the template loops over the same config.
+```ts
+import { Component } from '@angular/core';
+import { FormControl, FormGroup, ReactiveFormsModule, ValidatorFn, Validators } from '@angular/forms';
+
+interface FieldConfig {
+  name: string;
+  label: string;
+  type: 'text' | 'email';
+  required?: boolean;
+  minLength?: number;
+}
+
+// Could come from an API or database
+const claimFields: FieldConfig[] = [
+  { name: 'claimantName', label: 'Claimant name', type: 'text', required: true, minLength: 3 },
+  { name: 'email', label: 'Email', type: 'email', required: true },
+  { name: 'notes', label: 'Notes', type: 'text' }
+];
+
+@Component({
+  selector: 'app-claim-form',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    <form [formGroup]="form" (ngSubmit)="submit()">
+      @for (f of fields; track f.name) {
+        <label>
+          {{ f.label }} @if (f.required) { <span>*</span> }
+          <input [type]="f.type" [formControlName]="f.name">
+        </label>
+        @if (form.controls[f.name].invalid && form.controls[f.name].touched) {
+          <small>{{ f.label }} is not valid</small>
+        }
+      }
+      <button type="submit" [disabled]="form.invalid">Send claim</button>
+    </form>
+  `
+})
+export class ClaimFormComponent {
+  fields = claimFields;
+  form = this.buildForm(this.fields);
+
+  private buildForm(fields: FieldConfig[]) {
+    const controls: Record<string, FormControl<string>> = {};
+    for (const f of fields) {
+      const validators: ValidatorFn[] = [];
+      if (f.required) validators.push(Validators.required);
+      if (f.type === 'email') validators.push(Validators.email);
+      if (f.minLength) validators.push(Validators.minLength(f.minLength));
+      controls[f.name] = new FormControl('', { nonNullable: true, validators });
+    }
+    return new FormGroup(controls);
+  }
+
+  submit() { console.log(this.form.getRawValue()); }
+}
+```
+The Send button stays disabled until `claimantName` and `email` are valid. After filling them, `submit()` logs:
+```text
+{ claimantName: 'Asha Rao', email: 'asha@example.com', notes: '' }
+```
+**Why it matters:** with 100 fields, only the JSON grows. The component and template stay the same.
+
+### Example 3 — A full submit flow: validate, show all errors, save, reset (Q6, Q9, Q11, Q12)
+Q9 shows a recursive helper to mark controls as touched. Angular already has `markAllAsTouched()` for that, and it works for nested groups too.
+```ts
+@Component({
+  selector: 'app-ticket',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    <form [formGroup]="form" (ngSubmit)="submit()">
+      <input formControlName="subject" placeholder="Subject">
+      @if (form.controls.subject.invalid && form.controls.subject.touched) { <small>Subject is required</small> }
+
+      <textarea formControlName="message" placeholder="Describe the problem"></textarea>
+      @if (form.controls.message.invalid && form.controls.message.touched) { <small>At least 10 characters</small> }
+
+      <button type="submit" [disabled]="form.pristine || saving">Send ticket</button>
+    </form>
+  `
+})
+export class TicketComponent {
+  private api = inject(TicketApi);
+  saving = false;
+
+  form = new FormGroup({
+    subject: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
+    message: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.minLength(10)] })
+  });
+
+  submit() {
+    if (this.form.invalid) {
+      this.form.markAllAsTouched();          // show every error at once
+      return;
+    }
+    this.saving = true;
+    this.api.submit(this.form.getRawValue()).subscribe({
+      next: () => { this.form.reset(); this.saving = false; },   // values '' and pristine again
+      error: () => (this.saving = false)
+    });
+  }
+}
+```
+Typing only a subject and pressing Enter shows `At least 10 characters` under the message box. After a successful save the fields are empty, and the button is disabled again because `form.pristine` is true.
+
+**Why it matters:** `nonNullable: true` makes `reset()` go back to `''` instead of `null`, so the types stay `string`.
+
+### Example 4 — A custom validator with a parameter, and a test with no HTML (Q3, Q7)
+Q3 uses `forbiddenNameValidator` without defining it. A validator factory returns a validator, so you can configure it. The test shows why reactive forms are easy to unit test.
+```ts
+import { AbstractControl, ValidationErrors, ValidatorFn } from '@angular/forms';
+
+export function forbiddenName(pattern: RegExp): ValidatorFn {
+  return (control: AbstractControl): ValidationErrors | null => {
+    const forbidden = pattern.test(control.value ?? '');
+    return forbidden ? { forbiddenName: { value: control.value } } : null;
+  };
+}
+
+// Usage
+username: new FormControl('', [Validators.required, Validators.minLength(5), forbiddenName(/admin/i)])
+
+// Test (Jasmine)
+describe('forbiddenName', () => {
+  const control = new FormControl('', forbiddenName(/admin/i));
+
+  it('rejects names containing admin', () => {
+    control.setValue('SuperAdmin');
+    expect(control.errors).toEqual({ forbiddenName: { value: 'SuperAdmin' } });
+  });
+
+  it('accepts other names', () => {
+    control.setValue('rajkumar');
+    expect(control.valid).toBeTrue();
+  });
+});
+```
+In the template: `@if (username.hasError('forbiddenName')) { <small>This name is not allowed</small> }`.
+
+> [!TIP]
+> Type the parameter as `AbstractControl`, not `FormControl` as in Q7. A function that takes only `FormControl` does not match `ValidatorFn` under strict TypeScript settings. Also avoid the `g` flag on the regex, because a global regex remembers its position between calls.
+
+### Practice
+1. The Save button must be disabled when the form is invalid or nothing changed. Write the binding.
+   **Answer:** `<button [disabled]="form.invalid || form.pristine">Save</button>`
+2. How do you reset the form to a specific value, such as first name "John", after saving?
+   **Answer:** `this.form.reset({ firstName: 'John', lastName: '' });`
+3. Write the CanDeactivate guard from Q10 in the modern functional style.
+   **Answer:**
+   ```ts
+   export const unsavedGuard: CanDeactivateFn<EditProfileComponent> = component =>
+     !component.myForm.dirty || confirm('You have unsaved changes. Discard them?');
+   // route: { path: 'profile', component: EditProfileComponent, canDeactivate: [unsavedGuard] }
+   ```
+<!-- examples:end -->

@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# .net - Dotnet general details (Claude)
+<!-- part: .NET Fundamentals, OOP & SOLID -->
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 > From your notes · Claude · updated 4 Aug 2026
 
 <!-- visual:start -->
@@ -66,7 +66,7 @@ This is the companion guide to your earlier files (.NET Differences, LINQ, SQL S
 
 ---
 
-# 1. Object-Oriented Programming — Deep Dive
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 
 ## 1.1 The Four Pillars (with real explanation, not just definitions)
 
@@ -148,7 +148,7 @@ class Bird2
 
 ---
 
-# 2. SOLID Principles — With Full Examples
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 
 ## 2.1 Single Responsibility Principle (SRP)
 A class should have only one reason to change.
@@ -233,7 +233,7 @@ class OrderService
 
 ---
 
-# 3. Design Patterns — Full Coverage with Code
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 
 ## 3.1 Creational Patterns
 
@@ -371,7 +371,7 @@ class UnitOfWork : IDisposable
 
 ---
 
-# 4. ASP.NET Core Web API — Deep Dive
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 
 ## 4.1 Middleware Pipeline (Order Matters!)
 
@@ -489,7 +489,7 @@ public class OrdersV2Controller : ControllerBase { }
 
 ---
 
-# 5. Microservices Architecture
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 
 ## 5.1 Communication Patterns
 
@@ -538,7 +538,7 @@ Order Service: Create Order --> Payment Service: Charge Card --> Inventory Servi
 
 ---
 
-# 6. Docker & Containerization
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 
 ## 6.1 Dockerfile for a .NET App
 
@@ -586,7 +586,7 @@ services:
 
 ---
 
-# 7. Git & Version Control
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 
 ## 7.1 Common Commands
 
@@ -619,15 +619,15 @@ git rebase main
 ## 7.4 Resolving Merge Conflicts
 ```bash
 git merge feature-branch
-# CONFLICT (content): Merge conflict in File.cs
-# manually edit the file to resolve <<<<<<< / ======= / >>>>>>> markers
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 git add File.cs
 git commit
 ```
 
 ---
 
-# 8. Agile & Scrum (commonly asked in every interview)
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 
 | Term | Meaning |
 |---|---|
@@ -650,7 +650,7 @@ git commit
 
 ---
 
-# 9. HTTP Fundamentals (asked more than people expect)
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 
 | Concept | Detail |
 |---|---|
@@ -661,7 +661,7 @@ git commit
 
 ---
 
-# 10. How to Handle Behavioral & Project Questions (STAR Method)
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 
 Structure every experience-based answer as:
 
@@ -686,7 +686,7 @@ Structure every experience-based answer as:
 
 ---
 
-# 11. How to Structure Your Answer for ANY "Difference Between X and Y" Question
+# .NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)
 
 1. One-line definition of each.
 2. 3–5 point comparison table.
@@ -706,3 +706,273 @@ This format works for every topic across all your guides (.NET, LINQ, SQL Server
 - [ ] Can explain Managed Identity vs storing secrets in code (Azure)
 - [ ] Have 2–3 STAR-format stories ready (a bug, a conflict, a deadline)
 - [ ] Can explain microservices communication (sync vs async) and one resilience pattern (circuit breaker)
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains the Saga pattern, circuit breaker, error status codes, Docker and Git in words or with very short snippets. These examples turn them into code you can run and explain in an interview.
+
+### Example 1 — Saga with compensating actions (orchestration)
+The note draws the Saga as an arrow diagram, but an interviewer often asks "how would you code it?". An orchestrator runs each step and, when one fails, undoes the finished steps in reverse order.
+```csharp
+public record OrderContext(Guid OrderId, string Sku, decimal Amount);
+
+public interface ISagaStep
+{
+    string Name { get; }
+    Task ExecuteAsync(OrderContext ctx, CancellationToken ct);
+    Task CompensateAsync(OrderContext ctx, CancellationToken ct);
+}
+
+public class SagaOrchestrator(IEnumerable<ISagaStep> steps, ILogger<SagaOrchestrator> logger)
+{
+    public async Task<bool> RunAsync(OrderContext ctx, CancellationToken ct = default)
+    {
+        var completed = new Stack<ISagaStep>();   // LIFO = undo in reverse order
+
+        foreach (var step in steps)
+        {
+            try
+            {
+                await step.ExecuteAsync(ctx, ct);
+                completed.Push(step);
+                logger.LogInformation("{Step} done", step.Name);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "{Step} failed, compensating", step.Name);
+                while (completed.TryPop(out var done))
+                {
+                    await done.CompensateAsync(ctx, ct);
+                    logger.LogInformation("{Step} compensated", done.Name);
+                }
+                return false;
+            }
+        }
+        return true;
+    }
+}
+```
+Console output when the inventory step throws (steps registered in the order Order, Payment, Inventory):
+```text
+info: Create order done
+info: Charge card done
+warn: Reserve stock failed, compensating
+info: Charge card compensated      // refund
+info: Create order compensated     // cancel order
+```
+**Why it matters:** each service keeps its own database, so there is no shared ACID transaction. The Saga gives "eventual consistency" by undoing work with business-level actions (refund, cancel) instead of a rollback.
+
+> [!WARNING]
+> Compensating actions must be idempotent. The orchestrator may crash and retry them, and a customer must never be refunded twice.
+
+### Example 2 — Retry plus circuit breaker with the built-in resilience handler
+The note shows a manual Polly circuit breaker around one call. In .NET 8 you can attach retry, circuit breaker and timeouts to every call of an HttpClient in one line of setup (package `Microsoft.Extensions.Http.Resilience`).
+```csharp
+using Polly;
+
+builder.Services.AddHttpClient("Inventory", c =>
+        c.BaseAddress = new Uri("https://inventory.internal/"))
+    .AddStandardResilienceHandler(o =>
+    {
+        o.Retry.MaxRetryAttempts = 3;
+        o.Retry.BackoffType = DelayBackoffType.Exponential;   // 2s, 4s, 8s style growth
+        o.Retry.Delay = TimeSpan.FromMilliseconds(200);
+        o.Retry.UseJitter = true;                              // avoids retry storms
+
+        o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(2);    // one try
+        o.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(10); // all tries together
+
+        o.CircuitBreaker.FailureRatio = 0.5;                   // open at 50% failures
+        o.CircuitBreaker.MinimumThroughput = 10;               // ...after 10 calls
+        o.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(30);
+        o.CircuitBreaker.BreakDuration = TimeSpan.FromSeconds(15);
+    });
+
+app.MapGet("/stock/{sku}", async (string sku, IHttpClientFactory factory) =>
+{
+    var client = factory.CreateClient("Inventory");
+    return Results.Ok(await client.GetFromJsonAsync<StockDto>($"stock/{sku}"));
+});
+
+public record StockDto(string Sku, int Quantity);
+```
+Behaviour:
+```text
+Call 1-10  : inventory returns 503 -> each call is retried up to 3 times
+After 50% failures in 30s: circuit OPEN
+Next calls : fail immediately with BrokenCircuitException (no network call)
+After 15s  : circuit HALF-OPEN, one test call decides open or closed
+```
+**Why it matters:** retry handles short glitches, the circuit breaker protects a struggling service from being hammered, and timeouts stop threads waiting forever.
+
+### Example 3 — Global exception handling with consistent error responses
+The note lists status codes and an exception filter type. In .NET 8 the cleanest way is `IExceptionHandler`, which turns exceptions into RFC 7807 problem details in one place.
+```csharp
+public class GlobalExceptionHandler(
+    ILogger<GlobalExceptionHandler> logger,
+    IProblemDetailsService problemDetails) : IExceptionHandler
+{
+    public async ValueTask<bool> TryHandleAsync(
+        HttpContext context, Exception ex, CancellationToken ct)
+    {
+        logger.LogError(ex, "Unhandled exception on {Path}", context.Request.Path);
+
+        var (status, title) = ex switch
+        {
+            KeyNotFoundException => (StatusCodes.Status404NotFound, "Resource not found"),
+            ArgumentException    => (StatusCodes.Status400BadRequest, "Invalid request"),
+            _                    => (StatusCodes.Status500InternalServerError, "Server error")
+        };
+
+        context.Response.StatusCode = status;
+        return await problemDetails.TryWriteAsync(new ProblemDetailsContext
+        {
+            HttpContext = context,
+            Exception = ex,
+            ProblemDetails = { Status = status, Title = title }
+        });
+    }
+}
+
+// Program.cs
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+// ...
+app.UseExceptionHandler();
+
+app.MapGet("/orders/{id:int}", (int id) =>
+    id == 42 ? Results.Ok(new { id }) : throw new KeyNotFoundException());
+```
+`GET /orders/7` returns:
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+  "title": "Resource not found",
+  "status": 404,
+  "traceId": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"
+}
+```
+**Why it matters:** controllers stay free of try/catch, clients always get the same error shape, and stack traces never leak to the caller.
+
+### Example 4 — Picking a Strategy at runtime with keyed services
+The note shows Strategy with a manually created sorter and a Factory with a `switch`. In .NET 8 the DI container can be the factory, using keyed services, so no `new` and no switch.
+```csharp
+public interface INotifier { string Send(string to, string message); }
+
+public class EmailNotifier : INotifier
+{
+    public string Send(string to, string message) => $"Email to {to}: {message}";
+}
+public class SmsNotifier : INotifier
+{
+    public string Send(string to, string message) => $"SMS to {to}: {message}";
+}
+
+// Program.cs
+builder.Services.AddKeyedSingleton<INotifier, EmailNotifier>("email");
+builder.Services.AddKeyedSingleton<INotifier, SmsNotifier>("sms");
+
+app.MapPost("/notify/{channel}", (string channel, string to, string message,
+    IServiceProvider sp) =>
+{
+    var notifier = sp.GetKeyedService<INotifier>(channel);
+    return notifier is null
+        ? Results.BadRequest($"Unknown channel '{channel}'")
+        : Results.Ok(notifier.Send(to, message));
+});
+
+// Fixed choice at compile time is also possible:
+// public class AlertService([FromKeyedServices("sms")] INotifier notifier) { }
+```
+`POST /notify/sms?to=555-0100&message=Hi` returns:
+```text
+"SMS to 555-0100: Hi"
+```
+**Why it matters:** adding a push-notification channel means one new class and one registration line. Existing code is not modified, which is the Open/Closed Principle.
+
+### Example 5 — Docker: faster builds, non-root user and a healthy database
+The note's Dockerfile copies everything before restore, so NuGet packages are downloaded again on every code change. Copying the project file first lets Docker cache the restore layer.
+```dockerfile
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+COPY MyApp.csproj .
+RUN dotnet restore            # cached until MyApp.csproj changes
+COPY . .
+RUN dotnet publish -c Release -o /app --no-restore
+
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+WORKDIR /app
+COPY --from=build /app .
+USER $APP_UID                 # do not run as root (user exists in .NET 8 images)
+EXPOSE 8080                   # .NET 8 images listen on 8080, not 80
+ENTRYPOINT ["dotnet", "MyApp.dll"]
+```
+```yaml
+services:
+  webapi:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      ConnectionStrings__Default: "Server=db;Database=Shop;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
+    depends_on:
+      db:
+        condition: service_healthy   # wait until SQL Server accepts logins
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD}
+    healthcheck:
+      test: /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -Q "SELECT 1"
+      interval: 10s
+      retries: 10
+```
+**Why it matters:** `depends_on` alone only waits for the container to start, not for SQL Server to be ready. Keep the password in a `.env` file or secret store, never in source control.
+
+### Example 6 — Git: clean up local commits with interactive rebase
+The note names rebase but does not show it. Before opening a pull request you can squash "fix typo" commits into one clean commit.
+```bash
+git log --oneline main..HEAD
+# c3d4e5f fix typo
+# b2c3d4e wip
+# a1b2c3d Add order export endpoint
+
+git rebase -i main
+```
+In the editor that opens, change `pick` to `squash` (or `s`) for the commits to fold into the first one:
+```text
+pick a1b2c3d Add order export endpoint
+squash b2c3d4e wip
+squash c3d4e5f fix typo
+```
+After saving and writing the final message:
+```bash
+git log --oneline main..HEAD
+# 9f8e7d6 Add order export endpoint
+
+git push --force-with-lease origin feature/order-export
+```
+**Why it matters:** the pull request shows one logical change. Rewriting history is safe only on your own feature branch, and `--force-with-lease` refuses to overwrite commits someone else pushed.
+
+### Practice
+1. Write a middleware that stops the request with `400` when the `X-Correlation-Id` header is missing.
+   **Answer:**
+   ```csharp
+   app.Use(async (context, next) =>
+   {
+       if (!context.Request.Headers.ContainsKey("X-Correlation-Id"))
+       {
+           context.Response.StatusCode = StatusCodes.Status400BadRequest;
+           await context.Response.WriteAsync("X-Correlation-Id header is required");
+           return;                 // short-circuit: next() is not called
+       }
+       await next();
+   });
+   ```
+2. You committed to the wrong branch but have not pushed. Undo the commit and keep the file changes staged.
+   **Answer:** `git reset --soft HEAD~1`
+3. Why does the improved Dockerfile copy `MyApp.csproj` and run `dotnet restore` before copying the rest of the source?
+   **Answer:** Docker caches each layer. Source code changes often but package references rarely, so the restore layer is reused and builds are much faster.
+<!-- examples:end -->

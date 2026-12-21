@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular set 17
+<!-- part: Modern Angular, State & Architecture -->
+# Angular Interview Set 17 — Control Flow, Standalone, Deferrable Views & Harnesses
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -291,3 +291,216 @@ toggleTheme() {
   }
 }
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples show the v17+ features in fuller, realistic form: `@for` with `@empty`, `@switch`, multi-trigger `@defer`, a standalone route setup, a harness-based test and signal inputs for theming.
+
+### Example 1 — Product list with `@if`, `@for`, `@empty` and `@switch`
+The note compares the old and new syntax with tiny snippets. Here is a complete standalone component using all of the control flow blocks, including `@if ... as` and the `$index` / `$last` variables.
+```ts
+import { Component, signal } from '@angular/core';
+import { CurrencyPipe } from '@angular/common';
+
+type Status = 'loading' | 'ready' | 'error';
+interface Product { id: number; name: string; price: number; }
+
+@Component({
+  selector: 'app-product-list',
+  standalone: true,
+  imports: [CurrencyPipe],
+  template: `
+    @switch (status()) {
+      @case ('loading') { <p>Loading...</p> }
+      @case ('error')   { <p class="err">Could not load products.</p> }
+      @default {
+        @for (p of products(); track p.id; let i = $index, last = $last) {
+          <div>{{ i + 1 }}. {{ p.name }} - {{ p.price | currency }}
+            @if (last) { <em>(last item)</em> }
+          </div>
+        } @empty {
+          <p>No products found.</p>
+        }
+      }
+    }
+  `,
+})
+export class ProductListComponent {
+  status = signal<Status>('ready');
+  products = signal<Product[]>([
+    { id: 11, name: 'Keyboard', price: 49.9 },
+    { id: 12, name: 'Mouse', price: 19.5 },
+  ]);
+}
+```
+```text
+1. Keyboard - $49.90
+2. Mouse - $19.50 (last item)
+```
+**Why it matters:** `CommonModule` is not needed, only the `CurrencyPipe` is imported, and `track p.id` keeps DOM nodes when the list is reordered.
+
+### Example 2 — `@defer` with several triggers, `@loading` and `@error`
+The note only shows `on viewport`. A real page also needs a loading state, an error state and a fallback trigger.
+```html
+<section>
+  <h2>Reviews</h2>
+
+  @defer (on viewport; prefetch on idle) {
+    <app-reviews [productId]="productId()" />
+  } @placeholder (minimum 200ms) {
+    <div class="skeleton">Reviews will load here</div>
+  } @loading (after 100ms; minimum 500ms) {
+    <div class="spinner">Loading reviews...</div>
+  } @error {
+    <p>Reviews are unavailable right now.</p>
+  }
+
+  <!-- A heavy editor loads only when the user clicks -->
+  @defer (on interaction(editBtn)) {
+    <app-rich-editor />
+  } @placeholder {
+    <button #editBtn>Write a review</button>
+  }
+</section>
+```
+**Why it matters:** `prefetch on idle` downloads the code early in the background, and `minimum` prevents the spinner from flickering.
+
+> [!WARNING]
+> `@defer` only works for standalone components, directives and pipes that are not used directly elsewhere in the same file's template or class.
+
+### Example 3 — Standalone app with lazy routes and `loadComponent`
+The note shows `bootstrapApplication` with only `provideHttpClient`. Here is the full modern setup, with routing and a functional interceptor.
+```ts
+// app.routes.ts
+import { Routes } from '@angular/router';
+
+export const routes: Routes = [
+  { path: '', pathMatch: 'full', redirectTo: 'products' },
+  {
+    path: 'products',
+    loadComponent: () =>
+      import('./products/product-list.component').then(m => m.ProductListComponent),
+  },
+  {
+    path: 'admin',
+    loadChildren: () => import('./admin/admin.routes').then(m => m.ADMIN_ROUTES),
+  },
+];
+
+// main.ts
+import { bootstrapApplication } from '@angular/platform-browser';
+import { provideRouter, withComponentInputBinding } from '@angular/router';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+
+const authInterceptor: HttpInterceptorFn = (req, next) =>
+  next(req.clone({ setHeaders: { 'X-App': 'web' } }));
+
+bootstrapApplication(AppComponent, {
+  providers: [
+    provideRouter(routes, withComponentInputBinding()),
+    provideHttpClient(withInterceptors([authInterceptor])),
+  ],
+});
+```
+**Why it matters:** `loadComponent` lazy-loads a single standalone component with no module, and `withComponentInputBinding` lets route params arrive as `@Input()`s.
+
+### Example 4 — Writing a harness for your own component and testing it
+The note's harness is a minimal button. This one has several methods and runs against a real `TestBed` fixture.
+```ts
+import { ComponentHarness } from '@angular/cdk/testing';
+import { TestbedHarnessEnvironment } from '@angular/cdk/testing/testbed';
+import { TestBed } from '@angular/core/testing';
+
+class CounterHarness extends ComponentHarness {
+  static hostSelector = 'app-counter';
+  private inc = this.locatorFor('button.inc');
+  private value = this.locatorFor('.value');
+
+  async increment(times = 1) {
+    const btn = await this.inc();
+    for (let i = 0; i < times; i++) await btn.click();
+  }
+  async getValue(): Promise<number> {
+    return Number(await (await this.value()).text());
+  }
+}
+
+describe('CounterComponent', () => {
+  it('counts clicks', async () => {
+    const fixture = TestBed.createComponent(CounterComponent);
+    const loader = TestbedHarnessEnvironment.loader(fixture);
+    const counter = await loader.getHarness(CounterHarness);
+
+    await counter.increment(3);
+
+    expect(await counter.getValue()).toBe(3);
+  });
+});
+```
+**Why it matters:** if the CSS class or markup changes, you fix the harness in one place and all tests keep working. Harnesses also wait for change detection automatically.
+
+### Example 5 — Signal store with `computed`, and `toSignal` for HTTP
+Replacing a `BehaviorSubject` service, including a derived value and an observable converted to a signal.
+```ts
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { toSignal } from '@angular/core/rxjs-interop';
+
+interface CartItem { id: number; name: string; price: number; qty: number; }
+
+@Injectable({ providedIn: 'root' })
+export class CartStore {
+  private items = signal<CartItem[]>([]);
+
+  readonly count = computed(() => this.items().reduce((n, i) => n + i.qty, 0));
+  readonly total = computed(() => this.items().reduce((s, i) => s + i.price * i.qty, 0));
+  readonly all = this.items.asReadonly();
+
+  add(item: CartItem) {
+    this.items.update(list => {
+      const found = list.find(i => i.id === item.id);
+      return found
+        ? list.map(i => (i.id === item.id ? { ...i, qty: i.qty + 1 } : i))
+        : [...list, { ...item, qty: 1 }];
+    });
+  }
+}
+
+@Injectable({ providedIn: 'root' })
+export class CategoryService {
+  private http = inject(HttpClient);
+  categories = toSignal(this.http.get<string[]>('/api/categories'), { initialValue: [] });
+}
+```
+```html
+<span>Items: {{ store.count() }} - Total: {{ store.total() }}</span>
+```
+**Why it matters:** always update signals immutably (new array or object), and expose `asReadonly()` so components cannot change state directly.
+
+### Practice
+1. Convert this to the new control flow: `<li *ngFor="let u of users; let i = index; trackBy: byId">{{ i }} {{ u.name }}</li>`
+   **Answer:**
+   ```html
+   @for (u of users; track u.id; let i = $index) {
+     <li>{{ i }} {{ u.name }}</li>
+   }
+   ```
+2. Make a `@defer` block that loads `<app-map />` after the user hovers over a placeholder.
+   **Answer:**
+   ```html
+   @defer (on hover) { <app-map /> } @placeholder { <div>Hover to load the map</div> }
+   ```
+3. Add a dark mode toggle that keeps its value after a page reload, using a signal and `effect`.
+   **Answer:**
+   ```ts
+   theme = signal<'light' | 'dark'>((localStorage.getItem('theme') as any) ?? 'light');
+   constructor() {
+     effect(() => {
+       document.body.dataset['theme'] = this.theme();
+       localStorage.setItem('theme', this.theme());
+     });
+   }
+   toggle() { this.theme.update(t => (t === 'dark' ? 'light' : 'dark')); }
+   ```
+<!-- examples:end -->

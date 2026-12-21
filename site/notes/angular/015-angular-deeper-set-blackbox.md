@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular deeper set (blackbox)
+<!-- part: Fundamentals & Complete Guides -->
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 > From your notes · Angular · blackbox · updated 25 Mar 2026
 
 <!-- visual:start -->
@@ -998,10 +998,10 @@ export const slideInAnimation = trigger('routeAnimations', [
 
 ### **Angular i18n Setup**
 ```bash
-# Extract messages
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng extract-i18n --out-file=src/locale/messages.xlf
 
-# Build for locale
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng build --locales=fr --i18n-format=xlf
 ```
 
@@ -1102,24 +1102,24 @@ describe('User List', () => {
 
 ### **Angular CLI Build Commands**
 ```bash
-# Development
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng serve --port 4201 --host 0.0.0.0
 
-# Production builds
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng build --configuration production --base-href=/my-app/
 ng build --prod --aot --build-optimizer --source-map=false
 
-# AOT Compilation
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng build --aot  # Ahead-of-Time (default in prod)
 
-# Different environments
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng build --configuration=staging
 ng build --configuration=development
 
-# Service Worker (PWA)
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng generate pwa
 
-# Analyze bundle
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng build --stats-json
 npx webpack-bundle-analyzer dist/my-app/stats.json
 ```
@@ -1198,7 +1198,7 @@ loadHeavyData() {
 ## **20. ANGULAR CLI (ALL COMMANDS)**
 
 ```bash
-# Generate
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng generate component heroes --standalone
 ng generate directive highlight
 ng generate pipe search
@@ -1210,20 +1210,20 @@ ng generate resolver user
 ng generate interceptor auth
 ng generate library shared
 
-# Schematics
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng generate @schematics/angular:module --routing
 
-# Build & Serve
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng serve --configuration=production
 ng build --watch
 ng test --watch
 ng e2e
 
-# Update
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng update @angular/core @angular/cli
 ng version
 
-# Analyze
+# Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)
 ng build --stats-json
 ```
 
@@ -1514,3 +1514,340 @@ This **COMPLETE GUIDE** covers **100% of Angular topics** with:
 - **Deployment configurations**
 
 **Total Lines:
+
+<!-- examples:start -->
+## More examples & practice
+
+This note lists many internals as short snippets. These examples run the ideas and fix a few weak spots: OnPush behaviour you can observe, dynamic components without the deprecated factory resolver, a dynamic `FormArray` template that works, a complete `ControlValueAccessor`, provider types in action, and a product page that reacts to route changes.
+
+### Example 1 — OnPush: why mutating an array does nothing
+The note says OnPush checks only on input reference change, events inside the component, async pipe or signals. Here you can see the rule break and fix.
+```ts
+@Component({
+  selector: 'app-names',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `<ul>@for (n of names; track n) { <li>{{ n }}</li> }</ul>`
+})
+export class NamesComponent {
+  @Input() names: string[] = [];
+}
+
+@Component({
+  selector: 'app-parent',
+  standalone: true,
+  imports: [NamesComponent],
+  template: `
+    <button (click)="addByMutation()">Push</button>
+    <button (click)="addByNewArray()">New array</button>
+    <app-names [names]="names" />
+  `
+})
+export class ParentComponent {
+  names = ['Ann'];
+  addByMutation()  { this.names.push('Bob'); }                 // same reference
+  addByNewArray()  { this.names = [...this.names, 'Cy']; }     // new reference
+}
+```
+```text
+Start                : Ann
+Click "Push"         : Ann            (child not checked, input reference is the same)
+Click "New array"    : Ann, Bob, Cy   (new reference, child is checked and shows everything)
+```
+The signal version needs no reference tricks:
+```ts
+@Component({
+  selector: 'app-names-signal',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <button (click)="add()">Add</button>
+    <ul>@for (n of names(); track n) { <li>{{ n }}</li> }</ul>
+  `
+})
+export class NamesSignalComponent {
+  names = signal(['Ann']);
+  add() { this.names.update(list => [...list, 'Bob']); }   // template reads the signal, so it refreshes
+}
+```
+**Why it matters:** with OnPush, treat inputs as immutable or use signals. Mutating an object in place is the classic "my view does not update" bug.
+
+### Example 2 — Create components at runtime (without ComponentFactoryResolver)
+The note's loader uses `ComponentFactoryResolver`, which is deprecated and not needed since Ivy. `ViewContainerRef.createComponent` takes the class directly, and `setInput` works with both `@Input` and signal `input()`.
+```ts
+@Component({
+  selector: 'app-chart-widget',
+  standalone: true,
+  template: `<div class="widget">Chart: {{ title() }}</div>`
+})
+export class ChartWidgetComponent { title = input('Untitled'); }
+
+@Component({
+  selector: 'app-table-widget',
+  standalone: true,
+  template: `<div class="widget">Table: {{ title() }}</div>`
+})
+export class TableWidgetComponent { title = input('Untitled'); }
+
+// widget-host.component.ts
+@Component({
+  selector: 'app-widget-host',
+  standalone: true,
+  template: `
+    <button (click)="add('chart')">Add chart</button>
+    <button (click)="add('table')">Add table</button>
+    <button (click)="clear()">Clear</button>
+    <ng-container #host />
+  `
+})
+export class WidgetHostComponent {
+  private host = viewChild.required('host', { read: ViewContainerRef });
+  private count = 0;
+
+  private widgets: Record<string, Type<unknown>> = {
+    chart: ChartWidgetComponent,
+    table: TableWidgetComponent
+  };
+
+  add(kind: 'chart' | 'table') {
+    const ref = this.host().createComponent(this.widgets[kind]);
+    ref.setInput('title', `${kind} ${++this.count}`);
+  }
+
+  clear() { this.host().clear(); }     // destroys all created components
+}
+```
+```text
+Add chart, Add table, Add chart ->
+  Chart: chart 1
+  Table: table 2
+  Chart: chart 3
+Clear -> all three are destroyed
+```
+For a single dynamic component, the template-only option is shorter:
+```html
+<ng-container *ngComponentOutlet="current(); inputs: { title: 'Sales' }" />
+```
+(import `NgComponentOutlet` in the component's `imports`).
+
+**Why it matters:** loading the class with `await import('./chart-widget.component')` before `createComponent` gives you lazy-loaded widgets with the same code.
+
+### Example 3 — A dynamic FormArray with a template that works
+The note's HTML puts `formControlName` on both the wrapper `div` and the `input`, which fails. Bind the control to the input only, and use `formArrayName` on the container.
+```ts
+@Component({
+  selector: 'app-contact-form',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    <form [formGroup]="form" (ngSubmit)="save()">
+      <input formControlName="name" placeholder="Name">
+
+      <div formArrayName="emails">
+        @for (email of emails.controls; track email; let i = $index) {
+          <div>
+            <input [formControlName]="i" [placeholder]="'Email ' + (i + 1)">
+            @if (email.hasError('email')) { <small>Not a valid email</small> }
+            <button type="button" (click)="removeEmail(i)">Remove</button>
+          </div>
+        }
+      </div>
+
+      <button type="button" (click)="addEmail()">Add email</button>
+      <button type="submit" [disabled]="form.invalid">Save</button>
+    </form>
+  `
+})
+export class ContactFormComponent {
+  private fb = inject(FormBuilder);
+
+  form = this.fb.nonNullable.group({
+    name: ['', Validators.required],
+    emails: this.fb.array([this.newEmail()])
+  });
+
+  get emails() { return this.form.controls.emails; }
+
+  private newEmail() { return this.fb.nonNullable.control('', Validators.email); }
+
+  addEmail()          { this.emails.push(this.newEmail()); }
+  removeEmail(i: number) { this.emails.removeAt(i); }
+
+  save() { console.log(this.form.getRawValue()); }
+}
+```
+```text
+After typing a name, adding two emails and clicking Save:
+{ name: "Ann", emails: ["ann@example.com", "a.smith@work.org"] }
+Typing "abc" in an email field shows "Not a valid email" and disables Save
+```
+**Why it matters:** `track email` uses the control object itself, so removing a row in the middle does not shuffle the values of the other rows.
+
+### Example 4 — A complete custom form control (ControlValueAccessor)
+The note's star rating is missing its template and the disabled state. This version works with `formControlName`, validation and `control.disable()`.
+```ts
+@Component({
+  selector: 'app-star-rating',
+  standalone: true,
+  providers: [{
+    provide: NG_VALUE_ACCESSOR,
+    useExisting: forwardRef(() => StarRatingComponent),
+    multi: true
+  }],
+  template: `
+    @for (star of stars(); track star) {
+      <button type="button" class="star" [class.filled]="star <= rating()"
+              [disabled]="disabled()" (click)="setRating(star)">★</button>
+    }
+  `
+})
+export class StarRatingComponent implements ControlValueAccessor {
+  max = input(5);
+  stars = computed(() => Array.from({ length: this.max() }, (_, i) => i + 1));
+
+  rating = signal(0);
+  disabled = signal(false);
+
+  private onChange: (value: number) => void = () => {};
+  private onTouched: () => void = () => {};
+
+  writeValue(value: number | null) { this.rating.set(value ?? 0); }              // form -> control
+  registerOnChange(fn: (value: number) => void) { this.onChange = fn; }
+  registerOnTouched(fn: () => void) { this.onTouched = fn; }
+  setDisabledState(isDisabled: boolean) { this.disabled.set(isDisabled); }
+
+  setRating(value: number) {                                                     // control -> form
+    if (this.disabled()) return;
+    this.rating.set(value);
+    this.onChange(value);
+    this.onTouched();
+  }
+}
+
+// usage
+form = inject(FormBuilder).nonNullable.group({
+  comment: [''],
+  rating: [0, Validators.min(1)]
+});
+```
+```html
+<form [formGroup]="form">
+  <app-star-rating formControlName="rating" [max]="5" />
+  @if (form.controls.rating.invalid) { <small>Please rate</small> }
+</form>
+```
+```text
+Initial               : form.value.rating = 0, form invalid
+Click the 4th star    : form.value.rating = 4, form valid
+form.controls.rating.disable() : all star buttons become disabled
+form.patchValue({ rating: 2 }) : the first two stars are shown as filled
+```
+**Why it matters:** the four methods are the whole contract: `writeValue` (in), `registerOnChange` (out), `registerOnTouched` and `setDisabledState`.
+
+### Example 5 — Provider types in action
+The note lists `useValue`, `useFactory`, `useExisting` and `multi`. Here they work together, including an injection token with a default value.
+```ts
+// tokens.ts
+export interface ApiConfig { baseUrl: string; timeout: number; }
+
+export const API_CONFIG = new InjectionToken<ApiConfig>('API_CONFIG', {
+  providedIn: 'root',
+  factory: () => ({ baseUrl: '/api', timeout: 5000 })      // default if nobody provides it
+});
+
+export interface Logger { log(message: string): void; }
+export const LOGGERS = new InjectionToken<Logger[]>('LOGGERS');
+
+export class ConsoleLogger implements Logger { log(m: string) { console.log('[console]', m); } }
+export class AuditLogger  implements Logger { log(m: string) { console.log('[audit]', m); } }
+
+export class ApiClient { constructor(public baseUrl: string) {} }
+
+// app.config.ts
+export const appConfig: ApplicationConfig = {
+  providers: [
+    { provide: API_CONFIG, useValue: { baseUrl: 'https://api.example.com', timeout: 8000 } },  // value override
+    { provide: LOGGERS, useClass: ConsoleLogger, multi: true },
+    { provide: LOGGERS, useClass: AuditLogger, multi: true },
+    { provide: ApiClient, useFactory: () => new ApiClient(inject(API_CONFIG).baseUrl) },        // factory
+    { provide: OldLogger, useExisting: ConsoleLogger }                                         // alias
+  ]
+};
+
+// order.service.ts
+@Injectable({ providedIn: 'root' })
+export class OrderService {
+  private loggers = inject(LOGGERS);        // array of all registered loggers
+  private api = inject(ApiClient);
+
+  save() {
+    this.loggers.forEach(l => l.log(`saving to ${this.api.baseUrl}`));
+  }
+}
+```
+```text
+orderService.save()
+[console] saving to https://api.example.com
+[audit] saving to https://api.example.com
+```
+**Why it matters:** with `multi: true` you can add loggers, validators or plugins without changing the code that uses them. Without the `useValue` override, `API_CONFIG` would give the default `/api`.
+
+### Example 6 — Product page that reacts to route changes
+The note's final scenario builds `product` with `toSignal(getProduct(this.productId()))`. That reads the id once when the component is created, so going from `/products/1` to `/products/2` keeps showing product 1 (the component is reused). Build the request from the stream instead.
+```ts
+@Component({
+  selector: 'app-product-detail',
+  standalone: true,
+  imports: [CurrencyPipe, RouterLink, ProductReviewsComponent],
+  template: `
+    @if (product(); as p) {
+      <h1>{{ p.name }}</h1>
+      <p>{{ p.price | currency }}</p>
+      <a [routerLink]="['/products', p.id + 1]">Next product</a>
+
+      @defer (on interaction) {
+        <app-product-reviews [productId]="p.id" />
+      } @placeholder {
+        <button>Show reviews</button>
+      }
+    } @else {
+      <p>Loading...</p>
+    }
+  `
+})
+export class ProductDetailComponent {
+  private route = inject(ActivatedRoute);
+  private productService = inject(ProductService);
+
+  product = toSignal(
+    this.route.paramMap.pipe(
+      map(params => Number(params.get('id'))),
+      switchMap(id => this.productService.getProduct(id))
+    )
+  );
+}
+```
+```text
+/products/1        -> GET /api/products/1 -> "Keyboard", button "Show reviews"
+click Next product -> GET /api/products/2 -> "Mouse" (same component instance)
+click "Show reviews" -> the reviews code is downloaded and rendered
+```
+**Why it matters:** anything that depends on route params must be derived from `paramMap` (or a bound input), never read once in the constructor.
+
+### Practice
+1. A parent calls `this.items.push(x)` and the OnPush child does not update. Give two fixes.
+   **Answer:** Replace the array: `this.items = [...this.items, x]`. Or store the list in a signal and call `items.update(list => [...list, x])`.
+2. Write a preloading strategy that preloads only routes with `data: { preload: true }` and register it.
+   **Answer:**
+   ```ts
+   @Injectable({ providedIn: 'root' })
+   export class SelectivePreloading implements PreloadingStrategy {
+     preload(route: Route, load: () => Observable<unknown>): Observable<unknown> {
+       return route.data?.['preload'] ? load() : of(null);
+     }
+   }
+   // provideRouter(routes, withPreloading(SelectivePreloading))
+   ```
+3. Which call replaces `componentFactoryResolver.resolveComponentFactory(X)` plus `vcRef.createComponent(factory)`?
+   **Answer:** `vcRef.createComponent(X)`.
+<!-- examples:end -->

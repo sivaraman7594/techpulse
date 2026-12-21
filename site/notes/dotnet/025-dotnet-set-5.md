@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# dotnet set 5
+<!-- part: Interview Q&A — Differences Series -->
+# .NET Differences Interview Set 5 — Networking, Delegates, Caching & .NET Internals
 > From your notes · differences · updated 10 Mar 2026
 
 <!-- visual:start -->

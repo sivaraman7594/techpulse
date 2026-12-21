@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Set 9 - basics
+<!-- part: Components, Templates & Communication -->
+# Angular Interview Set 9 — Basics: @Input, @Output, Lifecycle, Directives & Pipes
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->

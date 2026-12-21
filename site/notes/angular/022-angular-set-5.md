@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular set 5
+<!-- part: Performance, Memory & Change Detection -->
+# Angular Interview Set 5 — Route Reuse, Virtual Scrolling, Content Projection & SSR
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -308,3 +308,283 @@ openDropdown() {
   overlayRef.backdropClick().subscribe(() => overlayRef.detach());
 }
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains each topic and shows a first example. These add what you meet next in a real project: loading more data from a virtual list, slot defaults and template slots in content projection, keeping filters without a custom reuse strategy, route-level token overrides, and browser-only code in SSR.
+
+### Example 1 — Virtual scrolling that loads the next page near the end
+A list of cities comes from the API in pages of 100. The viewport renders only a few rows, and loads more when the user is within 10 rows of the end.
+```ts
+import { Component, inject, signal, viewChild } from '@angular/core';
+import { CdkVirtualScrollViewport, ScrollingModule } from '@angular/cdk/scrolling';
+
+interface City { id: number; name: string; }
+
+@Component({
+  selector: 'app-city-list',
+  standalone: true,
+  imports: [ScrollingModule],
+  template: `
+    <cdk-virtual-scroll-viewport itemSize="48" class="viewport" (scrolledIndexChange)="onScroll()">
+      <div *cdkVirtualFor="let city of cities(); trackBy: trackById" class="row">
+        {{ city.name }}
+      </div>
+    </cdk-virtual-scroll-viewport>
+    @if (loading()) { <p>Loading...</p> }
+  `,
+  styles: `
+    .viewport { height: 480px; }
+    .row { height: 48px; }
+  `,
+})
+export class CityListComponent {
+  private api = inject(CityApi);
+  private viewport = viewChild.required(CdkVirtualScrollViewport);
+
+  cities = signal<City[]>([]);
+  loading = signal(false);
+  private page = 0;
+
+  constructor() { this.loadMore(); }
+
+  trackById = (_: number, c: City) => c.id;
+
+  onScroll() {
+    const end = this.viewport().getRenderedRange().end;
+    if (end >= this.cities().length - 10) this.loadMore();
+  }
+
+  private loadMore() {
+    if (this.loading()) return;
+    this.loading.set(true);
+    this.api.getPage(this.page++, 100).subscribe(rows => {
+      this.cities.update(all => [...all, ...rows]);
+      this.loading.set(false);
+    });
+  }
+}
+```
+```text
+Start: 100 cities loaded, about 11 DOM rows exist
+Scroll to row 90: next page requested -> 200 cities, still about 11 DOM rows
+```
+**Why it matters:** both the data and the DOM stay small, and the fixed `itemSize` must match the real row height (48px) or the scrollbar jumps.
+
+### Example 2 — Content projection with default content and `ngProjectAs`
+Since Angular 18 an `ng-content` slot can hold fallback content that shows only when the parent projects nothing. `ngProjectAs` lets a wrapper element match a slot.
+```ts
+@Component({
+  selector: 'app-card',
+  standalone: true,
+  template: `
+    <div class="card">
+      <header><ng-content select="[header]">Untitled</ng-content></header>
+      <section><ng-content /></section>
+      <footer><ng-content select="[footer]">
+        <button>Close</button>
+      </ng-content></footer>
+    </div>
+  `,
+})
+export class CardComponent {}
+```
+```html
+<!-- 1. Everything provided -->
+<app-card>
+  <h2 header>Order 42</h2>
+  <p>3 items</p>
+  <button footer>Pay</button>
+</app-card>
+
+<!-- 2. Only a body: header shows "Untitled", footer shows the Close button -->
+<app-card><p>Just some text</p></app-card>
+
+<!-- 3. A conditional header needs a wrapper; ngProjectAs makes it match the [header] slot -->
+<app-card>
+  <ng-container ngProjectAs="[header]">
+    @if (isDraft) { <h2>Draft</h2> }
+  </ng-container>
+  <p>Body</p>
+</app-card>
+```
+```text
+Case 2 renders: header "Untitled", body "Just some text", footer "Close"
+```
+**Why it matters:** the design system gets sensible defaults, and callers override only what they need.
+
+### Example 3 — A template slot with context (`ngTemplateOutlet`)
+`ng-content` projects fixed markup. When the child owns the data (a list) but the parent owns the look of each row, pass a template and let the child supply the row.
+```ts
+@Component({
+  selector: 'app-list',
+  standalone: true,
+  imports: [NgTemplateOutlet],
+  template: `
+    <ul>
+      @for (item of items(); track $index; let i = $index) {
+        <li>
+          <ng-container
+            [ngTemplateOutlet]="rowTpl() ?? defaultRow"
+            [ngTemplateOutletContext]="{ $implicit: item, index: i }" />
+        </li>
+      }
+    </ul>
+    <ng-template #defaultRow let-item>{{ item }}</ng-template>
+  `,
+})
+export class ListComponent<T> {
+  items = input.required<T[]>();
+  rowTpl = contentChild<TemplateRef<unknown>>('row');
+}
+```
+```html
+<app-list [items]="users">
+  <ng-template #row let-user let-n="index">
+    <strong>{{ n + 1 }}.</strong> {{ user.name }} ({{ user.role }})
+  </ng-template>
+</app-list>
+```
+```text
+1. Ada (admin)
+2. Linus (editor)
+```
+**Why it matters:** this is how Material tables and most component libraries let you customise rows or cells.
+
+### Example 4 — Keep filters and scroll position without a custom `RouteReuseStrategy`
+A custom reuse strategy keeps whole component instances alive, which can hold stale data and memory. For a product list, the usual need is only "come back and see the same filters and scroll position". Put the filters in the URL and ask the router to restore scroll.
+```ts
+// app.config.ts
+provideRouter(
+  routes,
+  withComponentInputBinding(),                                   // query params become inputs
+  withInMemoryScrolling({ scrollPositionRestoration: 'enabled' }) // Back restores scroll
+);
+```
+```ts
+import { Component, computed, inject, input } from '@angular/core';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { Router } from '@angular/router';
+import { switchMap } from 'rxjs';
+
+@Component({ selector: 'app-product-list', standalone: true, templateUrl: './product-list.html' })
+export class ProductListComponent {
+  private router = inject(Router);
+  private api = inject(ProductApi);
+
+  // /products?category=shoes&sort=price  ->  category() = 'shoes', sort() = 'price'
+  category = input<string>();
+  sort = input<string>('name');
+
+  products = toSignal(
+    toObservable(computed(() => ({ c: this.category(), s: this.sort() }))).pipe(
+      switchMap(({ c, s }) => this.api.list(c, s))
+    ),
+    { initialValue: [] as Product[] }
+  );
+
+  setCategory(category: string) {
+    this.router.navigate([], { queryParams: { category }, queryParamsHandling: 'merge' });
+  }
+}
+```
+```text
+/products                         -> all products
+click "shoes"                     -> /products?category=shoes
+open a product, press Back        -> /products?category=shoes (same filter, same scroll position)
+```
+**Why it matters:** the page state is also shareable by link, which a cached component instance cannot give you.
+
+### Example 5 — Override an `InjectionToken` for one route
+The note overrides `LOG_LEVEL` in an `AdminModule`. In a standalone app, give the route its own providers.
+```ts
+export const LOG_LEVEL = new InjectionToken<'DEBUG' | 'ERROR'>('LOG_LEVEL', {
+  providedIn: 'root',
+  factory: () => 'ERROR',
+});
+
+@Injectable({ providedIn: 'root' })
+export class LoggerService {
+  private level = inject(LOG_LEVEL);
+
+  log(msg: string) {
+    if (this.level === 'DEBUG') console.log(msg);
+  }
+}
+
+// routes
+export const routes: Routes = [
+  {
+    path: 'admin',
+    providers: [
+      { provide: LOG_LEVEL, useValue: 'DEBUG' },
+      LoggerService,                 // a fresh LoggerService for this route tree sees DEBUG
+    ],
+    loadChildren: () => import('./admin/admin.routes').then(m => m.adminRoutes),
+  },
+];
+```
+```text
+Inside /admin/*: logger.log('x') prints "x"
+Everywhere else: logger.log('x') prints nothing
+```
+**Why it matters:** the route creates its own environment injector, so the override stays inside that route. Remember to list the service in the same `providers` array, otherwise the root instance (with `ERROR`) is still used.
+
+### Example 6 — Browser-only code with SSR
+`localStorage`, `window` and focus calls fail on the server. Prefer `afterNextRender` for code that must touch the DOM, and set page metadata for SEO.
+```bash
+ng new shop --ssr          # new project with SSR and hydration
+ng add @angular/ssr        # add to an existing project
+```
+```ts
+import { afterNextRender, Component, effect, inject, input, PLATFORM_ID } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
+import { Meta, Title } from '@angular/platform-browser';
+
+@Component({ selector: 'app-product', standalone: true, template: `<h1>{{ product().name }}</h1>` })
+export class ProductComponent {
+  product = input.required<Product>();
+  private title = inject(Title);
+  private meta = inject(Meta);
+  private platformId = inject(PLATFORM_ID);
+
+  constructor() {
+    // runs on the server too: good for SEO tags
+    effect(() => {
+      this.title.setTitle(this.product().name);
+      this.meta.updateTag({ name: 'description', content: this.product().summary });
+    });
+
+    // runs only in the browser, after the first render
+    afterNextRender(() => {
+      const last = localStorage.getItem('lastViewed');
+      console.log('last viewed', last);
+      localStorage.setItem('lastViewed', String(this.product().id));
+    });
+  }
+
+  addToWishlist() {
+    if (isPlatformBrowser(this.platformId)) {
+      localStorage.setItem('wish', String(this.product().id));
+    }
+  }
+}
+```
+**Why it matters:** search engines get the title and description in the server HTML, and nothing in the component throws `localStorage is not defined` on the server.
+
+> [!TIP]
+> `@nguniversal/express-engine` from the note is the old package. Current projects use `@angular/ssr`, and hydration is on with `provideClientHydration()`.
+
+### Practice
+1. Add a virtual scroll viewport with `itemSize="60"` to a component that shows a 5,000-item array called `logs`. Which import do you need?
+   **Answer:** import `ScrollingModule` (or `CdkVirtualScrollViewport` and `CdkVirtualForOf`) from `@angular/cdk/scrolling`, then `<cdk-virtual-scroll-viewport itemSize="60" style="height: 400px"><div *cdkVirtualFor="let l of logs">{{ l }}</div></cdk-virtual-scroll-viewport>`.
+2. A `CardComponent` has one default slot and one `[footer]` slot. Which slot gets `<button footer>Save</button>`, and where does `<p>Hi</p>` go?
+   **Answer:** the button goes to the `[footer]` slot (it matches the `select`), and `<p>Hi</p>` goes to the default `<ng-content />`.
+3. Create a token `PAGE_SIZE` with default 20 and read it in a service.
+   **Answer:**
+   ```ts
+   export const PAGE_SIZE = new InjectionToken<number>('PAGE_SIZE', { providedIn: 'root', factory: () => 20 });
+   // in a service: private pageSize = inject(PAGE_SIZE);
+   ```
+<!-- examples:end -->

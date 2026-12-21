@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Set 13
+<!-- part: Components, Templates & Communication -->
+# Angular Interview Set 13 — switchMap, Pure Pipes, async Pipe & Template Refs
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->

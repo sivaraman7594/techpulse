@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular set 19 - api related
+<!-- part: HTTP, API Integration, Interceptors & Security -->
+# Angular Interview Set 19 — API Adapters, Mocking, forkJoin & Validation Errors
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -312,3 +312,211 @@ private getProgress(event: HttpEvent<any>): number | null {
   }
 }
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples show the note's API patterns in modern Angular: a functional mock interceptor, typed forms with server errors, a signal-based search, `forkJoin` with per-call error handling, and a full upload service and component.
+
+### Example 1 — Functional mock interceptor with a small route table
+The note's mock interceptor is class-based and handles one URL. Here is a functional version that supports several routes and a fake delay, enabled only through a flag.
+```ts
+// mock-api.interceptor.ts
+import { HttpInterceptorFn, HttpResponse } from '@angular/common/http';
+import { delay, of } from 'rxjs';
+
+const mocks: Record<string, unknown> = {
+  'GET /api/users': [{ user_id: 1, user_name: 'Ann', status: 'active' }],
+  'GET /api/settings': { theme: 'dark' },
+};
+
+export const mockApiInterceptor: HttpInterceptorFn = (req, next) => {
+  const key = `${req.method} ${req.url}`;
+  if (key in mocks) {
+    return of(new HttpResponse({ status: 200, body: mocks[key] })).pipe(delay(300));
+  }
+  return next(req); // not mocked: go to the real backend
+};
+
+// app.config.ts
+import { environment } from '../environments/environment';
+
+const interceptors = environment.useMockApi ? [mockApiInterceptor] : [];
+
+export const appConfig: ApplicationConfig = {
+  providers: [provideHttpClient(withInterceptors(interceptors))],
+};
+```
+```text
+GET /api/users    -> 200 (after 300 ms) [{"user_id":1,"user_name":"Ann","status":"active"}]
+GET /api/orders   -> forwarded to the real server
+```
+**Why it matters:** the fake data uses the backend's DTO shape, so the adapter from the note is tested too, and the delay lets you see loading states.
+
+### Example 2 — Server validation errors on a typed reactive form
+The note loops over `this.form.controls[field]`. With typed forms, use `get` and show the message with the new control flow. Also handle ASP.NET Core's `ValidationProblemDetails` shape, where each field has an array of messages.
+```ts
+form = inject(FormBuilder).nonNullable.group({
+  email: ['', [Validators.required, Validators.email]],
+  age: [18],
+});
+
+onSubmit() {
+  this.userService.createUser(this.form.getRawValue()).subscribe({
+    next: () => this.router.navigate(['/users']),
+    error: (err: HttpErrorResponse) => {
+      if (err.status !== 400) return;
+      // ASP.NET Core: { "errors": { "Email": ["Invalid format"], "Age": ["Must be over 18"] } }
+      const errors = err.error?.errors as Record<string, string[]> | undefined;
+      for (const [field, messages] of Object.entries(errors ?? {})) {
+        const name = field.charAt(0).toLowerCase() + field.slice(1); // Email -> email
+        const control = this.form.get(name);
+        control?.setErrors({ serverError: messages.join(' ') });
+        control?.markAsTouched();
+      }
+    },
+  });
+}
+```
+```html
+<input formControlName="email" />
+@if (form.controls.email.errors?.['serverError']; as msg) {
+  <small class="error">{{ msg }}</small>
+}
+```
+```json
+{ "title": "One or more validation errors occurred.", "status": 400,
+  "errors": { "Email": ["Invalid format"], "Age": ["Must be over 18"] } }
+```
+> [!WARNING]
+> `setErrors` is cleared on the next validation run of that control. That is good (the error disappears when the user edits the field), but do not set the error on a control and expect it to stay forever.
+
+**Why it matters:** each message appears next to its own field, and the property-name mapping removes the "Email vs email" mismatch that often breaks this feature.
+
+### Example 3 — Search with signals: `toObservable`, `switchMap` and `toSignal`
+The note uses a `Subject`. In Angular 16+ the input can be a signal, with the RxJS part kept only for timing and cancelling.
+```ts
+import { Component, inject, signal } from '@angular/core';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { debounceTime, distinctUntilChanged, switchMap, of, catchError } from 'rxjs';
+
+@Component({
+  selector: 'app-search',
+  standalone: true,
+  template: `
+    <input [value]="term()" (input)="term.set($any($event.target).value)" />
+    <ul>
+      @for (r of results(); track r.id) { <li>{{ r.name }}</li> }
+    </ul>
+  `,
+})
+export class SearchComponent {
+  private data = inject(DataService);
+  term = signal('');
+
+  results = toSignal(
+    toObservable(this.term).pipe(
+      debounceTime(300),
+      distinctUntilChanged(),
+      switchMap(t =>
+        t.length < 2 ? of([]) : this.data.search(t).pipe(catchError(() => of([])))
+      ),
+    ),
+    { initialValue: [] as { id: number; name: string }[] },
+  );
+}
+```
+**Why it matters:** `toSignal` unsubscribes automatically when the component is destroyed, which covers the "cancel on navigate" case, and `switchMap` cancels the older HTTP call when a new term arrives.
+
+### Example 4 — `forkJoin` where one failure should not break the dashboard
+In the note one failing call fails everything. Often a dashboard should still render with partial data.
+```ts
+import { forkJoin, of, catchError } from 'rxjs';
+
+loadDashboard() {
+  this.isLoading.set(true);
+
+  forkJoin({
+    profile: this.http.get<Profile>('/api/profile'),               // required
+    settings: this.http.get<Settings>('/api/settings')
+      .pipe(catchError(() => of(null))),                           // optional
+    notifications: this.http.get<Notice[]>('/api/notifications')
+      .pipe(catchError(() => of([] as Notice[]))),                 // optional
+  }).subscribe({
+    next: r => {
+      this.dashboard.set(r);
+      this.isLoading.set(false);
+    },
+    error: () => {            // only the required call can reach here
+      this.error.set('Profile could not be loaded');
+      this.isLoading.set(false);
+    },
+  });
+}
+```
+```text
+profile 200, settings 500, notifications 200
+=> dashboard = { profile, settings: null, notifications: [...] }
+```
+**Why it matters:** `catchError` per call turns a hard failure into a default value, so you decide which calls are essential.
+
+### Example 5 — Upload service and component with progress bar and cancel
+The note returns a number from the service. This version also supports cancel (by unsubscribing) and shows a `<progress>` element.
+```ts
+// upload.service.ts
+@Injectable({ providedIn: 'root' })
+export class UploadService {
+  private http = inject(HttpClient);
+
+  upload(file: File): Observable<{ percent: number; done: boolean }> {
+    const body = new FormData();
+    body.append('file', file, file.name);
+
+    return this.http.post('/api/upload', body, {
+      reportProgress: true,
+      observe: 'events',
+    }).pipe(
+      map((e): { percent: number; done: boolean } | null => {
+        if (e.type === HttpEventType.UploadProgress)
+          return { percent: Math.round((100 * e.loaded) / (e.total ?? e.loaded)), done: false };
+        if (e.type === HttpEventType.Response) return { percent: 100, done: true };
+        return null;
+      }),
+      filter((x): x is { percent: number; done: boolean } => x !== null),
+    );
+  }
+}
+
+// upload.component.ts
+export class UploadComponent {
+  private svc = inject(UploadService);
+  percent = signal(0);
+  private sub?: Subscription;
+
+  onFile(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    if (!file) return;
+    this.sub = this.svc.upload(file).subscribe(s => this.percent.set(s.percent));
+  }
+  cancel() { this.sub?.unsubscribe(); this.percent.set(0); }
+}
+```
+```html
+<input type="file" #f (change)="onFile(f)" />
+<progress max="100" [value]="percent()"></progress> {{ percent() }}%
+<button (click)="cancel()">Cancel</button>
+```
+**Why it matters:** unsubscribing from an `HttpClient` call aborts the browser request, so cancel needs no extra code.
+
+### Practice
+1. Write a `toUser` adapter for one DTO `{ user_id, user_name }` as a pure function and use it with `map`.
+   **Answer:**
+   ```ts
+   const toUser = (d: UserApiDTO): User => ({ id: d.user_id, fullName: d.user_name, isActive: d.status === 'active' });
+   getUsers() { return this.http.get<UserApiDTO[]>('/api/users').pipe(map(list => list.map(toUser))); }
+   ```
+2. You need two calls where the second needs the first's result (user, then the user's orders). Which operator?
+   **Answer:** `switchMap` (or `concatMap`): `this.http.get<User>('/api/me').pipe(switchMap(u => this.http.get<Order[]>(`/api/users/${u.id}/orders`)))`. `forkJoin` is only for independent calls.
+3. What is the difference between `combineLatest` and `forkJoin` for `[of(1), of(2)]` with a `BehaviorSubject` as a third source?
+   **Answer:** `forkJoin` waits for completion, so a `BehaviorSubject` that never completes means it never emits. `combineLatest` emits as soon as every source has a value and again after each new value.
+<!-- examples:end -->

@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# ASP.NET vs Core vs MVC, DI and SQL answers (2026)
+<!-- part: Interview Q&A — Mixed Full-Stack Sets -->
+# ASP.NET vs Core vs MVC, DI, SQL, React & Middleware Answers (2026)
 > From your notes · Welcome! · updated 3 Feb 2026
 
 <!-- visual:start -->
@@ -497,3 +497,245 @@ public static class RequestLoggingMiddlewareExtensions
 ```
 
 Let me know if you want deeper dive into any part (index seek vs scan, covering index demo, React Suspense + data fetching, middleware ordering pitfalls, etc.)!
+
+<!-- examples:start -->
+## More examples & practice
+
+The note answers each question with a short snippet or a table. These examples go one step further: the options pattern for DI, a per-department salary query, an indexing before-and-after, a short-circuiting middleware, and two React patterns in TypeScript.
+
+### Example 1 — Options pattern with validation at startup
+The note says "use the options pattern for config" in one line. Here settings are bound from `appsettings.json`, validated when the app starts, and injected.
+```json
+{
+  "Smtp": { "Host": "smtp.example.com", "Port": 587 }
+}
+```
+```csharp
+public sealed class SmtpSettings
+{
+    [Required] public string Host { get; init; } = "";
+    [Range(1, 65535)] public int Port { get; init; }
+}
+
+// Program.cs
+builder.Services.AddOptions<SmtpSettings>()
+    .BindConfiguration("Smtp")
+    .ValidateDataAnnotations()
+    .ValidateOnStart();                  // fail fast instead of failing at the first email
+
+builder.Services.AddScoped<IEmailService, SmtpEmailService>();
+
+public sealed class SmtpEmailService(IOptions<SmtpSettings> options) : IEmailService
+{
+    private readonly SmtpSettings _smtp = options.Value;
+    public Task SendAsync(string to, string body) { /* use _smtp.Host and _smtp.Port */ return Task.CompletedTask; }
+}
+```
+If `Host` is missing the app refuses to start:
+```text
+Microsoft.Extensions.Options.OptionsValidationException:
+DataAnnotation validation failed for 'SmtpSettings' members: 'Host' with the error: 'The Host field is required.'.
+```
+**Why it matters:** A typo in configuration is found at deployment time, not by a customer. Use `IOptionsSnapshot<T>` (scoped) or `IOptionsMonitor<T>` (singleton) when values must reload without a restart.
+
+### Example 2 — Second highest salary per department
+The note finds the overall second highest salary. Interviewers often follow up with "per department" and "what about ties?". Sample data:
+```sql
+CREATE TABLE Departments (DeptId INT PRIMARY KEY, DeptName VARCHAR(50));
+CREATE TABLE Employees (
+    EmpId INT PRIMARY KEY, Name VARCHAR(50), DeptId INT, ManagerId INT NULL,
+    Salary DECIMAL(10,2), HireDate DATE);
+
+INSERT INTO Departments VALUES (1,'IT'), (2,'HR'), (3,'Sales');
+INSERT INTO Employees VALUES
+ (1,'Asha',1,NULL,90000,'2019-03-01'), (2,'Ben',1,1,80000,'2020-06-15'),
+ (3,'Chitra',1,1,80000,'2021-01-10'),  (4,'Dev',2,NULL,60000,'2018-09-01'),
+ (5,'Esha',2,4,55000,'2022-02-20'),    (6,'Farid',3,NULL,70000,'2017-11-05'),
+ (7,'Gita',3,6,65000,'2021-07-01'),    (8,'Hari',3,6,65000,'2023-04-12');
+```
+```sql
+SELECT d.DeptName, x.Name, x.Salary
+FROM (
+    SELECT Name, DeptId, Salary,
+           DENSE_RANK() OVER (PARTITION BY DeptId ORDER BY Salary DESC) AS rnk
+    FROM Employees
+) AS x
+JOIN Departments d ON d.DeptId = x.DeptId
+WHERE x.rnk = 2
+ORDER BY d.DeptName, x.Name;
+```
+| DeptName | Name | Salary |
+|---|---|---|
+| HR | Esha | 55000.00 |
+| IT | Ben | 80000.00 |
+| IT | Chitra | 80000.00 |
+| Sales | Gita | 65000.00 |
+| Sales | Hari | 65000.00 |
+
+`ROW_NUMBER()` would return only one of Ben and Chitra. `RANK()` breaks when the top salary is tied: two people on 90000 would both get rank 1 and the next salary would get rank 3, so there would be no rank 2. `DENSE_RANK()` always gives rank 2 to the second distinct salary.
+
+**Why it matters:** For the overall (not per-department) version, wrap it so you get `NULL` instead of no row when there is no second salary: `SELECT (SELECT DISTINCT Salary FROM Employees ORDER BY Salary DESC OFFSET 1 ROW FETCH NEXT 1 ROW ONLY) AS SecondHighestSalary;`
+
+### Example 3 — Covering index: before and after
+The note describes covering indexes in a table. This shows the difference on `Orders(OrderId, CustomerId, OrderDate, Amount)` with the clustered primary key on `OrderId`.
+```sql
+SET STATISTICS IO ON;
+
+-- Query we want to speed up
+SELECT OrderDate, Amount
+FROM Orders
+WHERE CustomerId = 42
+ORDER BY OrderDate;
+-- Plan: Clustered Index Scan on PK_Orders, then Sort
+
+CREATE NONCLUSTERED INDEX IX_Orders_Customer_Date
+    ON Orders (CustomerId, OrderDate)   -- key columns: filter first, then sort order
+    INCLUDE (Amount);                   -- extra column stored only in the leaf level
+-- Plan now: Index Seek on IX_Orders_Customer_Date, no Sort, no Key Lookup
+```
+| Version | Operator | Logical reads (example numbers) |
+|---|---|---|
+| No index | Clustered Index Scan + Sort | 5,200 |
+| Covering index | Index Seek | 4 |
+
+Column order matters. This index helps `WHERE CustomerId = 42` but not `WHERE OrderDate = '2026-01-01'` alone, because the leading key is `CustomerId`.
+```sql
+-- Find indexes that are written to but never read (drop candidates)
+SELECT OBJECT_NAME(i.object_id) AS TableName, i.name AS IndexName,
+       s.user_seeks, s.user_scans, s.user_lookups, s.user_updates
+FROM sys.indexes i
+LEFT JOIN sys.dm_db_index_usage_stats s
+       ON s.object_id = i.object_id AND s.index_id = i.index_id AND s.database_id = DB_ID()
+WHERE OBJECTPROPERTY(i.object_id, 'IsUserTable') = 1
+  AND i.type_desc = 'NONCLUSTERED'
+ORDER BY s.user_updates DESC;
+```
+> [!WARNING]
+> The usage statistics reset when SQL Server restarts, so do not drop an index based on a freshly restarted server.
+
+### Example 4 — Middleware that short-circuits, on a branch with Map
+The note explains that middleware can return early. This protects only the `/admin` branch with an API key and leaves the rest of the app open.
+```csharp
+var app = WebApplication.CreateBuilder(args).Build();
+
+app.Map("/admin", admin =>
+{
+    admin.Use(async (context, next) =>
+    {
+        if (!context.Request.Headers.TryGetValue("X-Api-Key", out var key) || key != "secret-123")
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsync("Missing or invalid API key");
+            return;                               // short-circuit: next() is NOT called
+        }
+        await next();
+    });
+
+    admin.Run(async context => await context.Response.WriteAsync("Admin area"));   // terminal
+});
+
+app.MapGet("/", () => "Public home");
+app.Run();
+```
+```text
+GET /                                  -> 200 Public home
+GET /admin                             -> 401 Missing or invalid API key
+GET /admin   (X-Api-Key: secret-123)   -> 200 Admin area
+```
+**Why it matters:** `Use` can call the next step, `Run` ends the pipeline, and `Map` creates a separate branch (the path prefix `/admin` is removed from `Request.Path` inside the branch). In real code compare keys with `CryptographicOperations.FixedTimeEquals` and read the key from configuration.
+
+### Example 5 — React: a typed fetch hook that cancels old requests
+The note's fetch component works, but it has no TypeScript types and can set state after the component is gone. A small hook fixes both.
+```tsx
+import { useEffect, useState } from "react";
+
+type State<T> = { data: T | null; loading: boolean; error: string | null };
+
+export function useFetch<T>(url: string): State<T> {
+  const [state, setState] = useState<State<T>>({ data: null, loading: true, error: null });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setState({ data: null, loading: true, error: null });
+
+    fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } })
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<T>;
+      })
+      .then(data => setState({ data, loading: false, error: null }))
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;   // ignore cancelled request
+        setState({ data: null, loading: false, error: err instanceof Error ? err.message : "Unknown error" });
+      });
+
+    return () => controller.abort();      // cleanup: runs on unmount or when url changes
+  }, [url]);
+
+  return state;
+}
+
+type Product = { id: number; name: string; price: number };
+
+export function ProductTable() {
+  const { data, loading, error } = useFetch<Product[]>("/api/products");
+  if (loading) return <p>Loading products...</p>;
+  if (error) return <p role="alert">Error: {error}</p>;
+  return (
+    <table>
+      <thead><tr><th>ID</th><th>Name</th><th>Price</th></tr></thead>
+      <tbody>
+        {data!.map(p => <tr key={p.id}><td>{p.id}</td><td>{p.name}</td><td>{p.price}</td></tr>)}
+      </tbody>
+    </table>
+  );
+}
+```
+**Why it matters:** In React 18 Strict Mode (development) effects run twice on mount, so cancelling the first request avoids duplicate work and race conditions. For bigger apps, libraries such as TanStack Query add caching on top of this idea.
+
+### Example 6 — React.memo: see which renders are skipped
+Typing in a parent input re-renders the parent on every key. With `memo`, `useCallback` and `useMemo`, the child rows do not re-render.
+```tsx
+import { memo, useCallback, useMemo, useState } from "react";
+
+type Item = { id: number; name: string };
+
+const Row = memo(function Row({ item, onDelete }: { item: Item; onDelete: (id: number) => void }) {
+  console.log("render row", item.id);
+  return <li>{item.name} <button onClick={() => onDelete(item.id)}>Delete</button></li>;
+});
+
+export function List() {
+  const [items, setItems] = useState<Item[]>([{ id: 1, name: "Laptop" }, { id: 2, name: "Mouse" }]);
+  const [filter, setFilter] = useState("");
+
+  const onDelete = useCallback((id: number) => setItems(prev => prev.filter(i => i.id !== id)), []);
+  const visible = useMemo(
+    () => items.filter(i => i.name.toLowerCase().includes(filter.toLowerCase())),
+    [items, filter]);
+
+  return (
+    <>
+      <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter" />
+      <ul>{visible.map(i => <Row key={i.id} item={i} onDelete={onDelete} />)}</ul>
+    </>
+  );
+}
+```
+```text
+(first render)            render row 1
+                          render row 2
+(type "l" in the box)     (nothing logged)
+```
+Typing "l" re-renders `List`, and `visible` now holds only Laptop. Mouse is removed. Laptop receives the same `item` object and the same `onDelete` function as before, so `memo` skips it. Without `memo` and `useCallback`, "render row 1" would be logged on every key press.
+> [!TIP]
+> Measure first with the React DevTools Profiler. `memo` costs a prop comparison on every render, so it only pays off for rows that are expensive to render or very numerous.
+
+### Practice
+1. Write the query for the top earner in each department, returning one row per department even when there is a tie.
+   **Answer:** `SELECT DeptId, Name, Salary FROM (SELECT DeptId, Name, Salary, ROW_NUMBER() OVER (PARTITION BY DeptId ORDER BY Salary DESC, HireDate) AS rn FROM Employees) x WHERE rn = 1;` The `HireDate` tie-breaker makes the result repeatable.
+2. In what order must `UseAuthentication`, `UseAuthorization` and `UseRouting` appear, and why?
+   **Answer:** `UseRouting`, then `UseAuthentication`, then `UseAuthorization`. Authorization needs to know which endpoint was matched (from routing) and who the user is (from authentication).
+3. A scoped `IEmailService` is injected into a singleton hosted service and the app throws at startup. Fix it.
+   **Answer:** Inject `IServiceScopeFactory` into the hosted service, create a scope per run (`using var scope = factory.CreateScope();`), and resolve `IEmailService` from `scope.ServiceProvider`.
+<!-- examples:end -->

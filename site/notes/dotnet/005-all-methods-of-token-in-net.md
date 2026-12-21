@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# All Methods of token in .Net
+<!-- part: Authentication, Tokens, JWT & OAuth -->
+# Token Passing in ASP.NET Core — Bearer, Cookies, Pipeline & Anti-Forgery
 > From your notes · Token · updated 8 Mar 2026
 
 <!-- visual:start -->
@@ -299,3 +299,217 @@ public IActionResult Submit()
 4.  **Population:** `HttpContext.User` is populated.
 5.  **Consumption:** Developer accesses `User` claims in logic.
 6.  **Forwarding:** If calling downstream services, developer manually copies the token to `HttpClient` headers.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains how tokens arrive and are validated, but it never shows how a token is created, how an endpoint reads claims, or how to forward a token safely. These examples fill those gaps.
+
+### Example 1 — Issuing a JWT from a login endpoint
+The note covers validation only. To test it you need a token, so here is the sending side: a login endpoint that builds claims and signs a short-lived JWT.
+```csharp
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
+using Microsoft.IdentityModel.Tokens;
+
+app.MapPost("/login", (LoginRequest req, IConfiguration cfg) =>
+{
+    // Demo check only. Real apps verify a password hash from the database.
+    if (req.UserName != "asha" || req.Password != "Secret#123")
+        return Results.Unauthorized();
+
+    var claims = new[]
+    {
+        new Claim(JwtRegisteredClaimNames.Sub, "42"),
+        new Claim(ClaimTypes.Name, req.UserName),
+        new Claim(ClaimTypes.Role, "Admin")
+    };
+
+    var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(cfg["Jwt:Key"]!)); // 32+ chars for HS256
+    var token = new JwtSecurityToken(
+        issuer: cfg["Jwt:Issuer"],
+        audience: cfg["Jwt:Audience"],
+        claims: claims,
+        expires: DateTime.UtcNow.AddMinutes(15),
+        signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
+
+    return Results.Ok(new { access_token = new JwtSecurityTokenHandler().WriteToken(token) });
+});
+
+public record LoginRequest(string UserName, string Password);
+```
+```text
+POST /login  {"userName":"asha","password":"Secret#123"}
+200 {"access_token":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI0MiIs..."}
+```
+**Why it matters:** the `Issuer`, `Audience` and `Key` used here must match the `TokenValidationParameters` in the note's `AddJwtBearer`, otherwise every request is a 401.
+
+> [!WARNING]
+> Keep the signing key in user-secrets or Key Vault, not in `appsettings.json` that is committed to Git. Use a short lifetime (5 to 15 minutes) and a refresh token for longer sessions.
+
+### Example 2 — Reading claims in an endpoint, a controller and a service
+The note's table says how to reach `User`, but not what it looks like in practice. The same `ClaimsPrincipal` is available in three places.
+```csharp
+// 1. Minimal API: ClaimsPrincipal is injected
+app.MapGet("/me", (ClaimsPrincipal user) => new
+{
+    Id = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub"),
+    Name = user.Identity?.Name,
+    IsAdmin = user.IsInRole("Admin"),
+    Claims = user.Claims.Select(c => new { c.Type, c.Value })
+}).RequireAuthorization();
+
+// 2. Controller: User property
+[Authorize]
+[HttpGet("api/orders/mine")]
+public IActionResult MyOrders() =>
+    Ok(_orders.ForUser(User.FindFirstValue(ClaimTypes.NameIdentifier)!));
+
+// 3. Service: wrap IHttpContextAccessor once, so other code never touches HttpContext
+public interface ICurrentUser { string? Id { get; } bool IsAdmin { get; } }
+
+public class CurrentUser(IHttpContextAccessor accessor) : ICurrentUser
+{
+    private ClaimsPrincipal? User => accessor.HttpContext?.User;
+    public string? Id => User?.FindFirstValue(ClaimTypes.NameIdentifier);
+    public bool IsAdmin => User?.IsInRole("Admin") ?? false;
+}
+
+// Program.cs
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentUser, CurrentUser>();
+```
+`GET /me` with a valid token:
+```json
+{
+  "id": "42",
+  "name": "asha",
+  "isAdmin": true,
+  "claims": [
+    { "type": "sub", "value": "42" },
+    { "type": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name", "value": "asha" },
+    { "type": "http://schemas.microsoft.com/ws/2008/06/identity/claims/role", "value": "Admin" }
+  ]
+}
+```
+**Why it matters:** the claim type names are long URIs because the JWT handler maps short names like `role` to .NET types. Use `ClaimTypes.*` constants and wrap them in one service so the mapping lives in one place.
+
+### Example 3 — Forward the caller's token with a DelegatingHandler
+The note's `ApiService` sets `DefaultRequestHeaders.Authorization` on a shared `HttpClient`, which is not safe when requests run in parallel. A message handler sets the header per outgoing request instead.
+```csharp
+public class BearerTokenHandler(IHttpContextAccessor accessor) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken ct)
+    {
+        // Copy the incoming Authorization header to the outgoing call
+        var incoming = accessor.HttpContext?.Request.Headers.Authorization.ToString();
+        if (!string.IsNullOrEmpty(incoming) &&
+            AuthenticationHeaderValue.TryParse(incoming, out var header))
+        {
+            request.Headers.Authorization = header;
+        }
+        return base.SendAsync(request, ct);
+    }
+}
+
+// Program.cs
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddTransient<BearerTokenHandler>();
+builder.Services.AddHttpClient<InventoryClient>(c =>
+        c.BaseAddress = new Uri("https://inventory.internal/"))
+    .AddHttpMessageHandler<BearerTokenHandler>();
+
+public class InventoryClient(HttpClient http)
+{
+    public Task<StockDto?> GetStockAsync(string sku) =>
+        http.GetFromJsonAsync<StockDto>($"api/stock/{sku}");
+}
+public record StockDto(string Sku, int Quantity);
+```
+```text
+Browser -> Orders API   : Authorization: Bearer eyJ...A
+Orders API -> Inventory : Authorization: Bearer eyJ...A   (added by the handler)
+```
+**Why it matters:** every call made through `InventoryClient` carries the token automatically, and no code can forget it.
+
+> [!TIP]
+> `HttpContext.GetTokenAsync("access_token")` from the note returns a value only if the token was saved, for example `AddJwtBearer(o => o.SaveToken = true)`. Reading the header, as above, always works.
+
+### Example 4 — Cookie login with an anti-forgery token for a SPA
+Cookie authentication needs CSRF protection, and a JavaScript front end needs a way to get the token. This sends the request token in a header, as mentioned in the note (`X-XSRF-TOKEN`).
+```csharp
+// Program.cs
+builder.Services.AddAntiforgery(o => o.HeaderName = "X-XSRF-TOKEN");
+
+// The SPA calls this once after login to get a request token
+app.MapGet("/antiforgery/token", (IAntiforgery antiforgery, HttpContext ctx) =>
+{
+    var tokens = antiforgery.GetAndStoreTokens(ctx);   // also sets the cookie part
+    return Results.Ok(new { token = tokens.RequestToken });
+}).RequireAuthorization();
+
+// A state-changing JSON endpoint validates the header itself
+app.MapPost("/orders", async (OrderDto dto, IAntiforgery antiforgery, HttpContext ctx) =>
+{
+    try { await antiforgery.ValidateRequestAsync(ctx); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest("Invalid anti-forgery token"); }
+
+    return Results.Created("/orders/1", dto);
+}).RequireAuthorization();
+
+public record OrderDto(string Sku, int Quantity);
+```
+```ts
+// SPA side
+const { token } = await (await fetch('/antiforgery/token')).json();
+
+const res = await fetch('/orders', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': token },
+  body: JSON.stringify({ sku: 'A1', quantity: 2 })
+});
+```
+```text
+With header    : 201 Created
+Without header : 400 Invalid anti-forgery token
+```
+**Why it matters:** a cookie is sent by the browser automatically, even from an attacker's page. The header value cannot be added by another site, so it proves the call came from your app.
+
+### Example 5 — 401 vs 403 with a role policy
+The note says the pipeline ends in "401 or 403". This shows exactly when each happens, using a policy so the rule has a name.
+```csharp
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy("AdminOnly", p => p.RequireRole("Admin"))
+    .AddPolicy("Reports", p => p.RequireAuthenticatedUser()
+                                .RequireClaim("department", "Finance", "Audit"));
+
+app.MapGet("/admin/users", () => "user list").RequireAuthorization("AdminOnly");
+app.MapGet("/reports/monthly", () => "report").RequireAuthorization("Reports");
+```
+Calls with curl:
+```bash
+curl -i https://localhost:5001/admin/users
+curl -i https://localhost:5001/admin/users -H "Authorization: Bearer <token of a normal user>"
+curl -i https://localhost:5001/admin/users -H "Authorization: Bearer <token of an admin>"
+```
+```text
+HTTP/1.1 401 Unauthorized          <- no token: WHO are you?
+HTTP/1.1 403 Forbidden             <- valid token, but not Admin: you may not do this
+HTTP/1.1 200 OK                    <- valid token with role Admin
+```
+**Why it matters:** 401 means authentication failed or is missing (the client should log in again). 403 means the identity is known but lacks permission (logging in again will not help).
+
+### Practice
+1. Make an endpoint `GET /whoami` that returns the user id or `401` when the caller is anonymous.
+   **Answer:**
+   ```csharp
+   app.MapGet("/whoami", (ClaimsPrincipal user) =>
+       user.FindFirstValue(ClaimTypes.NameIdentifier)).RequireAuthorization();
+   ```
+2. A token is signed correctly, but the API returns 401 with the header `WWW-Authenticate: Bearer error="invalid_token", error_description="The audience '...' is invalid"`. What do you check?
+   **Answer:** the `aud` claim of the token against `ValidAudience` in `TokenValidationParameters` (for example `Jwt:Audience` in settings).
+3. Why do we put the token lifetime in `expires:` and also keep `ValidateLifetime = true`?
+   **Answer:** `expires` writes the `exp` claim into the token. `ValidateLifetime` makes the API reject the token after that time. Without it an old token would work forever.
+<!-- examples:end -->

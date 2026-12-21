@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Complete .NET Core Interview Guide: 300+ Questions with Detailed Explanations (Deepseek)
+<!-- part: Interview Q&A — Differences Series -->
+# .NET Core Interview Guide — 300+ Questions on C#, Web API, DI & Microservices (Deepseek)
 > From your notes · Deepseek · updated 13 Aug 2026
 
 <!-- visual:start -->
@@ -577,7 +577,7 @@ Use streaming uploads (`Stream.CopyToAsync`) to avoid loading the entire file in
 **Answer:**
 
 ```yaml
-# .github/workflows/dotnet.yml
+# .NET Core Interview Guide — 300+ Questions on C#, Web API, DI & Microservices (Deepseek)
 name: .NET Core Build and Deploy
 
 on:

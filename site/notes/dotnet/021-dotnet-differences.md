@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# DOTNET differences
+<!-- part: Interview Q&A — Differences Series -->
+# .NET Differences Interview Set 1 — C#, DI Lifetimes, LINQ, MVC & Memory
 > From your notes · differences · updated 10 Mar 2026
 
 <!-- visual:start -->
@@ -366,3 +366,248 @@ public ActionResult Save()
     return RedirectToAction("Index");
 }
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains each pair with a short snippet. These examples let you run and observe six of them: abstract class vs interface (with default members), DI lifetimes, Task vs Thread, the AddControllers family, TempData, and boxing cost.
+
+### Example 1 — Abstract class state vs interface default members
+The note says an abstract class holds state and an interface is a capability. This shows both together, including the catch that default interface members are only visible through the interface type.
+```csharp
+var mia = new Manager("Mia");
+var dev = new Developer("Dan");
+
+mia.Work();
+// mia.SendEmail("boss@x.com");            // compile error CS1061: not visible on the class type
+((IEmailSender)mia).SendEmail("boss@x.com");   // uses the default implementation
+
+IEmailSender sender = dev;
+sender.SendEmail("boss@x.com");                // uses Developer's own implementation
+Console.WriteLine(mia.Bonus());
+
+public interface IEmailSender
+{
+    void SendEmail(string to) => Console.WriteLine($"Default email sent to {to}");
+}
+
+public abstract class Employee(string name)       // state and constructor: not possible in an interface
+{
+    public string Name { get; } = name;
+    protected decimal BaseSalary { get; init; } = 50_000m;
+    public abstract void Work();
+    public virtual decimal Bonus() => BaseSalary * 0.05m;
+}
+
+public class Manager(string name) : Employee(name), IEmailSender
+{
+    public override void Work() => Console.WriteLine($"{Name} is managing the team");
+    public override decimal Bonus() => base.Bonus() + 5_000m;
+}
+
+public class Developer(string name) : Employee(name), IEmailSender
+{
+    public override void Work() => Console.WriteLine($"{Name} is coding");
+    public void SendEmail(string to) => Console.WriteLine($"Dev email to {to}");   // replaces the default
+}
+```
+```text
+Mia is managing the team
+Default email sent to boss@x.com
+Dev email to boss@x.com
+7500.00
+```
+**Why it matters:** Pick an abstract class when subclasses share data and constructor logic, and an interface for a capability that unrelated classes can add. Default interface members are meant for evolving a published interface without breaking implementers.
+
+### Example 2 — See the three DI lifetimes in a running API
+One `Operation` class is registered three times with different lifetimes. The endpoint and a service both receive them, and the ids show who shares what.
+```csharp
+public interface ITransientOp { string Id { get; } }
+public interface IScopedOp    { string Id { get; } }
+public interface ISingletonOp { string Id { get; } }
+
+public class Operation : ITransientOp, IScopedOp, ISingletonOp
+{
+    public string Id { get; } = Guid.NewGuid().ToString("N")[..4];   // short id for readability
+}
+
+public class Consumer(ITransientOp t, IScopedOp s, ISingletonOp g)
+{
+    public object Ids() => new { transient = t.Id, scoped = s.Id, singleton = g.Id };
+}
+
+// Program.cs
+builder.Services.AddTransient<ITransientOp, Operation>();
+builder.Services.AddScoped<IScopedOp, Operation>();
+builder.Services.AddSingleton<ISingletonOp, Operation>();
+builder.Services.AddTransient<Consumer>();
+
+app.MapGet("/ids", (ITransientOp t, IScopedOp s, ISingletonOp g, Consumer c) => new
+{
+    endpoint = new { transient = t.Id, scoped = s.Id, singleton = g.Id },
+    service = c.Ids()
+});
+```
+```json
+// first request
+{ "endpoint": { "transient": "a1f3", "scoped": "09bc", "singleton": "77de" },
+  "service":  { "transient": "c4d2", "scoped": "09bc", "singleton": "77de" } }
+
+// second request
+{ "endpoint": { "transient": "5e10", "scoped": "b3a8", "singleton": "77de" },
+  "service":  { "transient": "d9f7", "scoped": "b3a8", "singleton": "77de" } }
+```
+Read it column by column. Transient changes everywhere, scoped is the same inside one request but changes between requests, singleton never changes.
+
+> [!TIP]
+> In an interview, offer this experiment. It proves you have seen the lifetimes behave, not just memorised them.
+
+### Example 3 — Task vs Thread: cancellation and exceptions
+Tasks bring two things raw threads do not: cooperative cancellation and exceptions that flow back to the caller.
+```csharp
+static async Task CountAsync(CancellationToken ct)
+{
+    var n = 0;
+    while (true)
+    {
+        await Task.Delay(100, ct);          // throws when ct is cancelled
+        Console.WriteLine($"tick {++n}");
+    }
+}
+
+using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
+try { await CountAsync(cts.Token); }
+catch (OperationCanceledException) { Console.WriteLine("cancelled"); }
+
+// Exceptions travel through the Task to whoever awaits it
+Task failing = Task.Run(() => throw new InvalidOperationException("in task"));
+try { await failing; }
+catch (InvalidOperationException e) { Console.WriteLine($"caught: {e.Message}"); }
+
+// A dedicated thread, only when you really need one (long running loop)
+var worker = Task.Factory.StartNew(
+    () => Console.WriteLine($"long-running work on thread {Environment.CurrentManagedThreadId}"),
+    TaskCreationOptions.LongRunning);
+await worker;
+```
+```text
+tick 1
+tick 2
+tick 3
+cancelled
+caught: in task
+long-running work on thread 7
+```
+With a raw `new Thread(() => throw ...)`, nobody can catch that exception and the process terminates.
+
+**Why it matters:** Use `TaskCreationOptions.LongRunning` when a task would block a pool thread for a very long time, so the ThreadPool is not starved.
+
+### Example 4 — AddControllers vs AddControllersWithViews vs AddRazorPages
+The note lists what each method registers. This shows the matching `Program.cs` for each kind of app.
+```csharp
+// 1. API only (React or Angular front end)
+builder.Services.AddControllers();
+// ...
+app.MapControllers();
+
+// 2. Server-rendered MVC (controllers + Razor views)
+builder.Services.AddControllersWithViews();
+// ...
+app.UseStaticFiles();
+app.MapControllerRoute(name: "default", pattern: "{controller=Home}/{action=Index}/{id?}");
+
+// 3. Razor Pages (page-focused)
+builder.Services.AddRazorPages();
+// ...
+app.MapRazorPages();
+
+// 4. A mix: MVC pages plus a few API controllers
+builder.Services.AddControllersWithViews();
+builder.Services.AddRazorPages();
+// ...
+app.MapControllerRoute("default", "{controller=Home}/{action=Index}/{id?}");
+app.MapRazorPages();
+```
+| Method | Controllers | Views | Razor Pages |
+|---|---|---|---|
+| `AddControllers` | Yes | No | No |
+| `AddControllersWithViews` | Yes | Yes | No |
+| `AddRazorPages` | No | Only for pages | Yes |
+| `AddMvc` | Yes | Yes | Yes |
+
+**Why it matters:** Registering only what you use keeps startup lighter, and a missing `Map...` call is a common cause of 404 errors on a new project.
+
+### Example 5 — TempData with Post-Redirect-Get
+The note says TempData survives one redirect. This is the complete flow: save, redirect, show the message once.
+```csharp
+public class ProductsController : Controller
+{
+    [HttpGet] public IActionResult Create() => View();
+
+    [HttpPost, ValidateAntiForgeryToken]
+    public IActionResult Create(ProductInput input)
+    {
+        if (!ModelState.IsValid) return View(input);
+
+        // ... save to the database ...
+        TempData["Msg"] = $"Product '{input.Name}' saved";   // survives the next request only
+        return RedirectToAction(nameof(Index));               // Post-Redirect-Get
+    }
+
+    public IActionResult Index() => View();
+}
+```
+```html
+@* Views/Products/Index.cshtml *@
+@if (TempData["Msg"] is string message)
+{
+    <div class="alert alert-success">@message</div>
+}
+```
+```text
+POST /Products/Create  -> 302 Location: /Products
+GET  /Products         -> page shows "Product 'Pen' saved"
+F5 (refresh)           -> page shows no message (TempData was read and removed)
+```
+> [!TIP]
+> Use `TempData.Peek("Msg")` to read without removing, or `TempData.Keep("Msg")` to keep it for one more request. In ASP.NET Core the default provider stores TempData in an encrypted cookie; session storage is an optional alternative.
+
+### Example 6 — Boxing: measure the cost
+The note says boxing is "performance heavy". `GC.GetAllocatedBytesForCurrentThread` puts a number on it.
+```csharp
+using System.Collections;
+
+const int N = 1_000_000;
+
+long start = GC.GetAllocatedBytesForCurrentThread();
+var arrayList = new ArrayList(N);
+for (int i = 0; i < N; i++) arrayList.Add(i);          // each int is boxed into a new object
+long boxedBytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+start = GC.GetAllocatedBytesForCurrentThread();
+var list = new List<int>(N);
+for (int i = 0; i < N; i++) list.Add(i);               // stored inline in an int[]
+long genericBytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+Console.WriteLine($"ArrayList: {boxedBytes / 1_000_000} MB");
+Console.WriteLine($"List<int>: {genericBytes / 1_000_000} MB");
+
+int sum = 0;
+foreach (object o in arrayList) sum += (int)o;           // unboxing on every read
+```
+```text
+ArrayList: 32 MB
+List<int>: 4 MB
+```
+(Numbers are approximate: a boxed `int` takes about 24 bytes plus an 8-byte reference, while a `List<int>` item takes 4 bytes.)
+
+**Why it matters:** Boxing also creates millions of short-lived objects for the garbage collector. Boxing happens silently with `string.Format("{0}", 5)`, with non-generic collections, and when a struct is cast to an interface.
+
+### Practice
+1. Why does `Manager m = new Manager("Mia"); m.SendEmail("x");` not compile when `SendEmail` is only a default interface method?
+   **Answer:** Default interface members are not inherited by the class. Call it through the interface (`((IEmailSender)m).SendEmail("x")`) or implement the method in the class.
+2. A Singleton service needs the current user's `DbContext`. Which two approaches keep the lifetimes correct?
+   **Answer:** Inject `IServiceScopeFactory` and create a scope for each operation, or inject `IDbContextFactory<AppDb>` and create a short-lived context each time.
+3. What is the output? `string s = ""; object o = 5; s += o;` Does it box?
+   **Answer:** `s` becomes `"5"`. The int was already boxed when assigned to `object o`. Concatenating calls `o.ToString()` and does not box again.
+<!-- examples:end -->

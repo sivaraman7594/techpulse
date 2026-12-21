@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Angular Observables and RxJS
+<!-- part: Forms & RxJS Observables -->
+# Angular Observables & RxJS — Subjects, Operators & Error Handling
 > From your notes · Angular · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -209,3 +209,175 @@ this.http.get<User>('/api/user').pipe(
   })
 ).subscribe(user => console.log(user.name));
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains Observables, Subjects, operators and errors with analogies. These examples make four of them concrete: lazy versus eager execution, a notification system built on a Subject, an operator pipeline with its printed output, and error handling with retry.
+
+### Example 1 — Promise is eager, Observable is lazy (Q1, Q3)
+The table in Q3 says "eager" and "lazy". This code prints the order in which things happen.
+```ts
+import { Observable, firstValueFrom } from 'rxjs';
+
+const promise = new Promise<number>(resolve => {
+  console.log('Promise body runs');
+  resolve(1);
+});
+
+const observable$ = new Observable<number>(subscriber => {
+  console.log('Observable body runs');
+  subscriber.next(1);
+  subscriber.complete();
+});
+
+console.log('--- both created ---');
+observable$.subscribe(v => console.log('subscriber 1 got', v));
+observable$.subscribe(v => console.log('subscriber 2 got', v));
+```
+```text
+Promise body runs
+--- both created ---
+Observable body runs
+subscriber 1 got 1
+Observable body runs
+subscriber 2 got 1
+```
+The Promise body ran at creation. The Observable body ran only when subscribed, and once per subscriber (this is what "unicast" means). When you need `await` in a method, convert it:
+```ts
+async loadUser() {
+  const user = await firstValueFrom(this.http.get<User>('/api/user'));   // subscribes, takes the first value, completes
+  console.log(user.name);
+}
+```
+> [!TIP]
+> `firstValueFrom` replaces the old `.toPromise()`, which was removed in RxJS 8.
+
+### Example 2 — A notification system with a Subject (Q4)
+The social media scenario in Q4 has three listeners for one event. Here is the code: one service, three consumers.
+```ts
+export interface AppNotification { id: number; text: string; }
+
+@Injectable({ providedIn: 'root' })
+export class NotificationService {
+  private readonly subject = new Subject<AppNotification>();
+  readonly notifications$ = this.subject.asObservable();   // consumers cannot call next()
+
+  notify(n: AppNotification) { this.subject.next(n); }
+}
+
+// 1. Top bar badge
+@Component({ selector: 'app-badge', standalone: true, template: `Alerts: {{ unread() }}` })
+export class BadgeComponent {
+  unread = signal(0);
+  constructor() {
+    inject(NotificationService).notifications$
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => this.unread.update(n => n + 1));
+  }
+}
+
+// 2. Notification list page (newest first)
+@Component({
+  selector: 'app-notification-list',
+  standalone: true,
+  template: `<ul>@for (n of items(); track n.id) { <li>{{ n.text }}</li> }</ul>`
+})
+export class NotificationListComponent {
+  items = toSignal(
+    inject(NotificationService).notifications$.pipe(scan((all, n) => [n, ...all], [] as AppNotification[])),
+    { initialValue: [] as AppNotification[] }
+  );
+}
+
+// 3. Push service, a plain class
+@Injectable({ providedIn: 'root' })
+export class PushService {
+  constructor() {
+    inject(NotificationService).notifications$.subscribe(n => console.log('Push sent:', n.text));
+  }
+}
+
+// Somewhere else in the app
+inject(NotificationService).notify({ id: 1, text: 'Asha liked your photo' });
+```
+After the call: the badge shows `Alerts: 1`, the list shows "Asha liked your photo", and the console prints `Push sent: Asha liked your photo`.
+
+**Why it matters:** the sender does not know who is listening. A fourth listener needs no change to the sender. Note that a plain `Subject` does not replay, so a component created later will miss earlier notifications.
+
+### Example 3 — Operators one by one, with the printed result (Q7)
+Q7 lists `map`, `filter`, `tap` and more. This pipeline shows how each value moves through them.
+```ts
+import { of, tap, filter, map, scan } from 'rxjs';
+
+of(1, 2, 3, 4, 5, 6).pipe(
+  tap(n => console.log('in', n)),          // side effect only
+  filter(n => n % 2 === 0),                // keep even numbers
+  map(n => n * 10),                        // transform
+  scan((total, n) => total + n, 0)         // running total, like reduce but emits each step
+).subscribe(total => console.log('running total', total));
+```
+```text
+in 1
+in 2
+running total 20
+in 3
+in 4
+running total 60
+in 5
+in 6
+running total 120
+```
+Each value travels through the whole pipe before the next value starts. Values rejected by `filter` (1, 3, 5) never reach `map` or `scan`.
+
+**Why it matters:** operators are small steps, and you can read a pipe from top to bottom like a list of instructions.
+
+### Example 4 — Error handling: where to put catchError, and retry (Q8)
+Q8 shows `catchError` at the end of one HTTP call. Two more situations matter: transient failures and long-lived streams like search.
+```ts
+// 1. Retry server errors with a growing delay, then fall back to a default user
+loadUser(): Observable<User> {
+  return this.http.get<User>('/api/user').pipe(
+    retry({
+      count: 2,
+      delay: (error, retryCount) =>
+        error instanceof HttpErrorResponse && error.status >= 500
+          ? timer(retryCount * 1000)            // wait 1s, then 2s
+          : throwError(() => error)             // do not retry 4xx errors
+    }),
+    catchError(() => of({ name: 'Guest', isOnline: false } as User))
+  );
+}
+
+// 2. Search box: catchError INSIDE switchMap keeps the outer stream alive
+results$ = this.searchControl.valueChanges.pipe(
+  debounceTime(300),
+  switchMap(term =>
+    this.http.get<Item[]>('/api/items', { params: { q: term ?? '' } }).pipe(
+      catchError(() => of([] as Item[]))        // one failed request gives an empty list
+    )
+  )
+);
+
+// WRONG: catchError after switchMap
+// valueChanges.pipe(switchMap(...), catchError(() => of([])))
+// The first error ends the whole stream. The search box stops working until the page is reloaded.
+```
+If `/api/user` fails twice with 503 and a third time, the user sees `Guest`. If the API returns 404, there is no retry and the user is `Guest` straight away. In the search example, a failing request shows an empty list, and the next keystroke still triggers a new search.
+
+**Why it matters:** an error terminates an Observable. Handle it on the inner stream when the outer stream must keep running.
+
+### Practice
+1. What is the output?
+   ```ts
+   const s = new BehaviorSubject<number>(5);
+   s.subscribe(v => console.log('A', v));
+   s.next(6);
+   s.subscribe(v => console.log('B', v));
+   ```
+   **Answer:** `A 5`, `A 6`, `B 6`. The second subscriber gets the latest value right away.
+2. Turn the service in Example 2 into one where a late subscriber also gets the last notification.
+   **Answer:** use `ReplaySubject<AppNotification>(1)` (or a `BehaviorSubject` if you have an initial value) instead of `Subject`.
+3. How do you stop a subscription after the first 3 values?
+   **Answer:** `source$.pipe(take(3)).subscribe(...)`. The stream completes by itself, so no `unsubscribe()` is needed.
+<!-- examples:end -->

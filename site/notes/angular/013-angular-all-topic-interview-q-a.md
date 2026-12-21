@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular all topic interview q&a
+<!-- part: Interview Question Banks -->
+# Angular All-Topics Interview Q&A — Differences, Challenges & Deep Dives
 > From your notes · Welcome! · updated 18 Feb 2026
 
 <!-- visual:start -->
@@ -2231,7 +2231,7 @@ bootstrapApplication(AppComponent, {
 Migration:
 
 ```bash
-# Automatic migration
+# Angular All-Topics Interview Q&A — Differences, Challenges & Deep Dives
 ng generate @angular/core:standalone
 ```
 
@@ -2858,3 +2858,312 @@ Async streams	Observables
 ---
 
 This comprehensive guide covers 500+ questions across all Angular topics from basics to v19+ features. Study these systematically, practice coding examples, and you'll be prepared for any Angular interview from junior to architect level.
+
+<!-- examples:start -->
+## More examples & practice
+
+This question bank explains many topics in words or with short snippets. These examples turn six of them into code you can run and compare: component-level DI scope (Q16 and Q17), signals with RxJS (Q23), custom validators (Q29), memory leaks (Q32), XSS (Q37) and component testing (Q36).
+
+### Example 1 — Root service versus component provider (Q16, Q17)
+Two sibling components both inject `CounterService`. Whether they share one instance depends on where the service is provided.
+```ts
+// counter.service.ts
+@Injectable()                       // no providedIn: each provider decides the scope
+export class CounterService {
+  count = signal(0);
+  increment() { this.count.update(c => c + 1); }
+}
+
+// counter-box.component.ts  -> own instance per box
+@Component({
+  selector: 'app-counter-box',
+  standalone: true,
+  providers: [CounterService],      // component-level provider
+  template: `<button (click)="counter.increment()">Clicks: {{ counter.count() }}</button>`
+})
+export class CounterBoxComponent {
+  counter = inject(CounterService);
+}
+
+// page.component.ts
+@Component({
+  selector: 'app-page',
+  standalone: true,
+  imports: [CounterBoxComponent],
+  template: `<app-counter-box /> <app-counter-box />`
+})
+export class PageComponent {}
+```
+```text
+Click box 1 twice -> box 1: "Clicks: 2", box 2: "Clicks: 0"   (separate instances)
+```
+If you change the service to `@Injectable({ providedIn: 'root' })` and remove `providers: [CounterService]`, both boxes show `Clicks: 2`, because they share the single root instance.
+
+Now a child that wants the parent's instance even though it has its own:
+```ts
+@Component({
+  selector: 'app-child',
+  standalone: true,
+  providers: [CounterService],
+  template: `own: {{ own.count() }} / parent: {{ parent?.count() ?? 'none' }}`
+})
+export class ChildComponent {
+  own = inject(CounterService);
+  parent = inject(CounterService, { skipSelf: true, optional: true });
+}
+```
+```text
+Placed inside a parent that provides CounterService -> parent is that instance
+Placed at the top of the page with no provider above -> parent is null, shown as "none"
+```
+**Why it matters:** component providers give each component its own state (carts, forms), while `skipSelf` and `optional` let you reach outward without throwing an error.
+
+### Example 2 — Signals and RxJS together (Q23)
+The note says "signals for state, observables for HTTP". This is how they connect: a signal holds the selected id, and an HTTP call runs whenever it changes.
+```ts
+import { Component, inject, signal } from '@angular/core';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { HttpClient } from '@angular/common/http';
+import { switchMap } from 'rxjs';
+
+interface User { id: number; name: string; }
+
+@Component({
+  selector: 'app-user-detail',
+  standalone: true,
+  template: `
+    <button (click)="next()">Next user</button>
+    @if (user(); as u) {
+      <p>#{{ u.id }} - {{ u.name }}</p>
+    } @else {
+      <p>Loading...</p>
+    }
+  `
+})
+export class UserDetailComponent {
+  private http = inject(HttpClient);
+
+  userId = signal(1);
+
+  // signal -> observable -> HTTP (old request cancelled by switchMap) -> signal
+  user = toSignal(
+    toObservable(this.userId).pipe(
+      switchMap(id => this.http.get<User>(`/api/users/${id}`))
+    )
+  );
+
+  next() { this.userId.update(id => id + 1); }
+}
+```
+```text
+Start        -> GET /api/users/1 -> "#1 - Ann"
+Click Next   -> GET /api/users/2 -> "#2 - Bob"
+Click twice quickly -> the request for id 2 is cancelled, only id 3 is shown
+```
+**Why it matters:** `toSignal` unsubscribes automatically, and `switchMap` avoids showing an old response after a newer one was requested.
+
+### Example 3 — Custom validators without side effects (Q29)
+The note's cross-field validator calls `setErrors` on a child control inside the validator, which is a side effect. Return the error from the group validator and read it from the group. The async validator is a factory that waits 400 ms before calling the API.
+```ts
+// validators.ts
+import { AbstractControl, AsyncValidatorFn, ValidationErrors, ValidatorFn } from '@angular/forms';
+import { catchError, map, of, switchMap, timer } from 'rxjs';
+
+export const passwordMatch: ValidatorFn = (group: AbstractControl): ValidationErrors | null => {
+  const password = group.get('password')?.value;
+  const confirm = group.get('confirmPassword')?.value;
+  return password === confirm ? null : { passwordMismatch: true };
+};
+
+export function uniqueUsername(userService: UserService): AsyncValidatorFn {
+  return (control: AbstractControl) =>
+    timer(400).pipe(                                           // simple debounce: a new value cancels the timer
+      switchMap(() => userService.isUsernameTaken(control.value)),   // Observable<boolean>
+      map(taken => (taken ? { usernameTaken: true } : null)),
+      catchError(() => of(null))                               // API error should not block the form
+    );
+}
+
+// register.component.ts
+@Component({
+  selector: 'app-register',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    <form [formGroup]="form">
+      <input formControlName="username" placeholder="Username">
+      @if (form.controls.username.pending) { <small>Checking...</small> }
+      @if (form.controls.username.hasError('usernameTaken')) { <small>Name already used</small> }
+
+      <input type="password" formControlName="password">
+      <input type="password" formControlName="confirmPassword">
+      @if (form.hasError('passwordMismatch') && form.controls.confirmPassword.touched) {
+        <small>Passwords do not match</small>
+      }
+      <button [disabled]="form.invalid || form.pending">Register</button>
+    </form>
+  `
+})
+export class RegisterComponent {
+  private fb = inject(FormBuilder);
+  private userService = inject(UserService);
+
+  form = this.fb.nonNullable.group(
+    {
+      username: ['', {
+        validators: [Validators.required, Validators.minLength(3)],
+        asyncValidators: [uniqueUsername(this.userService)]
+      }],
+      password: ['', [Validators.required, Validators.minLength(8)]],
+      confirmPassword: ['']
+    },
+    { validators: passwordMatch }
+  );
+}
+```
+```text
+Type "ann"              -> status PENDING ("Checking..."), then INVALID if the API says taken
+Password "abc12345", confirm "abc1234" -> form.errors = { passwordMismatch: true }
+Both equal and name free -> form.valid = true, button enabled
+```
+**Why it matters:** async validators only run when all sync validators on that control pass, so the API is not called for names that are too short.
+
+### Example 4 — Memory leaks that `takeUntil` does not cover (Q32)
+Subscriptions are only one source of leaks. Timers and DOM listeners keep running after the component is destroyed unless you remove them. `DestroyRef` handles all of them in one place.
+```ts
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { HttpClient } from '@angular/common/http';
+import { interval, switchMap } from 'rxjs';
+
+@Component({
+  selector: 'app-live-status',
+  standalone: true,
+  template: `<p>{{ now().toLocaleTimeString() }} | width {{ width() }}px | {{ status() }}</p>`
+})
+export class LiveStatusComponent {
+  private http = inject(HttpClient);
+  private destroyRef = inject(DestroyRef);
+
+  now = signal(new Date());
+  width = signal(window.innerWidth);
+  status = signal('unknown');
+
+  constructor() {
+    // 1. timer
+    const timerId = setInterval(() => this.now.set(new Date()), 1000);
+
+    // 2. DOM listener
+    const onResize = () => this.width.set(window.innerWidth);
+    window.addEventListener('resize', onResize);
+
+    // 3. one cleanup place for non-RxJS resources
+    this.destroyRef.onDestroy(() => {
+      clearInterval(timerId);
+      window.removeEventListener('resize', onResize);
+    });
+  }
+
+  startPolling() {
+    // outside the constructor you must pass the DestroyRef explicitly
+    interval(5000).pipe(
+      switchMap(() => this.http.get<{ state: string }>('/api/status')),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(s => this.status.set(s.state));
+  }
+}
+```
+```text
+Navigate away from the page -> interval cleared, resize listener removed, polling stopped
+Without cleanup -> the old component keeps running and calling /api/status every 5 seconds
+```
+**Why it matters:** `takeUntilDestroyed()` without an argument only works in an injection context such as a constructor or field initializer. In other methods pass the `DestroyRef`.
+
+### Example 5 — What Angular does with unsafe HTML (Q37)
+The note lists the XSS protections. This shows the actual effect of interpolation, `[innerHTML]` and the bypass method.
+```ts
+@Component({
+  selector: 'app-comment',
+  standalone: true,
+  template: `
+    <p>1: {{ userComment }}</p>
+    <div>2: <span [innerHTML]="userComment"></span></div>
+    <div>3: <span [innerHTML]="trusted"></span></div>
+    <a [href]="evilUrl">4: link</a>
+  `
+})
+export class CommentComponent {
+  private sanitizer = inject(DomSanitizer);
+
+  userComment = '<b>Hello</b> <img src="x" onerror="alert(1)"> <script>alert(2)</script>';
+  trusted = this.sanitizer.bypassSecurityTrustHtml(this.userComment);   // dangerous
+  evilUrl = 'javascript:alert(3)';
+}
+```
+```text
+1: shown as plain text: <b>Hello</b> <img src="x" onerror="alert(1)"> <script>...   (escaped)
+2: "Hello" in bold, <img src="x"> without onerror, script removed   (sanitized, console warning)
+3: the onerror handler and the script are kept and run                (XSS!)
+4: href becomes "unsafe:javascript:alert(3)" and does nothing
+```
+**Why it matters:** never call `bypassSecurityTrust...` on content that came from a user or an API. Prefer normal binding, or sanitize on the server.
+
+### Example 6 — Testing a component with signal inputs (Q36)
+Signal inputs are read-only inside the component, so a test cannot call `component.name.set(...)`. It must use `fixture.componentRef.setInput`.
+```ts
+// user-card.component.ts
+@Component({
+  selector: 'app-user-card',
+  standalone: true,
+  template: `
+    <h3>{{ name() }}</h3>
+    @if (isAdmin()) { <span class="badge">Admin</span> }
+  `
+})
+export class UserCardComponent {
+  name = input.required<string>();
+  isAdmin = input(false);
+}
+
+// user-card.component.spec.ts
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+
+describe('UserCardComponent', () => {
+  let fixture: ComponentFixture<UserCardComponent>;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({ imports: [UserCardComponent] }).compileComponents();
+    fixture = TestBed.createComponent(UserCardComponent);
+    fixture.componentRef.setInput('name', 'Ann');          // required input must be set first
+  });
+
+  it('shows the name', () => {
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('h3').textContent).toContain('Ann');
+  });
+
+  it('shows the badge only for admins', () => {
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.badge')).toBeNull();
+
+    fixture.componentRef.setInput('isAdmin', true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.badge')?.textContent).toContain('Admin');
+  });
+});
+```
+```text
+UserCardComponent
+  ok shows the name
+  ok shows the badge only for admins
+```
+**Why it matters:** `setInput` goes through the same path as a parent template, so it also works with `OnPush` components.
+
+### Practice
+1. A service is declared with `@Injectable()` and listed in `providers` of `CartComponent`. The page shows two `<app-cart>` tags. How many instances exist?
+   **Answer:** Two, one per component instance. Each `CartComponent` creates its own injector with its own `CartService`.
+2. You need `toSignal` to subscribe inside a method, not in the constructor. What must you give it?
+   **Answer:** An injector, for example `toSignal(obs$, { injector: this.injector })`. It only works automatically in an injection context.
+3. What is the difference in output between `{{ html }}` and `[innerHTML]="html"` for `<b>Hi</b>`?
+   **Answer:** Interpolation shows the tags as text (`<b>Hi</b>`). `[innerHTML]` renders bold "Hi" after sanitizing.
+<!-- examples:end -->

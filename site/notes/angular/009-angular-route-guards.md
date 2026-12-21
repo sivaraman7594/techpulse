@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Angular Route Guards
+<!-- part: Routing, Guards & Lazy Loading -->
+# Angular Route Guards — CanActivate, CanDeactivate, CanLoad & Resolve
 > From your notes · Angular · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -233,3 +233,212 @@ The return type of a guard is flexible to handle different scenarios:
 *   **Boolean:** Checking if a local variable is set.
 *   **UrlTree:** User is not logged in -> Return `router.createUrlTree(['/login'])`. This automatically redirects them.
 *   **Observable:** Checking a backend API to see if a shop is open. The router waits for the API response.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains the guard types mostly in words and class-based code. These examples show the modern functional style for unsaved-changes warnings, role checks with route data, lazy-route protection, resolvers and async checks.
+
+### Example 1 — CanDeactivate: warn about unsaved changes
+A job application form should ask for confirmation before the user leaves with unsaved edits. The guard asks the component itself, through a small interface.
+```ts
+// can-leave.guard.ts
+import { CanDeactivateFn } from '@angular/router';
+
+export interface CanLeave {
+  canLeave(): boolean;
+}
+
+export const unsavedChangesGuard: CanDeactivateFn<CanLeave> = (component) =>
+  component.canLeave() ||
+  confirm('You have unsaved changes. Leave this page anyway?');
+
+// job-application.component.ts
+@Component({
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `<form [formGroup]="form"> ... </form>`
+})
+export class JobApplicationComponent implements CanLeave {
+  form = inject(FormBuilder).nonNullable.group({ name: [''], resume: [''] });
+
+  canLeave(): boolean {
+    return !this.form.dirty;   // safe to leave when nothing was edited
+  }
+}
+
+// app.routes.ts
+{ path: 'apply', component: JobApplicationComponent, canDeactivate: [unsavedChangesGuard] }
+```
+```text
+Edit a field -> click Back -> browser dialog: "You have unsaved changes..."
+Cancel  -> navigation is cancelled, user stays on /apply
+OK      -> navigation continues
+```
+**Why it matters:** the guard stays generic. Any component that implements `CanLeave` can reuse it.
+
+### Example 2 — One reusable role guard using route data
+Instead of writing an Admin guard, a Manager guard and an Editor guard, one guard factory reads the allowed roles from `data`.
+```ts
+// role.guard.ts
+import { inject } from '@angular/core';
+import { CanActivateFn, Router } from '@angular/router';
+
+export const roleGuard: CanActivateFn = (route) => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+  const allowed = route.data['roles'] as string[];   // read from route config
+
+  if (!auth.isLoggedIn()) {
+    return router.createUrlTree(['/login']);
+  }
+  return allowed.some(r => auth.hasRole(r))
+    ? true
+    : router.createUrlTree(['/forbidden']);
+};
+
+// app.routes.ts
+export const routes: Routes = [
+  {
+    path: 'reports',
+    component: ReportsComponent,
+    canActivate: [roleGuard],
+    data: { roles: ['accountant', 'manager'] }
+  },
+  {
+    path: 'settings',
+    component: SettingsComponent,
+    canActivate: [roleGuard],
+    data: { roles: ['admin'] }
+  },
+  { path: 'login', component: LoginComponent },
+  { path: 'forbidden', component: ForbiddenComponent }
+];
+```
+```text
+Not logged in, visits /reports   -> redirected to /login
+Logged in as editor, /settings   -> redirected to /forbidden
+Logged in as manager, /reports   -> allowed
+```
+**Why it matters:** returning a `UrlTree` replaces the current navigation cleanly, which is better than calling `router.navigate()` and then returning `false`.
+
+### Example 3 — canMatch: do not even download the admin code
+The admin area is a big lazy-loaded route. Regular users should never download its bundle. `canMatch` runs before the lazy code is fetched, and it can let the router try the next route with the same path.
+```ts
+// admin-match.guard.ts
+import { inject } from '@angular/core';
+import { CanMatchFn } from '@angular/router';
+
+export const adminMatchGuard: CanMatchFn = () => inject(AuthService).hasRole('admin');
+
+// app.routes.ts
+export const routes: Routes = [
+  {
+    path: 'dashboard',
+    canMatch: [adminMatchGuard],
+    loadComponent: () =>
+      import('./admin/admin-dashboard.component').then(m => m.AdminDashboardComponent)
+  },
+  {
+    path: 'dashboard',                       // same path, tried when the guard returns false
+    loadComponent: () =>
+      import('./user/user-dashboard.component').then(m => m.UserDashboardComponent)
+  }
+];
+```
+```text
+Admin visits /dashboard -> admin-dashboard chunk is downloaded
+User visits /dashboard  -> only user-dashboard chunk is downloaded
+```
+**Why it matters:** `canMatch` replaces the older `CanLoad` and also allows different components for the same URL by role.
+
+> [!WARNING]
+> The browser still receives whatever you ship in other bundles. A guard hides UI, it does not secure data. The API must check the role too.
+
+### Example 4 — Resolve: have the data ready before the component renders
+The user profile page should not show an empty shell and a spinner. A resolver fetches the user first. If the user does not exist, the resolver redirects.
+```ts
+// user.resolver.ts
+import { inject } from '@angular/core';
+import { ResolveFn, Router } from '@angular/router';
+import { catchError, EMPTY } from 'rxjs';
+
+export const userResolver: ResolveFn<User> = (route) => {
+  const router = inject(Router);
+  const id = route.paramMap.get('id')!;
+
+  return inject(UserService).getUser(id).pipe(
+    catchError(() => {
+      router.navigate(['/not-found']);
+      return EMPTY;                       // cancels the current navigation
+    })
+  );
+};
+
+// app.routes.ts
+{ path: 'users/:id', component: ProfileComponent, resolve: { user: userResolver } }
+
+// app.config.ts  (lets resolved data arrive as component inputs)
+provideRouter(routes, withComponentInputBinding())
+
+// profile.component.ts
+export class ProfileComponent {
+  @Input() user!: User;       // filled from the resolver result named "user"
+}
+```
+```text
+/users/7   -> router waits for GET /api/users/7, then renders ProfileComponent with user set
+/users/999 -> API returns 404, navigation is cancelled and the app goes to /not-found
+```
+**Why it matters:** the component can assume the data exists, so it needs no loading or null checks.
+
+### Example 5 — Async guard that validates a session and falls back safely
+The guard must call the API to confirm the session. If the API is down, the guard must not hang or throw an unhandled error.
+```ts
+// session.guard.ts
+import { inject } from '@angular/core';
+import { CanActivateFn, Router } from '@angular/router';
+import { catchError, map, of } from 'rxjs';
+
+export const sessionGuard: CanActivateFn = (route, state) => {
+  const router = inject(Router);
+
+  return inject(AuthService).checkTokenValidity().pipe(
+    map(isValid =>
+      isValid
+        ? true
+        : router.createUrlTree(['/login'], { queryParams: { returnUrl: state.url } })
+    ),
+    catchError(() => of(router.createUrlTree(['/login'])))   // API error -> treat as logged out
+  );
+};
+
+// Several guards run in order, and the first failure stops the rest
+{
+  path: 'report',
+  component: ReportComponent,
+  canActivate: [sessionGuard, roleGuard],
+  data: { roles: ['accountant'] }
+}
+```
+```text
+Token expired, visits /report -> /login?returnUrl=%2Freport
+API returns 500               -> /login
+Valid token + accountant role -> /report opens
+```
+**Why it matters:** the `returnUrl` lets the login page send the user back to where they wanted to go.
+
+### Practice
+1. Write a functional `CanActivateFn` called `premiumGuard` that allows navigation only when `inject(SubscriptionService).isPremium()` is true, otherwise redirects to `/upgrade`.
+   **Answer:**
+   ```ts
+   export const premiumGuard: CanActivateFn = () =>
+     inject(SubscriptionService).isPremium()
+       ? true
+       : inject(Router).createUrlTree(['/upgrade']);
+   ```
+2. A route has `canActivate: [authGuard, roleGuard]`. The user is not logged in and `authGuard` returns a `UrlTree` to `/login`. Does `roleGuard` run?
+   **Answer:** No. Guards run in order, and a non-true result (false or a UrlTree) stops the check and cancels or redirects the navigation.
+3. Which guard would you use so that a lazy route's JavaScript is never downloaded for a user without access?
+   **Answer:** `canMatch` (the modern replacement for `CanLoad`). `canActivate` runs only after the route has matched and the code has loaded.
+<!-- examples:end -->

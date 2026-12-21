@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# real-time scenarios and code samples for these advanced Angular Routing Guard questions
+<!-- part: Real-Time Scenarios -->
+# Route Guard Scenarios with Code — Unsaved Changes, Auth & Redirect After Login
 > From your notes · Angular · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -182,3 +182,181 @@ canActivate(): Observable<boolean> {
 ```
 
 **How to fix:** Always ensure your Observable emits a value. If using APIs, use `map` to transform the response into a boolean.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note uses class-based guards and `canActivate: [AuthGuard]`. These examples show the modern functional style (Angular 15+) and cover the gaps: login with a return URL, `canMatch` for lazy routes, a careful look at guard order, and a complete unsaved-changes guard.
+
+### Example 1 — Auth guard with a safe return URL
+The user opens `/orders/42` while logged out. The guard sends them to login and remembers the URL in a query parameter, so no shared service is needed.
+```ts
+// auth.guard.ts
+import { inject } from '@angular/core';
+import { CanActivateFn, Router } from '@angular/router';
+
+export const authGuard: CanActivateFn = (_route, state) => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+
+  return auth.isLoggedIn()
+    ? true
+    : router.createUrlTree(['/login'], { queryParams: { returnUrl: state.url } });
+};
+
+// login.component.ts (after a successful login)
+onLoginSuccess() {
+  const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl');
+
+  // Accept only local paths: "/orders/42" yes, "//evil.com" or "https://evil.com" no
+  const safe = returnUrl && returnUrl.startsWith('/') && !returnUrl.startsWith('//')
+    ? returnUrl
+    : '/home';
+
+  this.router.navigateByUrl(safe);
+}
+```
+```text
+Logged out, open /orders/42  ->  /login?returnUrl=%2Forders%2F42
+Log in                        ->  /orders/42
+```
+**Why it matters:** Returning a `UrlTree` replaces the old pattern of calling `router.navigate()` and then returning `false`. The router cancels the current navigation and starts the redirect in one step. The `startsWith` checks stop an attacker from crafting a login link that redirects to another site.
+
+### Example 2 — `canMatch` keeps the admin bundle away from normal users
+`canActivate` runs after the lazy chunk is downloaded. `canMatch` runs while the router is still choosing a route, so a non-admin never requests the admin code. It also lets two routes share one path.
+```ts
+// app.routes.ts
+import { CanMatchFn, Routes } from '@angular/router';
+import { inject } from '@angular/core';
+
+export const adminOnly: CanMatchFn = () => inject(AuthService).roles().includes('Admin');
+
+export const routes: Routes = [
+  {
+    path: 'admin',
+    canMatch: [adminOnly],
+    loadChildren: () => import('./admin/admin.routes').then(m => m.ADMIN_ROUTES),   // 2 MB chunk
+  },
+  {
+    // Same path: used when the route above does not match
+    path: 'admin',
+    loadComponent: () => import('./errors/not-authorized.component').then(m => m.NotAuthorizedComponent),
+  },
+  { path: '**', loadComponent: () => import('./errors/not-found.component').then(m => m.NotFoundComponent) },
+];
+```
+```text
+Network tab for a normal user opening /admin:
+  main.js                 (already loaded)
+  not-authorized chunk    (small)
+  admin chunk             <- never requested
+```
+> [!TIP]
+> `CanLoad` is deprecated. Use `canMatch`, which covers lazy loading and also works for non-lazy routes.
+
+### Example 3 — Guards in one array are not a sequence; use parent and child routes
+The note says guards in `[AuthGuard, SubscriptionGuard]` run in order and the second never runs if the first fails. In current Angular versions, guards in the same array are started together, and the router then uses the first result (in array order) that is not `true`. That matters if the second guard calls a billing API, because the call can still happen for a logged-out user. To guarantee order, put the cheap check on a parent route. A parent's guards finish before its child's guards start.
+```ts
+// subscription.guard.ts
+import { inject } from '@angular/core';
+import { CanActivateFn, Router } from '@angular/router';
+import { catchError, map, of, take } from 'rxjs';
+
+export const subscriptionGuard = (plan: string): CanActivateFn => () => {
+  const router = inject(Router);
+  const pricing = router.createUrlTree(['/pricing']);
+
+  return inject(BillingService).hasPlan(plan).pipe(
+    take(1),                                  // a guard needs ONE value
+    map(ok => ok || pricing),                 // true, or redirect
+    catchError(() => of(pricing))             // billing service down: send to pricing
+  );
+};
+
+// app.routes.ts
+export const routes: Routes = [
+  {
+    path: 'premium',
+    canActivate: [authGuard],                 // runs first and finishes first
+    children: [
+      {
+        path: 'movies',
+        component: PremiumMoviesComponent,
+        canActivate: [subscriptionGuard('gold')],   // only starts if authGuard passed
+      },
+    ],
+  },
+];
+```
+```text
+Logged out, open /premium/movies   -> authGuard returns /login URL, billing API is never called
+Logged in, no Gold plan            -> authGuard passes, subscriptionGuard redirects to /pricing
+Logged in with Gold plan           -> PremiumMoviesComponent renders
+```
+**Why it matters:** The same idea fixes slow guards: put cheap, local checks (is there a token?) on the parent and expensive ones (HTTP calls) on the child.
+
+### Example 4 — A complete unsaved-changes guard, including closing the tab
+`CanDeactivate` covers in-app navigation and the browser back button. It does not fire when the user closes the tab or reloads, so add a `beforeunload` listener as well.
+```ts
+// unsaved-changes.guard.ts
+import { inject, Injectable } from '@angular/core';
+import { CanDeactivateFn } from '@angular/router';
+import { Observable, of } from 'rxjs';
+
+export interface HasUnsavedChanges {
+  hasUnsavedChanges(): boolean;
+}
+
+@Injectable({ providedIn: 'root' })
+export class ConfirmService {
+  ask(message: string): Observable<boolean> {
+    return of(window.confirm(message));       // swap for a dialog component later
+  }
+}
+
+export const unsavedChangesGuard: CanDeactivateFn<HasUnsavedChanges> = component =>
+  component.hasUnsavedChanges()
+    ? inject(ConfirmService).ask('You have unsaved changes. Discard them?')
+    : true;
+
+// tax-form.component.ts
+@Component({ /* ... */ })
+export class TaxFormComponent implements HasUnsavedChanges {
+  readonly form = inject(NonNullableFormBuilder).group({ income: [0], deductions: [0] });
+
+  hasUnsavedChanges() { return this.form.dirty; }
+
+  @HostListener('window:beforeunload', ['$event'])
+  warnOnClose(event: BeforeUnloadEvent) {
+    if (this.hasUnsavedChanges()) {
+      event.preventDefault();                 // the browser shows its own generic prompt
+    }
+  }
+
+  save() {
+    // ... call the API, then:
+    this.form.markAsPristine();
+  }
+}
+
+// app.routes.ts
+{ path: 'tax-return', component: TaxFormComponent, canDeactivate: [unsavedChangesGuard] }
+```
+```text
+Edit a field, click Back   -> "You have unsaved changes..." -> Cancel -> stays on /tax-return
+Edit a field, press Save   -> form is pristine -> Back leaves without a prompt
+Edit a field, close tab    -> browser's own "Leave site?" prompt (from beforeunload)
+```
+**Why it matters:** One generic guard works for every form page, because the component only has to implement `hasUnsavedChanges()`.
+
+### Practice
+1. A guard returns an observable built from a `BehaviorSubject` that keeps emitting. Which operator makes sure the guard gives exactly one value?
+   **Answer:** `take(1)` (or `first()`), as in `subscriptionGuard` above.
+2. Write a `CanMatchFn` that matches a route only when `localStorage` contains the key `beta`.
+   **Answer:**
+   ```ts
+   export const betaOnly: CanMatchFn = () => localStorage.getItem('beta') !== null;
+   ```
+3. How do you redirect to `/login` from a functional guard without calling `router.navigate`?
+   **Answer:** Return a `UrlTree`: `return inject(Router).createUrlTree(['/login']);`
+<!-- examples:end -->

@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# OOPS Concepts
+<!-- part: Data Access — ADO.NET & EF Core -->
+# Data Access Choices for Architects — ADO.NET, ORMs & Hybrid Approaches
 > From your notes · OOPS · updated 5 Mar 2026
 
 <!-- visual:start -->

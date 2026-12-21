@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Set 23
+<!-- part: Modern Angular, State & Architecture -->
+# Angular Interview Set 23 — Named Outlets, Input Masking, Hydration & SignalStore
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -304,3 +304,266 @@ export class MyComponent {
 // {{ store.doubleCount() }}
 // <button (click)="store.increment()">+</button>
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples make the note's advanced topics concrete: standalone named outlets with programmatic navigation, a complete masked input, hydration-safe browser code, a federated remote and a SignalStore that loads data.
+
+### Example 1 — Named outlet with standalone routes, navigation from code, and a close button
+The note shows links only. Here the chat panel is opened and closed from TypeScript, and the panel closes itself.
+```ts
+// app.routes.ts
+export const routes: Routes = [
+  { path: 'home', component: HomeComponent },
+  { path: 'orders', component: OrdersComponent },
+  { path: 'chat', component: ChatComponent, outlet: 'chat' },
+  { path: '', pathMatch: 'full', redirectTo: 'home' },
+];
+
+// app.component.ts
+@Component({
+  selector: 'app-root',
+  standalone: true,
+  imports: [RouterOutlet, RouterLink],
+  template: `
+    <nav><a routerLink="/home">Home</a> <a routerLink="/orders">Orders</a></nav>
+    <router-outlet />
+    <router-outlet name="chat" />
+  `,
+})
+export class AppComponent {}
+
+// chat.component.ts
+@Component({
+  selector: 'app-chat',
+  standalone: true,
+  template: `<aside>Chat <button (click)="close()">x</button></aside>`,
+})
+export class ChatComponent {
+  private router = inject(Router);
+
+  close() {
+    // null removes the secondary route, the primary route is not touched
+    this.router.navigate([{ outlets: { chat: null } }]);
+  }
+}
+
+// open from any component
+openChat() {
+  this.router.navigate([{ outlets: { chat: ['chat'] } }]);
+}
+```
+```text
+Click "Orders"  -> /orders
+openChat()      -> /orders(chat:chat)     main view stays on Orders
+close()         -> /orders
+```
+> [!TIP]
+> Add `queryParamsHandling: 'preserve'` or relative navigation if the page uses query parameters, because navigating with only `outlets` can drop them.
+
+**Why it matters:** the chat state is part of the URL, so the browser Back button and a shared link restore the panel.
+
+### Example 2 — Phone mask as a standalone directive with the cursor and disabled state handled
+The note's directive formats only a full 10-digit number and never updates the screen while typing. This version formats as you type and supports `setDisabledState`.
+```ts
+import { Directive, ElementRef, HostListener, forwardRef, inject } from '@angular/core';
+import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
+
+@Directive({
+  selector: 'input[appPhoneMask]',
+  standalone: true,
+  providers: [{
+    provide: NG_VALUE_ACCESSOR,
+    useExisting: forwardRef(() => PhoneMaskDirective),
+    multi: true,
+  }],
+})
+export class PhoneMaskDirective implements ControlValueAccessor {
+  private el = inject<ElementRef<HTMLInputElement>>(ElementRef).nativeElement;
+  private onChange: (v: string) => void = () => {};
+  private onTouched: () => void = () => {};
+
+  writeValue(raw: string | null): void {
+    this.el.value = this.format(raw ?? '');
+  }
+  registerOnChange(fn: (v: string) => void) { this.onChange = fn; }
+  registerOnTouched(fn: () => void) { this.onTouched = fn; }
+  setDisabledState(disabled: boolean) { this.el.disabled = disabled; }
+
+  @HostListener('input')
+  onInput() {
+    const digits = this.el.value.replace(/\D/g, '').slice(0, 10);
+    this.el.value = this.format(digits);   // show the mask while typing
+    this.onChange(digits);                 // model gets digits only
+  }
+
+  @HostListener('blur')
+  onBlur() { this.onTouched(); }
+
+  private format(d: string): string {
+    if (d.length <= 3) return d;
+    if (d.length <= 6) return `(${d.slice(0, 3)}) ${d.slice(3)}`;
+    return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+  }
+}
+```
+```html
+<input appPhoneMask [formControl]="phone" placeholder="(123) 456-7890" />
+<p>Model value: {{ phone.value }}</p>
+```
+```text
+User types 1234567890
+Input shows:  (123) 456-7890
+Model value:  1234567890
+```
+**Why it matters:** the form stores clean data for the API, while the user sees a readable format. `Validators.pattern(/^\d{10}$/)` then works on the raw value.
+
+### Example 3 — Hydration-safe browser code with `afterNextRender` and HTTP transfer cache
+The note fixes the time value with `TransferState`. For HTTP data, Angular does that for you, and for browser-only code there is `afterNextRender`.
+```ts
+// app.config.ts
+import { provideClientHydration, withHttpTransferCacheOptions } from '@angular/platform-browser';
+
+providers: [
+  provideHttpClient(withFetch()),
+  provideClientHydration(withHttpTransferCacheOptions({ includePostRequests: false })),
+]
+
+// clock.component.ts
+import { Component, afterNextRender, signal } from '@angular/core';
+
+@Component({
+  selector: 'app-clock',
+  standalone: true,
+  template: `<p>Server renders: {{ time() }}</p>`,
+})
+export class ClockComponent {
+  time = signal('--:--:--');           // same on server and in the first client render
+
+  constructor() {
+    afterNextRender(() => {            // runs in the browser only
+      const tick = () => this.time.set(new Date().toLocaleTimeString());
+      tick();
+      setInterval(tick, 1000);
+    });
+  }
+}
+
+// A third-party widget that touches the DOM: skip hydration for it
+// <app-map ngSkipHydration />
+```
+```text
+Server HTML:  <p>Server renders: --:--:--</p>
+Client first render: same text -> hydration succeeds
+After render:  <p>Server renders: 14:03:22</p>
+```
+> [!WARNING]
+> Do not use `window`, `document`, `localStorage` or `Math.random()` directly in a constructor or template that also runs on the server. Use `afterNextRender`, `isPlatformBrowser`, or the `DOCUMENT` token.
+
+**Why it matters:** `HttpClient` GET responses fetched on the server are sent to the browser inside the page, so the client does not repeat the call and the content matches.
+
+### Example 4 — Module Federation: the remote side, the host route and the type declaration
+The note shows only the host config. The remote must expose what the host imports, and TypeScript needs a declaration.
+```javascript
+// payments/webpack.config.js  (the remote app, served on port 3000)
+const ModuleFederationPlugin = require('webpack/lib/container/ModuleFederationPlugin');
+
+module.exports = {
+  output: { uniqueName: 'payments', publicPath: 'auto' },
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'payments',
+      filename: 'remoteEntry.js',
+      exposes: {
+        './Routes': './src/app/payments/payments.routes.ts',
+      },
+      shared: {
+        '@angular/core': { singleton: true, strictVersion: true },
+        '@angular/common': { singleton: true, strictVersion: true },
+        '@angular/router': { singleton: true, strictVersion: true },
+      },
+    }),
+  ],
+};
+```
+```ts
+// payments/src/app/payments/payments.routes.ts
+export const PAYMENTS_ROUTES: Routes = [
+  { path: '', component: PaymentsHomeComponent },
+  { path: 'history', component: HistoryComponent },
+];
+
+// shell/src/decl.d.ts
+declare module 'payments/Routes';
+
+// shell routes
+{
+  path: 'payments',
+  loadChildren: () => import('payments/Routes').then(m => m.PAYMENTS_ROUTES),
+}
+```
+> [!IMPORTANT]
+> Shared Angular libraries must be `singleton`. Two copies of `@angular/core` in one page break dependency injection. In new projects, also look at Native Federation, which gives the same idea without webpack.
+
+**Why it matters:** the Payments team can deploy a new `remoteEntry.js` without rebuilding the shell, as long as the exposed route file keeps the same contract.
+
+### Example 5 — SignalStore that loads data, with computed values and a loading flag
+The note's counter is trivial. Here is a realistic store for a product list with an HTTP call through `rxMethod`.
+```ts
+import { computed, inject } from '@angular/core';
+import { patchState, signalStore, withComputed, withHooks, withMethods, withState } from '@ngrx/signals';
+import { rxMethod } from '@ngrx/signals/rxjs-interop';
+import { tapResponse } from '@ngrx/operators';
+import { pipe, switchMap, tap } from 'rxjs';
+
+interface Product { id: number; name: string; price: number; }
+interface ProductState { items: Product[]; loading: boolean; error: string | null; filter: string; }
+
+export const ProductStore = signalStore(
+  { providedIn: 'root' },
+  withState<ProductState>({ items: [], loading: false, error: null, filter: '' }),
+
+  withComputed(({ items, filter }) => ({
+    visible: computed(() =>
+      items().filter(p => p.name.toLowerCase().includes(filter().toLowerCase()))
+    ),
+    total: computed(() => items().reduce((s, p) => s + p.price, 0)),
+  })),
+
+  withMethods((store, http = inject(HttpClient)) => ({
+    setFilter(filter: string) { patchState(store, { filter }); },
+    load: rxMethod<void>(
+      pipe(
+        tap(() => patchState(store, { loading: true, error: null })),
+        switchMap(() =>
+          http.get<Product[]>('/api/products').pipe(
+            tapResponse({
+              next: items => patchState(store, { items, loading: false }),
+              error: () => patchState(store, { loading: false, error: 'Could not load products' }),
+            }),
+          ),
+        ),
+      ),
+    ),
+  })),
+
+  withHooks({ onInit: store => store.load() }),   // loads when the store is first created
+);
+```
+```html
+<input (input)="store.setFilter($any($event.target).value)" placeholder="Search" />
+@if (store.loading()) { <p>Loading...</p> }
+@for (p of store.visible(); track p.id) { <li>{{ p.name }} - {{ p.price }}</li> }
+<p>Total: {{ store.total() }}</p>
+```
+**Why it matters:** state, derived values and side effects live in one declared place, and components only read signals and call methods.
+
+### Practice
+1. How do you navigate to `/home` and open the chat outlet in one navigation?
+   **Answer:** `this.router.navigate(['/home', { outlets: { chat: ['chat'] } }])` gives `/home(chat:chat)`. Or navigate with `[{ outlets: { primary: ['home'], chat: ['chat'] } }]`.
+2. Why is `Date.now()` in a template a hydration risk but a signal set inside `afterNextRender` is not?
+   **Answer:** the template value is computed twice (server then client) and differs. `afterNextRender` runs only in the browser after hydration, so the first render of both sides is the same.
+3. Add a `clearFilter()` method to the SignalStore in Example 5.
+   **Answer:** `clearFilter() { patchState(store, { filter: '' }); }` inside `withMethods`.
+<!-- examples:end -->

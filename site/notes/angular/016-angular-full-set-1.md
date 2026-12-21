@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Full Set 1
+<!-- part: HTTP, API Integration, Interceptors & Security -->
+# Angular Full Set 1 — Architecture, API Services, Interceptors & Token Refresh
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -424,3 +424,210 @@ export class UserListComponent implements OnInit {
 5.  **Separation of Concerns:** Component handles UI state; Service handles API calls; Interceptor handles Auth headers and global errors.
 
 This structure provides a scalable, secure, and maintainable architecture for professional Angular applications.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note shows class-based interceptors and a basic refresh flow. These examples add the modern functional versions, safe handling of many parallel 401 responses, typed services with retry, and a signal-based component that shows loading, error and data.
+
+### Example 1 — Refresh the token once, even when many requests fail together
+If three requests get a 401 at the same moment, a naive interceptor calls the refresh endpoint three times. This functional interceptor shares one refresh call and retries all failed requests with the new token.
+```ts
+// refresh.interceptor.ts
+import { inject } from '@angular/core';
+import { HttpErrorResponse, HttpInterceptorFn, HttpRequest } from '@angular/common/http';
+import { Observable, catchError, finalize, map, shareReplay, switchMap, throwError } from 'rxjs';
+
+let refresh$: Observable<string> | null = null;   // shared by all concurrent requests
+
+const withToken = (req: HttpRequest<unknown>, token: string) =>
+  req.clone({ setHeaders: { Authorization: `Bearer ${token}` } });
+
+export const refreshInterceptor: HttpInterceptorFn = (req, next) => {
+  const auth = inject(AuthService);
+  const token = auth.getToken();
+  const authReq = token ? withToken(req, token) : req;
+
+  return next(authReq).pipe(
+    catchError(err => {
+      const isExpired = err instanceof HttpErrorResponse && err.status === 401;
+      if (!isExpired || req.url.includes('refresh-token')) {
+        return throwError(() => err);
+      }
+
+      // the first failed request starts the refresh, the others reuse it
+      refresh$ ??= auth.refreshToken().pipe(          // returns Observable<{ token: string }>
+        map(res => res.token),
+        finalize(() => (refresh$ = null)),
+        shareReplay(1)
+      );
+
+      return refresh$.pipe(
+        switchMap(newToken => {
+          auth.saveToken(newToken);
+          return next(withToken(req, newToken));       // retry the original request
+        }),
+        catchError(refreshErr => {
+          auth.logout();                               // refresh failed -> sign out
+          return throwError(() => refreshErr);
+        })
+      );
+    })
+  );
+};
+
+// app.config.ts
+provideHttpClient(withInterceptors([refreshInterceptor]))
+```
+```text
+GET /orders   -> 401
+GET /profile  -> 401
+GET /alerts   -> 401
+POST /auth/refresh-token  (one call only)
+GET /orders   -> 200   (retry)
+GET /profile  -> 200   (retry)
+GET /alerts   -> 200   (retry)
+```
+**Why it matters:** one refresh call avoids races where a second refresh invalidates the token from the first.
+
+> [!TIP]
+> The refresh request itself goes through the interceptor too, which is why the URL check prevents an endless loop.
+
+### Example 2 — Skip the auth header for public URLs with HttpContext
+Some calls, such as login or a public CDN request, must not carry the Bearer token. A context token lets one request opt out without URL string checks in the interceptor.
+```ts
+// http-context.ts
+import { HttpContextToken } from '@angular/common/http';
+export const SKIP_AUTH = new HttpContextToken<boolean>(() => false);
+
+// auth.interceptor.ts
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  if (req.context.get(SKIP_AUTH)) {
+    return next(req);
+  }
+  const token = inject(AuthService).getToken();
+  return next(token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req);
+};
+
+// auth.service.ts  (import { HttpContext } from '@angular/common/http')
+login(credentials: { email: string; password: string }) {
+  return this.http.post<{ token: string }>(
+    `${this.apiUrl}/login`,
+    credentials,
+    { context: new HttpContext().set(SKIP_AUTH, true) }
+  );
+}
+```
+```text
+POST /auth/login   -> no Authorization header
+GET  /users        -> Authorization: Bearer eyJ...
+```
+**Why it matters:** the decision is made at the call site, so no interceptor needs a growing list of exceptions.
+
+### Example 3 — A typed service with timeout, retry and params
+The note's service returns `any[]`. A typed service with query params, a timeout and a limited retry is closer to production code.
+```ts
+// user.model.ts
+export interface User { id: number; name: string; email: string; }
+export interface Page<T> { items: T[]; total: number; }
+
+// user.service.ts
+import { Injectable, inject } from '@angular/core';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Observable, retry, timeout, timer } from 'rxjs';
+
+@Injectable({ providedIn: 'root' })
+export class UserService {
+  private http = inject(HttpClient);
+  private apiUrl = 'https://api.example.com/users';
+
+  getUsers(search = '', page = 1, pageSize = 20): Observable<Page<User>> {
+    const params = new HttpParams()
+      .set('search', search)
+      .set('page', page)
+      .set('pageSize', pageSize);
+
+    return this.http.get<Page<User>>(this.apiUrl, { params }).pipe(
+      timeout(10_000),                                    // fail after 10 seconds
+      retry({
+        count: 2,
+        delay: (error, attempt) => {
+          // retry only server errors, wait 1s then 2s
+          if (error.status && error.status < 500) throw error;
+          return timer(attempt * 1000);
+        }
+      })
+    );
+  }
+}
+```
+```text
+GET https://api.example.com/users?search=ann&page=1&pageSize=20
+200 -> { "items": [ { "id": 3, "name": "Ann", "email": "ann@example.com" } ], "total": 1 }
+```
+**Why it matters:** retrying a 404 or 400 only repeats a request that cannot succeed. Retry network errors and 5xx errors only.
+
+### Example 4 — A modern list component showing loading, error and data
+This replaces the `isLoading` and `errorMessage` fields with one state value, the `@if` and `@for` control flow and no manual subscribe.
+```ts
+// user-list.component.ts
+import { Component, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { catchError, map, of, startWith } from 'rxjs';
+
+type State =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'ready'; users: User[] };
+
+@Component({
+  selector: 'app-user-list',
+  standalone: true,
+  template: `
+    @switch (state().status) {
+      @case ('loading') { <div class="spinner"></div> }
+      @case ('error') { <div class="alert alert-danger">{{ errorText() }}</div> }
+      @case ('ready') {
+        <table class="table">
+          <tbody>
+            @for (u of users(); track u.id) {
+              <tr><td>{{ u.id }}</td><td>{{ u.name }}</td><td>{{ u.email }}</td></tr>
+            } @empty {
+              <tr><td colspan="3">No users found.</td></tr>
+            }
+          </tbody>
+        </table>
+      }
+    }
+  `
+})
+export class UserListComponent {
+  private errors = inject(ErrorHandlerService);
+
+  state = toSignal(
+    inject(UserService).getUsers().pipe(
+      map((page): State => ({ status: 'ready', users: page.items })),
+      catchError(err => of<State>({ status: 'error', message: this.errors.handleError(err) })),
+      startWith<State>({ status: 'loading' })
+    ),
+    { requireSync: true }          // startWith makes the first value synchronous
+  );
+
+  users = () => { const s = this.state(); return s.status === 'ready' ? s.users : []; };
+  errorText = () => { const s = this.state(); return s.status === 'error' ? s.message : ''; };
+}
+```
+```text
+t=0     spinner
+t=300ms table with rows   (or red alert with "Resource not found" on a 404)
+```
+**Why it matters:** `toSignal` unsubscribes when the component is destroyed, and a single state value cannot show a spinner and an error at the same time.
+
+### Practice
+1. Why must an interceptor call `req.clone(...)` before adding a header?
+   **Answer:** `HttpRequest` objects are immutable. `clone` creates a modified copy, and you pass the copy to `next(...)`.
+2. Register a functional interceptor named `authInterceptor`.
+   **Answer:** `provideHttpClient(withInterceptors([authInterceptor]))` in `app.config.ts`. Class-based ones use `withInterceptorsFromDi()` plus the `HTTP_INTERCEPTORS` token.
+3. Which RxJS operator would you add so a request is abandoned after 5 seconds?
+   **Answer:** `timeout(5000)` in the pipe. It throws a `TimeoutError` that `catchError` can handle.
+<!-- examples:end -->

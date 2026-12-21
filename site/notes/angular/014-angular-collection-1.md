@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular collection 1
+<!-- part: Routing, Guards & Lazy Loading -->
+# Angular Routing Questions Collection 1 — Router, Params & Navigation
 > From your notes · Angular · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -175,3 +175,149 @@ const routes: Routes = [
   { path: '**', component: PageNotFoundComponent }
 ];
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note answers seven routing questions in words and short snippets. These examples add signal inputs bound to the URL, redirects for renamed URLs, page-view tracking with router events and a router test for the 404 page.
+
+### Example 1 — Route and query params as component inputs
+Reading `ActivatedRoute` needs injection and subscriptions. With `withComponentInputBinding()` the router sets component inputs straight from path params and query params that have the same name.
+```ts
+// app.config.ts
+import { provideRouter, withComponentInputBinding } from '@angular/router';
+
+export const appConfig: ApplicationConfig = {
+  providers: [provideRouter(routes, withComponentInputBinding())]
+};
+
+// app.routes.ts
+{ path: 'users/:id', component: UserDetailComponent }
+
+// user-detail.component.ts
+import { Component, computed, input } from '@angular/core';
+
+@Component({
+  selector: 'app-user-detail',
+  standalone: true,
+  template: `
+    <h2>User {{ id() }}</h2>
+    <p>Active tab: {{ activeTab() }}</p>
+  `
+})
+export class UserDetailComponent {
+  id = input.required<string>();      // from :id
+  tab = input<string>();              // from ?tab=...  (optional)
+  activeTab = computed(() => this.tab() ?? 'profile');
+}
+```
+```text
+/users/7?tab=orders  -> User 7, Active tab: orders
+/users/7             -> User 7, Active tab: profile
+/users/8             -> same component instance, id() becomes "8" automatically
+```
+**Why it matters:** inputs update when the params change, so you do not need `snapshot` versus `paramMap` decisions.
+
+### Example 2 — Redirect an old URL and keep the parameter
+The shop renamed `/laptop/:id` to `/laptops/:id`. Old bookmarks must still work.
+```ts
+export const routes: Routes = [
+  { path: '', redirectTo: 'home', pathMatch: 'full' },
+  { path: 'home', component: HomeComponent },
+  { path: 'laptops', component: LaptopListComponent },
+  { path: 'laptops/:id', component: LaptopDetailComponent },
+
+  // old URL -> new URL, the :id segment is carried over
+  { path: 'laptop/:id', redirectTo: 'laptops/:id' },
+
+  { path: '**', component: PageNotFoundComponent }
+];
+```
+```text
+/laptop/42   -> URL becomes /laptops/42 and LaptopDetailComponent loads
+/laptopz/42  -> PageNotFoundComponent
+```
+**Why it matters:** the redirect must be placed before the wildcard, otherwise the wildcard would catch the old URL first.
+
+### Example 3 — Track page views with router events
+The team wants to send a page-view event to analytics and scroll to the top on every navigation.
+```ts
+// app.config.ts
+import { provideRouter, withInMemoryScrolling } from '@angular/router';
+
+providers: [
+  provideRouter(routes, withInMemoryScrolling({ scrollPositionRestoration: 'enabled' }))
+]
+
+// app.component.ts
+import { Component, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
+import { filter } from 'rxjs';
+
+@Component({
+  selector: 'app-root',
+  standalone: true,
+  imports: [RouterOutlet],
+  template: `<router-outlet />`
+})
+export class AppComponent {
+  constructor() {
+    inject(Router).events
+      .pipe(
+        filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+        takeUntilDestroyed()
+      )
+      .subscribe(e => console.log('page view:', e.urlAfterRedirects));
+  }
+}
+```
+```text
+page view: /home
+page view: /laptops/42
+page view: /laptops/42?tab=specs
+```
+**Why it matters:** `urlAfterRedirects` is the final URL, so redirects such as `/` to `/home` are logged correctly.
+
+### Example 4 — Test that an unknown URL shows the 404 page
+You can test routing without a browser using `RouterTestingHarness`.
+```ts
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+
+describe('routing', () => {
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [provideRouter(routes)]     // the same routes array as the app
+    });
+  });
+
+  it('shows the 404 page for an unknown URL', async () => {
+    const harness = await RouterTestingHarness.create();
+    const component = await harness.navigateByUrl('/does-not-exist');
+    expect(component).toBeInstanceOf(PageNotFoundComponent);
+  });
+
+  it('loads the detail page and passes the id', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/laptops/5');
+    expect(harness.routeNativeElement?.textContent).toContain('5');
+  });
+});
+```
+```text
+routing
+  ok shows the 404 page for an unknown URL
+  ok loads the detail page and passes the id
+```
+**Why it matters:** a test on the real routes array catches the classic mistake of putting `**` before other routes.
+
+### Practice
+1. Write a `routerLink` in a template that goes to `/users/7` with `?tab=orders`.
+   **Answer:** `<a [routerLink]="['/users', 7]" [queryParams]="{ tab: 'orders' }">Orders</a>`
+2. Which router feature lets a component receive `:id` as an `input()`?
+   **Answer:** `withComponentInputBinding()` passed to `provideRouter`.
+3. How do you read the final URL after redirects in a `NavigationEnd` event?
+   **Answer:** `event.urlAfterRedirects`
+<!-- examples:end -->

@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular set 4
+<!-- part: Performance, Memory & Change Detection -->
+# Angular Interview Set 4 — CanDeactivate, Multicasting, takeUntil & APP_INITIALIZER
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -359,3 +359,234 @@ export class UserListComponent {
 ```
 
 **Benefit:** `UserCardComponent` is now reusable anywhere. It doesn't care where the data comes from or what happens when clicked.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note shows class-based guards, `takeUntil` and `APP_INITIALIZER`. These examples show the current function-based versions and cover details the note leaves out: the browser tab close, a cache you can refresh, and a startup config that fails safely.
+
+### Example 1 — A functional `CanDeactivate` guard plus tab-close protection
+The guard only protects in-app navigation. Closing the tab or reloading needs a `beforeunload` handler as well. Also, after a successful save the form must be marked pristine, or the guard blocks the redirect that follows.
+```ts
+import { CanDeactivateFn } from '@angular/router';
+
+export interface HasUnsavedChanges {
+  hasUnsavedChanges(): boolean;
+}
+
+export const unsavedChangesGuard: CanDeactivateFn<HasUnsavedChanges> = (component) =>
+  component.hasUnsavedChanges() ? confirm('You have unsaved changes. Leave anyway?') : true;
+
+// routes
+{ path: 'insurance-form', component: InsuranceFormComponent, canDeactivate: [unsavedChangesGuard] }
+```
+```ts
+@Component({ selector: 'app-insurance-form', standalone: true, imports: [ReactiveFormsModule], templateUrl: './insurance-form.html' })
+export class InsuranceFormComponent implements HasUnsavedChanges {
+  private fb = inject(NonNullableFormBuilder);
+  private router = inject(Router);
+  private api = inject(InsuranceApi);
+
+  form = this.fb.group({ fullName: [''], policyType: ['car'] });
+
+  hasUnsavedChanges() { return this.form.dirty; }
+
+  @HostListener('window:beforeunload', ['$event'])
+  onBeforeUnload(e: BeforeUnloadEvent) {
+    if (this.form.dirty) e.preventDefault();   // the browser shows its own "Leave site?" prompt
+  }
+
+  save() {
+    this.api.submit(this.form.getRawValue()).subscribe(() => {
+      this.form.markAsPristine();              // otherwise the guard blocks the next line
+      this.router.navigate(['/done']);
+    });
+  }
+}
+```
+```text
+Edit a field, click Back   -> "You have unsaved changes. Leave anyway?"
+Edit a field, press Save   -> navigates to /done with no prompt
+```
+**Why it matters:** the guard and the `beforeunload` handler share one rule, `form.dirty`, so they cannot disagree.
+
+### Example 2 — `takeUntilDestroyed` instead of the `destroy$` Subject
+Same polling component as the note, with no `Subject`, no `ngOnDestroy` and no `OnInit` needed.
+```ts
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { interval, switchMap } from 'rxjs';
+
+@Component({
+  selector: 'app-notifications',
+  standalone: true,
+  template: `<p>Unread: {{ unread() }}</p>`,
+})
+export class NotificationsComponent {
+  private api = inject(NotificationApi);
+  private destroyRef = inject(DestroyRef);
+  unread = signal(0);
+
+  constructor() {
+    // in a constructor or field initializer, no argument is needed
+    interval(30_000)
+      .pipe(switchMap(() => this.api.unreadCount()), takeUntilDestroyed())
+      .subscribe(n => this.unread.set(n));
+  }
+
+  startLater() {
+    // outside the injection context, pass a DestroyRef
+    interval(1000).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(console.log);
+  }
+}
+```
+**Why it matters:** forgetting `ngOnDestroy` is the most common cause of leaks. This version cannot forget.
+
+> [!WARNING]
+> `takeUntilDestroyed()` with no argument throws if it is called outside an injection context, for example inside `ngOnInit`. Inject `DestroyRef` and pass it in that case.
+
+### Example 3 — A shared cache that you can refresh
+The note's `shareReplay(1)` cache never refreshes, and its `invalidateCache` makes the next caller start a new request but leaves current subscribers on stale data. A refresh trigger fixes both.
+```ts
+import { BehaviorSubject, shareReplay, switchMap } from 'rxjs';
+
+@Injectable({ providedIn: 'root' })
+export class ProfileService {
+  private http = inject(HttpClient);
+  private reload$ = new BehaviorSubject<void>(undefined);
+
+  // every reload$.next() triggers a new GET and pushes the result to ALL subscribers
+  readonly profile$ = this.reload$.pipe(
+    switchMap(() => this.http.get<Profile>('/api/profile')),
+    shareReplay({ bufferSize: 1, refCount: true })
+  );
+
+  refresh() { this.reload$.next(); }
+}
+
+// Header and Sidebar both use: profile$ = inject(ProfileService).profile$;  and  {{ (profile$ | async)?.name }}
+// After saving the profile: this.profileService.refresh();
+```
+```text
+Page load: Header and Sidebar subscribe -> 1 x GET /api/profile (both show "Ada")
+User saves a new name, refresh() is called -> 1 x GET /api/profile (both update to "Ada L.")
+```
+**Why it matters:** `refCount: true` lets the HTTP source stop when nobody is listening (all components destroyed), so the next visit loads fresh data instead of showing an old value.
+
+### Example 4 — `provideAppInitializer` with a safe fallback
+The config must be loaded before the app starts, but a failed config call should not leave the user with a blank page.
+```ts
+export interface AppSettings {
+  apiBaseUrl: string;
+  features: Record<string, boolean>;
+}
+
+const DEFAULTS: AppSettings = { apiBaseUrl: '/api', features: {} };
+
+@Injectable({ providedIn: 'root' })
+export class SettingsService {
+  private http = inject(HttpClient);
+  private _settings = DEFAULTS;
+
+  get settings(): AppSettings { return this._settings; }
+
+  async load(): Promise<void> {
+    try {
+      this._settings = await firstValueFrom(this.http.get<AppSettings>('/config.json'));
+    } catch {
+      console.warn('config.json could not be loaded, using defaults');
+    }
+  }
+}
+
+// app.config.ts (Angular 19+)
+export const appConfig: ApplicationConfig = {
+  providers: [
+    provideHttpClient(),
+    provideAppInitializer(() => inject(SettingsService).load()),
+  ],
+};
+```
+```json
+{ "apiBaseUrl": "https://api.contoso.com", "features": { "betaSearch": true } }
+```
+```text
+Bootstrap waits for load() -> components see settings.apiBaseUrl = "https://api.contoso.com"
+If /config.json returns 500 -> warning in console, app starts with apiBaseUrl "/api"
+```
+**Why it matters:** the same JSON file can be replaced on each server after build, so one build runs in dev, staging and production.
+
+> [!TIP]
+> Before Angular 19 the same thing is written with `{ provide: APP_INITIALIZER, multi: true, useFactory: ... }`. `APP_INITIALIZER` is deprecated in favour of `provideAppInitializer`.
+
+### Example 5 — Smart and dumb components with signals and OnPush
+The user card knows nothing about services. The list component owns the data and decides what "select" means.
+```ts
+// dumb: user-card.component.ts
+@Component({
+  selector: 'app-user-card',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="card">
+      <h3>{{ user().name }}</h3>
+      <button (click)="selected.emit(user())">Select</button>
+    </div>
+  `,
+})
+export class UserCardComponent {
+  user = input.required<User>();
+  selected = output<User>();
+}
+
+// smart: user-list.component.ts
+@Component({
+  selector: 'app-user-list',
+  standalone: true,
+  imports: [UserCardComponent],
+  template: `
+    @for (u of users(); track u.id) {
+      <app-user-card [user]="u" (selected)="open($event)" />
+    }
+  `,
+})
+export class UserListComponent {
+  private router = inject(Router);
+  users = toSignal(inject(UserService).getUsers(), { initialValue: [] as User[] });
+
+  open(user: User) { this.router.navigate(['/users', user.id]); }
+}
+```
+The same card on the Admin page only needs a different parent:
+```ts
+// admin-user-list.component.ts: same card, different behaviour
+open(user: User) { this.dialog.open(UserEditDialog, { data: user }); }
+```
+**Why it matters:** the card has no `if (isAdmin)` branches, and it is easy to test with `fixture.componentRef.setInput('user', ...)`.
+
+### Practice
+1. Write the `ng build` command and `angular.json` fragment that swaps `environment.ts` for `environment.staging.ts` in a `staging` configuration.
+   **Answer:** run `ng generate environments` once, then:
+   ```json
+   "configurations": {
+     "staging": {
+       "fileReplacements": [
+         { "replace": "src/environments/environment.ts", "with": "src/environments/environment.staging.ts" }
+       ]
+     }
+   }
+   ```
+   and build with `ng build --configuration staging`.
+2. Two components subscribe to `profile$` from Example 3 with the `async` pipe. How many GET requests happen on load?
+   **Answer:** One, because `shareReplay` shares a single subscription to the source.
+3. Change `unsavedChangesGuard` so it returns a Promise from a custom confirm dialog instead of `confirm()`.
+   **Answer:** `CanDeactivateFn` may return `boolean | Promise<boolean> | Observable<boolean>`. Call `inject` first, synchronously, then return the result:
+   ```ts
+   export const unsavedChangesGuard: CanDeactivateFn<HasUnsavedChanges> = (component) => {
+     const dialog = inject(MatDialog);
+     return component.hasUnsavedChanges()
+       ? firstValueFrom(dialog.open(ConfirmDialogComponent).afterClosed(), { defaultValue: false })
+       : true;
+   };
+   ```
+<!-- examples:end -->

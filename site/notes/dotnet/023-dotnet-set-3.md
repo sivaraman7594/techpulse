@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# DOTNET set 3
+<!-- part: Interview Q&A — Differences Series -->
+# .NET Differences Interview Set 3 — Modern C#, Async Performance & EF Core
 > From your notes · differences · updated 10 Mar 2026
 
 <!-- visual:start -->
@@ -276,3 +276,260 @@ string json = JsonConvert.SerializeObject(obj); // Flexible, slower
 // System.Text.Json (Built-in)
 string json = JsonSerializer.Serialize(obj); // Fast, strict
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note defines each pair with a short snippet, and several have none (Span vs Memory, variance, tracking, mock vs stub, JSON libraries). These examples run them: records beyond the basics, Span and Memory, variance, EF change tracking, a Moq test, and System.Text.Json settings.
+
+### Example 1 — Records: ToString, deconstruction, with, and inheritance equality
+The note shows `==` and `with`. Records also generate `ToString`, `Deconstruct`, and treat the runtime type as part of equality.
+```csharp
+var p = new Person("Ana", "Lopez", 30);
+Console.WriteLine(p);                         // generated ToString
+var (first, _, age) = p;                      // generated Deconstruct
+Console.WriteLine($"{first} is {age}");
+
+var older = p with { Age = 31 };              // copy with one change
+Console.WriteLine(p == older);
+// p.Age = 5;                                 // compile error: init-only property
+
+Person a = new Employee("Ana", "Lopez", 30, "IT");
+Person b = new Person("Ana", "Lopez", 30);
+Console.WriteLine(a == b);                    // same fields, but different runtime type
+
+var m1 = new Money(10m, "EUR");
+var m2 = new Money(10m, "EUR");
+Console.WriteLine(m1 == m2);
+
+record Person(string First, string Last, int Age);
+record Employee(string First, string Last, int Age, string Dept) : Person(First, Last, Age);
+readonly record struct Money(decimal Amount, string Currency);   // value type with value equality
+```
+```text
+Person { First = Ana, Last = Lopez, Age = 30 }
+Ana is 30
+False
+False
+True
+```
+**Why it matters:** The `a == b` result is a classic trap. Records compare their runtime type as well as their data. Use `record struct` for small value-like types so you avoid heap allocations.
+
+### Example 2 — Span parses without allocating, Memory crosses an await
+The note says Span is stack-only. Here is the benefit and the limit, side by side.
+```csharp
+using System.Globalization;
+
+static (int Id, decimal Price) ParseLine(ReadOnlySpan<char> line)
+{
+    int comma = line.IndexOf(',');
+    int id = int.Parse(line[..comma]);                        // slice: no new string
+    decimal price = decimal.Parse(line[(comma + 1)..], NumberStyles.Number, CultureInfo.InvariantCulture);
+    return (id, price);
+}
+
+var (id, price) = ParseLine("42,19.99");                      // string converts implicitly
+Console.WriteLine($"{id} costs {price}");
+
+// A Span cannot be used in an async method. Memory<T> can.
+static async Task<int> CountBytesAsync(Stream stream, Memory<byte> buffer)
+{
+    int total = 0, read;
+    while ((read = await stream.ReadAsync(buffer)) > 0)       // ReadAsync accepts Memory<byte>
+        total += read;
+    return total;
+}
+
+using var data = new MemoryStream(new byte[5000]);
+Console.WriteLine($"bytes: {await CountBytesAsync(data, new byte[1024])}");
+```
+```text
+42 costs 19.99
+bytes: 5000
+```
+With `Span<byte>` as the parameter of `CountBytesAsync` the compiler stops you: `CS4012: Parameters or locals of type 'Span<byte>' cannot be declared in async methods`.
+
+**Why it matters:** `line.Split(',')` would allocate an array and two strings for every line. For a file with millions of lines the Span version creates no garbage at all.
+
+### Example 3 — Covariance and contravariance, and why arrays are different
+The note gives the rules. This shows what compiles, what does not, and the one place where the language lets you down.
+```csharp
+// Covariance: out T, read-only use
+IEnumerable<string> names = new List<string> { "Ann", "Bob" };
+IEnumerable<object> objs = names;                     // OK
+
+// List<T> is invariant because it can also write
+// List<object> bad = new List<string>();             // compile error CS0029
+// IList<object> bad2 = new List<string>();           // compile error
+
+// Contravariance: in T, write-only use
+Action<object> printAny = o => Console.WriteLine($"got {o}");
+Action<string> printString = printAny;                // OK: anything that handles object can handle string
+printString("hello");
+
+// Your own interfaces
+public interface IReader<out T> { T Read(); }
+public interface IWriter<in T> { void Write(T value); }
+
+// Arrays are covariant too, but unsafely checked at runtime
+object[] arr = new string[2];
+try { arr[0] = 42; }
+catch (ArrayTypeMismatchException e) { Console.WriteLine(e.Message); }
+```
+```text
+got hello
+Attempted to access an element as a type incompatible with the array.
+```
+> [!WARNING]
+> Array covariance is a historical mistake that moves the error from compile time to run time. Prefer `IEnumerable<T>` or `IReadOnlyList<T>`, which are covariant and safe.
+
+### Example 4 — EF Core tracking: states, identity and what gets saved
+The note says tracking keeps a snapshot. These checks make that visible. Table `Users(Id, Name, IsActive)`.
+```csharp
+// Tracking query
+var tracked1 = await db.Users.FirstAsync(u => u.Id == 1);
+var tracked2 = await db.Users.FirstAsync(u => u.Id == 1);
+Console.WriteLine(ReferenceEquals(tracked1, tracked2));          // same instance (identity resolution)
+
+tracked1.Name = "New name";
+Console.WriteLine(db.Entry(tracked1).State);                      // change detected by snapshot
+await db.SaveChangesAsync();
+
+// No-tracking query
+var copy1 = await db.Users.AsNoTracking().FirstAsync(u => u.Id == 1);
+var copy2 = await db.Users.AsNoTracking().FirstAsync(u => u.Id == 1);
+Console.WriteLine(ReferenceEquals(copy1, copy2));                // two separate objects
+Console.WriteLine(db.Entry(copy1).State);
+
+copy1.Name = "Lost change";
+await db.SaveChangesAsync();                                      // nothing happens: not tracked
+
+// Bulk update with no entities loaded at all (EF Core 7+)
+await db.Users.Where(u => !u.IsActive)
+              .ExecuteUpdateAsync(s => s.SetProperty(u => u.Name, "Archived"));
+```
+```text
+True
+Modified
+False
+Detached
+```
+```sql
+-- SaveChanges after tracked1.Name changed: only the changed column
+UPDATE [Users] SET [Name] = @p0 WHERE [Id] = @p1;
+
+-- ExecuteUpdateAsync: one statement, no SELECT first
+UPDATE [u] SET [u].[Name] = N'Archived'
+FROM [Users] AS [u]
+WHERE [u].[IsActive] = CAST(0 AS bit)
+```
+**Why it matters:** Use `AsNoTracking()` for reads you will not save. If you do need to update a detached object, call `db.Users.Update(copy1)`, but know that it writes every column.
+
+### Example 5 — Stub and mock in one xUnit test class
+The note describes the difference. In this test the repository is a stub (it only supplies data), and the email service is a mock (the test checks it was called).
+```csharp
+public record User(int Id, string Name, string Email);
+public interface IUserRepo { User? Get(int id); }
+public interface IEmailService { void Send(string to, string body); }
+
+public class WelcomeService(IUserRepo repo, IEmailService email)
+{
+    public bool Welcome(int userId)
+    {
+        var user = repo.Get(userId);
+        if (user is null) return false;
+        email.Send(user.Email, $"Welcome {user.Name}!");
+        return true;
+    }
+}
+
+public class WelcomeServiceTests
+{
+    [Fact]
+    public void Existing_user_gets_exactly_one_email()
+    {
+        var repo = new Mock<IUserRepo>();                                   // stub: canned data
+        repo.Setup(r => r.Get(1)).Returns(new User(1, "Ana", "ana@x.com"));
+        var email = new Mock<IEmailService>();                              // mock: verify behaviour
+
+        var ok = new WelcomeService(repo.Object, email.Object).Welcome(1);
+
+        Assert.True(ok);
+        email.Verify(e => e.Send("ana@x.com", "Welcome Ana!"), Times.Once);
+    }
+
+    [Fact]
+    public void Unknown_user_sends_nothing()
+    {
+        var repo = new Mock<IUserRepo>();
+        repo.Setup(r => r.Get(It.IsAny<int>())).Returns((User?)null);
+        var email = new Mock<IEmailService>();
+
+        var ok = new WelcomeService(repo.Object, email.Object).Welcome(99);
+
+        Assert.False(ok);
+        email.Verify(e => e.Send(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+}
+```
+```text
+Passed!  - Failed: 0, Passed: 2, Skipped: 0, Total: 2
+```
+**Why it matters:** The test fails if the service forgets the email or sends two. Do not verify every call on every mock, because tests that check internal details break whenever you refactor.
+
+### Example 6 — System.Text.Json: cycles, naming and case-insensitive reading
+These are the three differences from Newtonsoft that people hit first, with their settings.
+```csharp
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+var root = new Node { Name = "root" };
+var child = new Node { Name = "child", Parent = root };
+root.Children.Add(child);
+
+try { JsonSerializer.Serialize(root); }
+catch (JsonException e) { Console.WriteLine(e.Message.Split('.')[0]); }
+
+var options = new JsonSerializerOptions
+{
+    ReferenceHandler = ReferenceHandler.IgnoreCycles,
+    PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+};
+Console.WriteLine(JsonSerializer.Serialize(root, options));
+
+// Web defaults: camelCase and case-insensitive property names when reading
+var dto = JsonSerializer.Deserialize<Dto>("""{"NAME":"Zoe"}""", new JsonSerializerOptions(JsonSerializerDefaults.Web));
+Console.WriteLine(dto!.Name);
+
+public class Node
+{
+    public string Name { get; set; } = "";
+    public Node? Parent { get; set; }
+    public List<Node> Children { get; set; } = new();
+}
+public record Dto(string Name);
+```
+```text
+A possible object cycle was detected
+{"name":"root","parent":null,"children":[{"name":"child","parent":null,"children":[]}]}
+Zoe
+```
+In an ASP.NET Core app, set the same options once:
+```csharp
+builder.Services.ConfigureHttpJsonOptions(o =>               // minimal APIs
+    o.SerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles);
+
+builder.Services.AddControllers().AddJsonOptions(o =>         // controllers
+    o.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles);
+```
+> [!TIP]
+> The Newtonsoft equivalent of cycle handling is `ReferenceLoopHandling.Ignore` in `JsonSerializerSettings`. Better still, return DTOs without back-references so the cycle never exists.
+
+### Practice
+1. Why does `new Person("A","B",1) == new Employee("A","B",1,"IT")` return `false`?
+   **Answer:** Record equality also compares the runtime type (`EqualityContract`), and `Person` and `Employee` are different types, even though the shared fields match.
+2. Which of these compile: `IEnumerable<object> a = new List<string>();`, `IList<object> b = new List<string>();`, `Action<string> c = (Action<object>)(o => { });`?
+   **Answer:** The first and third compile (covariance on `IEnumerable<out T>` and contravariance on `Action<in T>`). The second does not, because `IList<T>` is invariant.
+3. You update a user loaded with `AsNoTracking()` and `SaveChanges` does nothing. Give two fixes.
+   **Answer:** Load the entity with tracking for the update, or call `db.Users.Update(entity)` (or `db.Entry(entity).State = EntityState.Modified`) before `SaveChangesAsync`. For one-column changes, `ExecuteUpdateAsync` is simpler.
+<!-- examples:end -->

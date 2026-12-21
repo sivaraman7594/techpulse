@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Token in .Net
+<!-- part: Authentication, Tokens, JWT & OAuth -->
+# Security Tokens in .NET Applications — JWT, Validation & Authorization Overview
 > From your notes · Token · updated 12 Feb 2026
 
 <!-- visual:start -->
@@ -303,3 +303,176 @@ Console.WriteLine(response);
 For production, store secrets in `appsettings.json` or environment variables, and consider logging with Serilog or App Insights.
 
 If you need to run/test these samples or expand on a specific part (e.g., refresh tokens, Blazor integration), let me know!
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains refresh tokens, policies, key handling and token contents in words. These examples show them in code, using minimal APIs on .NET 8.
+
+### Example 1 — Strongly typed JWT settings, no hard-coded key
+The note hard-codes the secret in `Program.cs` and again in the controller. Here the settings live in configuration and are shared by the token issuer and the validator.
+```csharp
+// JwtSettings.cs
+public sealed class JwtSettings
+{
+    public const string Section = "Jwt";
+    public string Issuer { get; init; } = "";
+    public string Audience { get; init; } = "";
+    public string Key { get; init; } = "";          // from user-secrets / env var / Key Vault
+    public int AccessMinutes { get; init; } = 15;
+}
+
+// Program.cs
+var jwt = builder.Configuration.GetSection(JwtSettings.Section).Get<JwtSettings>()!;
+builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection(JwtSettings.Section));
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(o => o.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidIssuer = jwt.Issuer,
+        ValidAudience = jwt.Audience,
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key)),
+        ValidateIssuerSigningKey = true,
+        ClockSkew = TimeSpan.FromSeconds(30)
+    });
+```
+```bash
+# Keep the key out of source control during development
+dotnet user-secrets init
+dotnet user-secrets set "Jwt:Key" "a-random-value-of-at-least-32-characters!"
+# In production use an environment variable: Jwt__Key=...
+```
+**Why it matters:** One source of truth for issuer, audience and key means the issuing code and the validating code can never drift apart.
+
+### Example 2 — Issuing an access token plus a refresh token
+Access tokens are short-lived. A refresh token is a long random string stored on the server (hashed), so it can be revoked.
+```csharp
+public sealed class TokenService(IOptions<JwtSettings> options)
+{
+    private readonly JwtSettings _s = options.Value;
+
+    public string CreateAccessToken(string userId, IEnumerable<string> roles)
+    {
+        var claims = new List<Claim>
+        {
+            new(JwtRegisteredClaimNames.Sub, userId),
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+        };
+        claims.AddRange(roles.Select(r => new Claim(ClaimTypes.Role, r)));
+
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_s.Key));
+        var token = new JwtSecurityToken(
+            _s.Issuer, _s.Audience, claims,
+            expires: DateTime.UtcNow.AddMinutes(_s.AccessMinutes),
+            signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
+    // 64 random bytes. Store only a hash of this value in the database.
+    public static string CreateRefreshToken() =>
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
+
+    public static string Hash(string refreshToken) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(refreshToken)));
+}
+
+app.MapPost("/auth/refresh", async (RefreshRequest req, TokenService tokens, AppDb db) =>
+{
+    var hash = TokenService.Hash(req.RefreshToken);
+    var stored = await db.RefreshTokens.Include(r => r.User)
+        .FirstOrDefaultAsync(r => r.TokenHash == hash && r.RevokedAt == null && r.ExpiresAt > DateTime.UtcNow);
+    if (stored is null) return Results.Unauthorized();
+
+    stored.RevokedAt = DateTime.UtcNow;                       // rotate: one use only
+    var newRefresh = TokenService.CreateRefreshToken();
+    db.RefreshTokens.Add(new RefreshToken(stored.UserId, TokenService.Hash(newRefresh), DateTime.UtcNow.AddDays(7)));
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { accessToken = tokens.CreateAccessToken(stored.UserId, ["User"]), refreshToken = newRefresh });
+});
+```
+```json
+{ "accessToken": "eyJhbGciOiJIUzI1NiIs...", "refreshToken": "q1w2e3...==" }
+```
+> [!TIP]
+> Rotating the refresh token on every use lets you detect theft: if an already-revoked token is presented again, revoke the whole family.
+
+### Example 3 — Policies and claims in minimal APIs
+The note mentions policies in one line. This shows a role policy, a claim policy and a custom requirement, then how an endpoint reads the user.
+```csharp
+builder.Services.AddAuthorization(o =>
+{
+    o.AddPolicy("RequireAdmin", p => p.RequireRole("Admin"));
+    o.AddPolicy("PremiumOnly", p => p.RequireClaim("plan", "premium", "enterprise"));
+    o.AddPolicy("Adult", p => p.RequireAssertion(ctx =>
+        int.TryParse(ctx.User.FindFirstValue("age"), out var age) && age >= 18));
+});
+
+app.MapGet("/me", (ClaimsPrincipal user) => new
+{
+    Id = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub"),
+    Roles = user.FindAll(ClaimTypes.Role).Select(c => c.Value)
+}).RequireAuthorization();
+
+app.MapDelete("/users/{id}", (int id) => Results.NoContent())
+   .RequireAuthorization("RequireAdmin");
+
+app.MapGet("/reports", () => "premium report").RequireAuthorization("PremiumOnly");
+```
+```text
+GET /me           (no token)          -> 401 Unauthorized
+GET /me           (valid token)       -> 200 {"id":"alice","roles":["User"]}
+DELETE /users/5   (role User)         -> 403 Forbidden
+DELETE /users/5   (role Admin)        -> 204 No Content
+```
+**Why it matters:** 401 means "who are you?" and 403 means "I know you, but no". Policies keep that rule in one place instead of scattering role strings across controllers.
+
+### Example 4 — A JWT is encoded, not encrypted
+The note warns that tokens are only base64-encoded. This code reads the payload with no key at all, which shows why secrets must never go in claims.
+```csharp
+var jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhbGljZSIsInJvbGUiOiJBZG1pbiJ9.signature";
+
+var handler = new JwtSecurityTokenHandler();
+JwtSecurityToken parsed = handler.ReadJwtToken(jwt);   // does NOT validate anything
+
+Console.WriteLine(parsed.Header.Alg);
+foreach (var c in parsed.Claims)
+    Console.WriteLine($"{c.Type} = {c.Value}");
+```
+```text
+HS256
+sub = alice
+role = Admin
+```
+> [!WARNING]
+> `ReadJwtToken` only decodes. Anyone can do this, and a client could edit the payload. Only `ValidateToken` or the JwtBearer middleware proves the signature is genuine.
+
+### Example 5 — Testing a protected endpoint with a test token
+Instead of calling a login endpoint in tests, build a token with the same key and call the API in memory.
+```csharp
+public class SecureEndpointTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+{
+    [Fact]
+    public async Task Me_returns_401_without_token_and_200_with_token()
+    {
+        var client = factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/me")).StatusCode);
+
+        var token = TestTokens.Create("alice", "User");   // same issuer, audience and key as test config
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var response = await client.GetAsync("/me");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+}
+```
+**Why it matters:** Security rules are easy to break by accident, and a two-line test catches an endpoint that lost its `RequireAuthorization()`.
+
+### Practice
+1. Change the access token lifetime to 5 minutes using only configuration, with no code change.
+   **Answer:** Set `Jwt__AccessMinutes=5` as an environment variable (or `"AccessMinutes": 5` in `appsettings.json`). `JwtSettings.AccessMinutes` is bound from the `Jwt` section.
+2. A client sends an expired token. Which status code does JwtBearer return and which header explains why?
+   **Answer:** 401 Unauthorized, with `WWW-Authenticate: Bearer error="invalid_token", error_description="The token expired at ..."`.
+3. Write a policy that allows only users with a `department` claim equal to `finance`.
+   **Answer:** `o.AddPolicy("Finance", p => p.RequireClaim("department", "finance"));` then `.RequireAuthorization("Finance")` on the endpoint.
+<!-- examples:end -->

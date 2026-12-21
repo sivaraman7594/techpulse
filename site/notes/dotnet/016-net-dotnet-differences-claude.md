@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# .net - Dotnet differences (Claude)
+<!-- part: Interview Q&A — Differences Series -->
+# .NET Key Differences for Interviews — Value vs Reference, DI Lifetimes & Async (Claude)
 > From your notes · Claude · updated 4 Aug 2026
 
 <!-- visual:start -->
@@ -399,3 +399,203 @@ public IActionResult AdminPanel() { ... }
 - Always give a **real code example**, not just theory — interviewers value it highly.
 - For "difference" questions, structure your answer as: **Definition → Table/Points → Example → When to use**.
 - Be ready to explain **why** a feature exists, not just what it does (e.g., why IQueryable is better for DB queries than IEnumerable).
+
+<!-- examples:start -->
+## More examples & practice
+
+This note lists many "X vs Y" pairs, and several have a table but no runnable code. These examples prove the difference with output you can reproduce: equality, structs, rethrowing, captive DI, SQL translation and async.
+
+### Example 1 — == vs .Equals() on strings, classes and records
+The table says `==` compares references for classes, but string and records behave differently. A short program makes the rules visible.
+```csharp
+string a = "hello";
+object b = new string("hello".ToCharArray());   // same text, different object
+
+Console.WriteLine(a == b);          // False: static type of b is object, so reference comparison
+Console.WriteLine(a.Equals(b));     // True:  string.Equals compares content
+Console.WriteLine((object)a == b);  // False
+
+var p1 = new Person { Name = "Raj" };
+var p2 = new Person { Name = "Raj" };
+Console.WriteLine(p1 == p2);        // False: two objects
+Console.WriteLine(p1.Equals(p2));   // False: Equals not overridden
+
+var c1 = new Customer("Raj");
+var c2 = new Customer("Raj");
+Console.WriteLine(c1 == c2);        // True: records generate value equality
+Console.WriteLine(c1.Equals(c2));   // True
+
+// Type declarations go after the top-level statements
+class Person { public string Name = ""; }
+record Customer(string Name);
+```
+```text
+False
+True
+False
+False
+False
+True
+True
+```
+**Why it matters:** The first line surprises many candidates. `==` is chosen at compile time from the static types, while `Equals` is virtual and chosen at runtime.
+
+### Example 2 — Struct vs class: copy on assignment and on method call
+A struct is copied when assigned or passed, so changes inside a method do not reach the caller. A class instance is shared.
+```csharp
+static void BumpStruct(PointS p) => p.X = 99;      // changes a copy
+static void BumpClass(PointC p) => p.X = 99;       // changes the shared object
+static void BumpRef(ref PointS p) => p.X = 99;
+
+var s = new PointS { X = 1 };
+var c = new PointC { X = 1 };
+
+BumpStruct(s);
+BumpClass(c);
+Console.WriteLine($"struct: {s.X}, class: {c.X}");
+
+BumpRef(ref s);
+Console.WriteLine($"struct after ref: {s.X}");
+
+var s2 = s;          // independent copy
+s2.X = -1;
+Console.WriteLine($"s: {s.X}, s2: {s2.X}");
+
+struct PointS { public int X; }
+class PointC { public int X; }
+```
+```text
+struct: 1, class: 99
+struct after ref: 99
+s: 99, s2: -1
+```
+> [!TIP]
+> Prefer `readonly struct` or `record struct` for small value-like types (around 16 bytes or less). Mutable structs are a common source of bugs like the one above.
+
+### Example 3 — throw vs throw ex: proving the stack trace is lost
+The note says `throw ex` resets the stack trace. This program checks whether the original failing method still appears in the trace.
+```csharp
+using System.Runtime.CompilerServices;
+
+static class Program
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Fail() => throw new InvalidOperationException("boom");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void WithThrow()   { try { Fail(); } catch { throw; } }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void WithThrowEx() { try { Fail(); } catch (Exception ex) { throw ex; } }
+
+    static bool TraceMentionsFail(Action action)
+    {
+        try { action(); }
+        catch (Exception e) { return e.StackTrace!.Contains(nameof(Fail)); }
+        return false;
+    }
+
+    static void Main()
+    {
+        Console.WriteLine($"throw    keeps Fail() in trace: {TraceMentionsFail(WithThrow)}");
+        Console.WriteLine($"throw ex keeps Fail() in trace: {TraceMentionsFail(WithThrowEx)}");
+    }
+}
+```
+```text
+throw    keeps Fail() in trace: True
+throw ex keeps Fail() in trace: False
+```
+**Why it matters:** With `throw ex` the log points at the catch block, not at the line that really failed. If you must wrap, use `throw new MyException("context", ex);` so the original is kept as `InnerException`.
+
+### Example 4 — Scoped service inside a Singleton (captive dependency)
+The note says never inject Scoped into Singleton. Here is what goes wrong and how the container tells you.
+```csharp
+var services = new ServiceCollection();
+services.AddDbContext<AppDb>();                  // Scoped by default
+services.AddSingleton<ReportCache>();            // wrong: holds a scoped DbContext forever
+
+// Throws at build time because scope validation is on
+using var provider = services.BuildServiceProvider(
+    new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+```
+```text
+System.AggregateException: Some services are not able to be constructed
+ ---> System.InvalidOperationException: Error while validating the service descriptor
+ 'ServiceType: ReportCache Lifetime: Singleton ImplementationType: ReportCache':
+ Cannot consume scoped service 'AppDb' from singleton 'ReportCache'.
+```
+The fix is to ask for a short-lived scope each time the singleton needs the database.
+```csharp
+public sealed class ReportCache(IServiceScopeFactory scopeFactory)
+{
+    public async Task<int> CountOrdersAsync()
+    {
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDb>();
+        return await db.Orders.CountAsync();
+    }
+}
+```
+**Why it matters:** In ASP.NET Core, scope validation is on by default only in the Development environment, so this bug can hide until production.
+
+### Example 5 — IEnumerable vs IQueryable: see the SQL
+`ToQueryString()` prints the SQL that EF Core will send, so you can see where the filter really runs.
+```csharp
+IQueryable<Employee> server = db.Employees.Where(e => e.Salary > 50000);
+Console.WriteLine(server.ToQueryString());
+
+// AsEnumerable() switches to LINQ to Objects: the filter below runs in memory
+IEnumerable<Employee> client = db.Employees.AsEnumerable().Where(e => e.Salary > 50000);
+// To see its SQL, print the part before AsEnumerable():
+Console.WriteLine(db.Employees.ToQueryString());
+```
+```sql
+-- first query
+SELECT [e].[EmpId], [e].[Name], [e].[Salary]
+FROM [Employees] AS [e]
+WHERE [e].[Salary] > 50000.0
+
+-- second query (no WHERE, every row is downloaded)
+SELECT [e].[EmpId], [e].[Name], [e].[Salary]
+FROM [Employees] AS [e]
+```
+> [!WARNING]
+> Putting a method EF cannot translate (for example your own helper) inside `Where` on an `IQueryable` throws at runtime. The wrong fix is `AsEnumerable()` before it on a big table, because that downloads everything.
+
+### Example 6 — Task vs Thread: waiting in parallel with Task.WhenAll
+Three slow I/O calls awaited one after another take the sum of their times. Started together, they take the longest one.
+```csharp
+static async Task<string> CallApiAsync(string name)
+{
+    await Task.Delay(1000);                     // stands in for an HTTP call
+    return $"{name} done";
+}
+
+var sw = System.Diagnostics.Stopwatch.StartNew();
+
+// Sequential: about 3 seconds
+var a = await CallApiAsync("orders");
+var b = await CallApiAsync("customers");
+var c = await CallApiAsync("products");
+Console.WriteLine($"sequential: {sw.Elapsed.TotalSeconds:F0}s");
+
+// Concurrent: about 1 second, and no extra threads are blocked
+sw.Restart();
+string[] all = await Task.WhenAll(CallApiAsync("orders"), CallApiAsync("customers"), CallApiAsync("products"));
+Console.WriteLine($"concurrent: {sw.Elapsed.TotalSeconds:F0}s -> {string.Join(", ", all)}");
+```
+```text
+sequential: 3s
+concurrent: 1s -> orders done, customers done, products done
+```
+**Why it matters:** `await` frees the thread while waiting, so a server can handle other requests. Three `new Thread(...)` calls would work too but cost far more memory.
+
+### Practice
+1. Predict the output: `int i = 5; object o = i; Console.WriteLine(o.Equals(5)); Console.WriteLine(o.Equals(5L));`
+   **Answer:** `True` then `False`. `Int32.Equals(object)` returns false when the boxed value is a different type (`long`), even if the number is the same.
+2. A class `Order` is registered as Singleton and needs `AppDb`. Show two ways to make it safe.
+   **Answer:** Make `Order` Scoped (best, if it does not need to live longer), or inject `IServiceScopeFactory` and create a scope for each operation. Alternatively inject `IDbContextFactory<AppDb>` and call `CreateDbContext()`.
+3. Why does `list.Where(x => x > 1).Count()` not execute twice if you only call `Count()` once, but does if you enumerate the `Where` result twice?
+   **Answer:** `Where` is deferred, so each enumeration (a `foreach`, `Count()`, `ToList()`) re-runs the query. Call `.ToList()` once to materialize it if you need to reuse the result.
+<!-- examples:end -->

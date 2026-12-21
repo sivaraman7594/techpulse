@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# Real scenario mix - .net, angular, cloud
+<!-- part: Real-Time Scenarios -->
+# Mixed Real-World Scenarios — .NET, Angular, AWS, SQL & DevOps
 > From your notes · Welcome! · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -363,3 +363,364 @@ Here is the detailed explanation of the concepts, real-world scenarios, and exam
     *   **Pair Program:** Sit with them and refactor the code together.
     *   Explain the concept of N+1 queries and show the SQL log.
     *   Set up a checklist for PRs (Performance, Security, Clean Code).
+
+<!-- examples:start -->
+## More examples & practice
+
+The note answers most scenario questions in words. These examples turn six of them into code you can run or adapt: an SQS-driven Lambda, the Open/Closed principle with DI, an N+1 query fix, a CI pipeline, a role directive and a Moq unit test.
+
+### Example 1 — Rate-limited SaaS calls with SQS, a Lambda and a dead-letter queue
+The partner API allows about 10 requests per second, but your app bursts 100. The note says: queue the requests, cap Lambda concurrency, and retry. This handler reports only the failed messages, so successful ones are not retried.
+```csharp
+using System.Text;
+using Amazon.Lambda.Core;
+using Amazon.Lambda.SQSEvents;
+
+[assembly: LambdaSerializer(typeof(Amazon.Lambda.Serialization.SystemTextJson.DefaultLambdaJsonSerializer))]
+
+namespace PartnerSync;
+
+public class Function
+{
+    // Static: reused across warm invocations (cheaper, avoids socket exhaustion)
+    private static readonly HttpClient Http = new() { BaseAddress = new Uri("https://api.partner.example/") };
+
+    public async Task<SQSBatchResponse> Handler(SQSEvent evt, ILambdaContext ctx)
+    {
+        var failures = new List<SQSBatchResponse.BatchItemFailure>();
+
+        foreach (var record in evt.Records)
+        {
+            try
+            {
+                using var content = new StringContent(record.Body, Encoding.UTF8, "application/json");
+                using var response = await Http.PostAsync("leads", content);
+                response.EnsureSuccessStatusCode();
+            }
+            catch (Exception ex)
+            {
+                ctx.Logger.LogLine($"{{\"level\":\"error\",\"messageId\":\"{record.MessageId}\",\"error\":\"{ex.Message}\"}}");
+                failures.Add(new SQSBatchResponse.BatchItemFailure { ItemIdentifier = record.MessageId });
+            }
+        }
+
+        return new SQSBatchResponse { BatchItemFailures = failures };
+    }
+}
+```
+Wire it up with the AWS CLI (cap concurrency at 8, report partial failures, send to a DLQ after 3 receives):
+```bash
+aws lambda put-function-concurrency \
+  --function-name partner-sync --reserved-concurrent-executions 8
+
+aws lambda create-event-source-mapping \
+  --function-name partner-sync \
+  --event-source-arn arn:aws:sqs:eu-west-1:123456789012:partner-queue \
+  --batch-size 10 \
+  --function-response-types ReportBatchItemFailures
+
+# redrive.json
+# { "RedrivePolicy": "{\"deadLetterTargetArn\":\"arn:aws:sqs:eu-west-1:123456789012:partner-dlq\",\"maxReceiveCount\":\"3\"}" }
+aws sqs set-queue-attributes \
+  --queue-url https://sqs.eu-west-1.amazonaws.com/123456789012/partner-queue \
+  --attributes file://redrive.json
+```
+**Why it matters:** Concurrency 8 limits parallel calls, not exact requests per second. If each call is fast, you can still exceed 10 per second, so add a delay or a client-side limiter when the partner limit is strict.
+
+### Example 2 — Open/Closed principle with DI: add Stripe without touching checkout
+The app supports PayPal and now needs Stripe. The checkout code must not change. Register every processor against the same interface and let DI inject all of them.
+```csharp
+// Program.cs (.NET 8 minimal API)
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddScoped<IPaymentProcessor, PayPalProcessor>();
+builder.Services.AddScoped<IPaymentProcessor, StripeProcessor>();   // the ONLY line added for Stripe
+builder.Services.AddScoped<CheckoutService>();
+
+var app = builder.Build();
+
+app.MapPost("/checkout/{provider}", async (string provider, decimal amount, CheckoutService checkout) =>
+{
+    try
+    {
+        return Results.Ok(await checkout.PayAsync(provider, amount));
+    }
+    catch (NotSupportedException ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
+});
+
+app.Run();
+
+public record PaymentResult(bool Success, string Reference);
+
+public interface IPaymentProcessor
+{
+    string Name { get; }
+    Task<PaymentResult> ChargeAsync(decimal amount);
+}
+
+public class PayPalProcessor : IPaymentProcessor
+{
+    public string Name => "paypal";
+    public Task<PaymentResult> ChargeAsync(decimal amount) =>
+        Task.FromResult(new PaymentResult(true, $"pp-{Guid.NewGuid():N}"[..11]));
+}
+
+public class StripeProcessor : IPaymentProcessor
+{
+    public string Name => "stripe";
+    public Task<PaymentResult> ChargeAsync(decimal amount) =>
+        Task.FromResult(new PaymentResult(true, $"st-{Guid.NewGuid():N}"[..11]));
+}
+
+// Closed for modification: this class never changes when a provider is added
+public class CheckoutService(IEnumerable<IPaymentProcessor> processors)
+{
+    public Task<PaymentResult> PayAsync(string provider, decimal amount)
+    {
+        var processor = processors.FirstOrDefault(p =>
+            p.Name.Equals(provider, StringComparison.OrdinalIgnoreCase))
+            ?? throw new NotSupportedException($"Unknown payment provider '{provider}'.");
+
+        return processor.ChargeAsync(amount);
+    }
+}
+```
+```text
+POST /checkout/stripe?amount=49.90
+200 OK   {"success":true,"reference":"st-3f9a1c0b"}
+
+POST /checkout/klarna?amount=49.90
+400      {"error":"Unknown payment provider 'klarna'."}
+```
+**Why it matters:** OCP is easy to say and easy to prove: adding a provider is one new class and one registration line.
+
+### Example 3 — Fixing an N+1 query in EF Core (junior developer mentoring scenario)
+A report loops over customers and runs one query per customer. With 500 customers that is 501 round trips. Sample tables: `Customers(CustomerId, Name, City)` and `Orders(OrderId, CustomerId, OrderDate, Amount)`.
+```csharp
+// BAD: 1 query for customers + 1 query per customer (N+1)
+var customers = await db.Customers.Where(c => c.City == "Leeds").ToListAsync();
+foreach (var c in customers)
+{
+    var total = await db.Orders
+        .Where(o => o.CustomerId == c.CustomerId)
+        .SumAsync(o => o.Amount);
+    Console.WriteLine($"{c.Name}: {total}");
+}
+
+// GOOD: one query, the database does the summing
+var report = await db.Customers
+    .Where(c => c.City == "Leeds")
+    .Select(c => new { c.Name, Total = c.Orders.Sum(o => o.Amount) })
+    .ToListAsync();
+```
+EF Core 8 turns the good version into a single statement (visible with `LogTo(Console.WriteLine)`):
+```sql
+SELECT [c].[Name], COALESCE((
+    SELECT SUM([o].[Amount])
+    FROM [Orders] AS [o]
+    WHERE [c].[CustomerId] = [o].[CustomerId]), 0.0) AS [Total]
+FROM [Customers] AS [c]
+WHERE [c].[City] = N'Leeds';
+
+-- Support it with an index so the subquery is a seek, not a scan
+CREATE INDEX IX_Orders_CustomerId ON Orders (CustomerId) INCLUDE (Amount);
+```
+| Name | Total |
+|---|---|
+| Asha | 200.00 |
+| Ben | 50.00 |
+
+**Why it matters:** Show the junior the SQL log, not just the C#. Seeing 501 statements become 1 teaches the lesson faster than any explanation.
+
+### Example 4 — A CI pipeline with caching and parallel jobs (GitHub Actions)
+The build takes 40 minutes. The note suggests caching, parallelism and building only what is needed. Here the back end and front end build and test at the same time, and deploy runs only after both pass on `main`.
+```yaml
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet build --configuration Release
+      - run: dotnet test --configuration Release --no-build
+      - run: dotnet publish src/Api -c Release -o publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api
+          path: publish
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm test -- --watch=false
+      - run: npm run build
+
+  deploy:
+    needs: [backend, frontend]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: api
+          path: publish
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-deploy
+          aws-region: eu-west-1
+      - run: |
+          cd publish && zip -r ../api.zip .
+          aws lambda update-function-code --function-name partner-sync --zip-file fileb://../api.zip
+```
+**Why it matters:** `backend` and `frontend` have no `needs`, so they run in parallel and the total time is the slower of the two, not the sum. Using an OIDC role means no long-lived AWS keys are stored in GitHub.
+
+### Example 5 — Show a button only to admins with a standalone directive and signals
+The note describes `*appHasRole="'Admin'"` but gives no code. This version (Angular 17.1+) reacts when the user's roles change, for example after a token refresh.
+```ts
+import { Directive, Injectable, TemplateRef, ViewContainerRef, effect, inject, input, signal } from '@angular/core';
+
+@Injectable({ providedIn: 'root' })
+export class AuthService {
+  private readonly _roles = signal<string[]>([]);
+  readonly roles = this._roles.asReadonly();
+
+  setRoles(roles: string[]) { this._roles.set(roles); }
+  hasRole(role: string) { return this._roles().includes(role); }
+}
+
+@Directive({ selector: '[appHasRole]', standalone: true })
+export class HasRoleDirective {
+  private readonly template = inject<TemplateRef<unknown>>(TemplateRef);
+  private readonly container = inject(ViewContainerRef);
+  private readonly auth = inject(AuthService);
+  private shown = false;
+
+  // The structural directive microsyntax *appHasRole="'Admin'" binds to this input
+  readonly appHasRole = input.required<string>();
+
+  constructor() {
+    effect(() => {
+      const allowed = this.auth.roles().includes(this.appHasRole());
+      if (allowed && !this.shown) {
+        this.container.createEmbeddedView(this.template);
+        this.shown = true;
+      } else if (!allowed && this.shown) {
+        this.container.clear();
+        this.shown = false;
+      }
+    });
+  }
+}
+```
+```html
+<!-- imports: [HasRoleDirective] in the standalone component -->
+<button *appHasRole="'Admin'">Edit</button>
+
+<!-- For a one-off check the built-in control flow is enough -->
+@if (auth.hasRole('Admin')) {
+  <button>Delete</button>
+}
+```
+```text
+auth.setRoles(['User'])           -> no buttons rendered
+auth.setRoles(['User', 'Admin'])  -> Edit and Delete appear, no reload needed
+```
+> [!WARNING]
+> Hiding a button is only a UX feature. The API must still check the role on every request.
+
+### Example 6 — A unit test with the AAA pattern and Moq
+The note's `PriceCalculator` example in full: arrange a mocked discount service, act, assert, and verify the interaction.
+```csharp
+using Moq;
+using Xunit;
+
+public interface IDiscountService
+{
+    decimal GetDiscountRate(string customerId);
+}
+
+public class PriceCalculator(IDiscountService discounts)
+{
+    public decimal Calculate(string customerId, decimal price) =>
+        price - price * discounts.GetDiscountRate(customerId);
+}
+
+public class PriceCalculatorTests
+{
+    [Fact]
+    public void Calculate_AppliesTenPercentDiscount()
+    {
+        // Arrange
+        var discounts = new Mock<IDiscountService>();
+        discounts.Setup(d => d.GetDiscountRate("c-1")).Returns(0.10m);
+        var sut = new PriceCalculator(discounts.Object);
+
+        // Act
+        var result = sut.Calculate("c-1", 100m);
+
+        // Assert
+        Assert.Equal(90m, result);
+        discounts.Verify(d => d.GetDiscountRate("c-1"), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(0.0, 100, 100)]
+    [InlineData(0.5, 80, 40)]
+    public void Calculate_HandlesDifferentRates(double rate, int price, int expected)
+    {
+        var discounts = new Mock<IDiscountService>();
+        discounts.Setup(d => d.GetDiscountRate(It.IsAny<string>())).Returns((decimal)rate);
+
+        var result = new PriceCalculator(discounts.Object).Calculate("any", price);
+
+        Assert.Equal(expected, result);
+    }
+}
+```
+```text
+dotnet test
+Passed!  - Failed: 0, Passed: 3, Skipped: 0, Total: 3
+```
+**Why it matters:** Because `PriceCalculator` depends on an interface (DIP), the test needs no database or network and runs in milliseconds.
+
+### Practice
+1. In the SQS scenario, which setting moves a message to the dead-letter queue after 3 failed attempts?
+   **Answer:** `maxReceiveCount` in the source queue's `RedrivePolicy` (set to `3`), pointing at the DLQ with `deadLetterTargetArn`.
+2. Register `AppDbContext` so all repositories in one HTTP request share the same instance. Which lifetime is it, and what is the call?
+   **Answer:** Scoped. `builder.Services.AddDbContext<AppDbContext>(o => o.UseSqlServer(connectionString));` registers it as scoped by default.
+3. Two components call `getUser()` and fire two HTTP requests. Fix the service.
+   **Answer:**
+   ```ts
+   private user$ = this.http.get<User>('/api/user').pipe(shareReplay(1));
+   getUser() { return this.user$; }
+   ```
+<!-- examples:end -->

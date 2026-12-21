@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Complete Guide — API Calling Methods & Token-Based Auth (.NET Core, Angular, Rea (Claude)
+<!-- part: Authentication, Tokens, JWT & OAuth -->
+# API Calling Methods & Token-Based Auth Across .NET Core, Angular & React (Claude)
 > From your notes · Claude · updated 30 Jul 2026
 
 <!-- visual:start -->
@@ -50,7 +50,7 @@ End-to-end coverage: REST/HTTP fundamentals, every way to call APIs in .NET Core
 
 ---
 
-# PART 1: REST & HTTP PROTOCOL FUNDAMENTALS
+# API Calling Methods & Token-Based Auth Across .NET Core, Angular & React (Claude)
 
 ## 1.1 What is REST?
 REST (Representational State Transfer) is an architectural style for APIs using standard HTTP methods, stateless requests, and resource-based URLs.
@@ -105,7 +105,7 @@ Access-Control-Allow-Origin: *           # CORS
 
 ---
 
-# PART 2: CALLING APIs FROM .NET CORE (Server-Side / Backend-to-Backend)
+# API Calling Methods & Token-Based Auth Across .NET Core, Angular & React (Claude)
 
 ## 2.1 HttpClient — The Core Class
 
@@ -271,7 +271,7 @@ static IAsyncPolicy<HttpResponseMessage> GetCircuitBreakerPolicy() =>
 
 ---
 
-# PART 3: JWT TOKEN-BASED AUTHENTICATION IN .NET CORE (Building the API Side)
+# API Calling Methods & Token-Based Auth Across .NET Core, Angular & React (Claude)
 
 ## 3.1 What is JWT?
 A JSON Web Token is a self-contained, digitally signed token with 3 parts: **Header.Payload.Signature** — carries claims (user info) that the server can verify without a database lookup on every request.
@@ -475,7 +475,7 @@ var token = (await tokenResponse.Content.ReadFromJsonAsync<TokenResponse>()).Acc
 
 ---
 
-# PART 4: CALLING APIs FROM ANGULAR (Frontend)
+# API Calling Methods & Token-Based Auth Across .NET Core, Angular & React (Claude)
 
 ## 4.1 HttpClient Setup
 
@@ -634,7 +634,7 @@ export class LoginComponent {
 
 ---
 
-# PART 5: CALLING APIs FROM REACT (Frontend)
+# API Calling Methods & Token-Based Auth Across .NET Core, Angular & React (Claude)
 
 ## 5.1 Fetch API — Basic CRUD
 
@@ -849,7 +849,7 @@ function LoginPage() {
 
 ---
 
-# PART 6: TOKEN STORAGE — SECURITY CONSIDERATIONS (Applies to Angular & React)
+# API Calling Methods & Token-Based Auth Across .NET Core, Angular & React (Claude)
 
 | Storage Option | XSS Risk | CSRF Risk | Notes |
 |---|---|---|---|
@@ -873,7 +873,7 @@ Response.Cookies.Append("refreshToken", refreshToken, new CookieOptions
 
 ---
 
-# PART 7: CORS (Cross-Origin Resource Sharing) — Required When Frontend & API Are on Different Origins
+# API Calling Methods & Token-Based Auth Across .NET Core, Angular & React (Claude)
 
 ```csharp
 // .NET Core - Program.cs
@@ -892,7 +892,7 @@ app.UseCors("AllowFrontend");
 
 ---
 
-# PART 8: FULL END-TO-END FLOW SUMMARY
+# API Calling Methods & Token-Based Auth Across .NET Core, Angular & React (Claude)
 
 ```
 1. User submits login form (Angular/React)
@@ -917,3 +917,293 @@ app.UseCors("AllowFrontend");
 4. Be able to draw/explain the **401 → auto-refresh → retry** interceptor flow in either Angular or React — shows practical, production-level understanding.
 5. Know the **difference between 401 and 403** cold — asked constantly.
 6. Understand **where to safely store tokens** and the XSS/CSRF trade-offs of each option.
+
+<!-- examples:start -->
+## More examples & practice
+
+This guide shows JWT login and a refresh endpoint, but it leaves out how refresh tokens are made and protected, how to avoid refresh races in Angular and React, what a CORS preflight looks like, and the HTTP features behind 304/412 and gRPC. These examples cover those parts.
+
+### Example 1 — Refresh tokens: generate, store hashed, rotate and detect reuse
+The note calls `GenerateRefreshToken()` and `ReplaceRefreshTokenAsync()` without showing them. A refresh token is a random string, never a JWT, and the database should store only its hash.
+```csharp
+public class RefreshToken
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public string TokenHash { get; set; } = "";
+    public DateTime ExpiresAt { get; set; }
+    public DateTime? RevokedAt { get; set; }
+}
+
+public static class RefreshTokens
+{
+    public static string Generate() =>
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));        // 512 bits of randomness
+
+    public static string Hash(string token) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+}
+
+app.MapPost("/api/auth/refresh", async (RefreshRequest req, AppDb db, TokenService tokens) =>
+{
+    var hash = RefreshTokens.Hash(req.RefreshToken);
+    var stored = await db.RefreshTokens.SingleOrDefaultAsync(t => t.TokenHash == hash);
+    if (stored is null) return Results.Unauthorized();
+
+    if (stored.RevokedAt is not null)
+    {
+        // An old token is being used again: it was probably stolen. Revoke the whole family.
+        await db.RefreshTokens
+            .Where(t => t.UserId == stored.UserId && t.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, DateTime.UtcNow));
+        return Results.Unauthorized();
+    }
+    if (stored.ExpiresAt < DateTime.UtcNow) return Results.Unauthorized();
+
+    var user = await db.Users.FindAsync(stored.UserId);
+    var newRefresh = RefreshTokens.Generate();
+
+    stored.RevokedAt = DateTime.UtcNow;                                    // one-time use
+    db.RefreshTokens.Add(new RefreshToken
+    {
+        UserId = stored.UserId,
+        TokenHash = RefreshTokens.Hash(newRefresh),
+        ExpiresAt = DateTime.UtcNow.AddDays(7)
+    });
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { accessToken = tokens.GenerateToken(user!), refreshToken = newRefresh });
+});
+
+public record RefreshRequest(string RefreshToken);
+```
+```text
+POST /api/auth/refresh  (token A)   -> 200  new access token + token B   (A is now revoked)
+POST /api/auth/refresh  (token B)   -> 200  new access token + token C
+POST /api/auth/refresh  (token A)   -> 401  reuse detected, all tokens of the user revoked
+```
+**Why it matters:** if the database leaks, hashed refresh tokens cannot be used. Rotation plus reuse detection limits what a stolen token can do.
+
+### Example 2 — Angular: one refresh for many parallel 401 responses
+The note's error interceptor calls `refreshToken()` for every failed request. When a page fires five calls with an expired token, that means five refreshes, and with rotation the later ones would fail. Share one refresh among them.
+```ts
+import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { inject } from '@angular/core';
+import { Router } from '@angular/router';
+import { Observable, catchError, finalize, map, shareReplay, switchMap, throwError } from 'rxjs';
+import { AuthService } from './auth.service';
+
+let refreshInFlight$: Observable<string> | null = null;
+
+export const errorInterceptor: HttpInterceptorFn = (req, next) => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+
+  return next(req).pipe(
+    catchError((err: HttpErrorResponse) => {
+      // Do not try to refresh when the refresh/login call itself failed
+      if (err.status !== 401 || req.url.includes('/api/auth/')) {
+        return throwError(() => err);
+      }
+
+      refreshInFlight$ ??= auth.refreshToken().pipe(
+        map(res => res.accessToken),
+        finalize(() => (refreshInFlight$ = null)),
+        shareReplay(1)                       // all waiting requests get the same result
+      );
+
+      return refreshInFlight$.pipe(
+        switchMap(token =>
+          next(req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }))),
+        catchError(refreshErr => {
+          auth.logout();
+          router.navigate(['/login']);
+          return throwError(() => refreshErr);
+        })
+      );
+    })
+  );
+};
+```
+Network log when the token has expired and the page loads three lists:
+```text
+GET /api/orders      401
+GET /api/customers   401
+GET /api/products    401
+POST /api/auth/refresh 200      <- only ONE refresh
+GET /api/orders      200  (retry)
+GET /api/customers   200  (retry)
+GET /api/products    200  (retry)
+```
+**Why it matters:** the guard `req.url.includes('/api/auth/')` also prevents an infinite loop if the refresh call returns 401.
+
+### Example 3 — React: the same single-flight refresh with axios
+The note says axios "auto-refreshes on 401". This version makes sure only one refresh runs and each request is retried only once.
+```tsx
+import axios, { InternalAxiosRequestConfig } from 'axios';
+
+export const api = axios.create({ baseURL: '/api', withCredentials: true });
+
+let accessToken = '';                       // kept in memory, not localStorage
+export const setAccessToken = (t: string) => { accessToken = t; };
+
+api.interceptors.request.use(config => {
+  if (accessToken) config.headers.Authorization = `Bearer ${accessToken}`;
+  return config;
+});
+
+let refreshPromise: Promise<string> | null = null;
+type RetryConfig = InternalAxiosRequestConfig & { _retry?: boolean };
+
+api.interceptors.response.use(
+  res => res,
+  async error => {
+    const original = error.config as RetryConfig;
+    if (error.response?.status !== 401 || original._retry || original.url?.includes('/auth/')) {
+      throw error;
+    }
+    original._retry = true;                 // retry only once
+
+    // The refresh token is an httpOnly cookie, so the body is empty
+    refreshPromise ??= axios
+      .post<{ accessToken: string }>('/api/auth/refresh', null, { withCredentials: true })
+      .then(r => { setAccessToken(r.data.accessToken); return r.data.accessToken; })
+      .finally(() => { refreshPromise = null; });
+
+    const token = await refreshPromise;
+    original.headers.Authorization = `Bearer ${token}`;
+    return api(original);                   // replay the failed request
+  }
+);
+```
+**Why it matters:** a shared promise is the simplest "lock". Storing the access token in a module variable follows the note's Part 6 advice (memory for access token, cookie for refresh token).
+
+### Example 4 — What a CORS preflight really looks like
+The note says CORS is enforced by the browser and shows the policy. Seeing the raw requests explains why `OPTIONS` calls appear and why a wrong policy fails.
+```csharp
+builder.Services.AddCors(o => o.AddPolicy("AllowFrontend", p => p
+    .WithOrigins("https://myfrontend.com")
+    .WithMethods("GET", "POST", "PUT", "DELETE")
+    .WithHeaders("Authorization", "Content-Type")
+    .AllowCredentials()
+    .SetPreflightMaxAge(TimeSpan.FromMinutes(10))));    // browser caches the answer
+
+app.UseCors("AllowFrontend");     // after UseRouting, before UseAuthentication/UseAuthorization
+```
+For a JSON `POST` with an `Authorization` header from `https://myfrontend.com`, the browser first sends a preflight:
+```text
+OPTIONS /api/employees HTTP/1.1
+Origin: https://myfrontend.com
+Access-Control-Request-Method: POST
+Access-Control-Request-Headers: authorization,content-type
+
+HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: https://myfrontend.com
+Access-Control-Allow-Methods: GET,POST,PUT,DELETE
+Access-Control-Allow-Headers: Authorization,Content-Type
+Access-Control-Allow-Credentials: true
+Access-Control-Max-Age: 600
+```
+Only after this succeeds does the browser send the real `POST`.
+
+**Why it matters:** the preflight is sent because of the custom `Authorization` header and JSON content type. If your authentication middleware rejects `OPTIONS` with 401, CORS looks "broken", so `UseCors` must run before `UseAuthentication`.
+
+> [!WARNING]
+> `AllowAnyOrigin()` together with `AllowCredentials()` is not allowed. ASP.NET Core throws an `InvalidOperationException` when the policy is built. List the exact origins instead.
+
+### Example 5 — ETag, 304 and 412: caching and safe updates
+The note lists 304 and 409 in the status table. Here they are in action with a validator header, so clients can cache and avoid overwriting each other's edits.
+```csharp
+var employees = new Dictionary<int, Employee> { [1] = new(1, "Asha", Version: 1) };
+
+app.MapGet("/employees/{id:int}", (int id, HttpContext ctx) =>
+{
+    if (!employees.TryGetValue(id, out var e)) return Results.NotFound();
+
+    var etag = $"\"{e.Version}\"";
+    if (ctx.Request.Headers.IfNoneMatch == etag)
+        return Results.StatusCode(StatusCodes.Status304NotModified);   // no body sent
+
+    ctx.Response.Headers.ETag = etag;
+    return Results.Ok(e);
+});
+
+app.MapPut("/employees/{id:int}", (int id, EmployeeUpdate dto, HttpContext ctx) =>
+{
+    if (!employees.TryGetValue(id, out var current)) return Results.NotFound();
+
+    // Optimistic concurrency: the client must say which version it edited
+    if (ctx.Request.Headers.IfMatch != $"\"{current.Version}\"")
+        return Results.StatusCode(StatusCodes.Status412PreconditionFailed);
+
+    var updated = current with { Name = dto.Name, Version = current.Version + 1 };
+    employees[id] = updated;
+    ctx.Response.Headers.ETag = $"\"{updated.Version}\"";
+    return Results.Ok(updated);
+});
+
+public record Employee(int Id, string Name, int Version);
+public record EmployeeUpdate(string Name);
+```
+```text
+GET /employees/1                          -> 200  ETag: "1"   {"id":1,"name":"Asha","version":1}
+GET /employees/1  If-None-Match: "1"      -> 304  (empty body)
+PUT /employees/1  If-Match: "1"  {"name":"Asha K"}  -> 200  ETag: "2"
+PUT /employees/1  If-Match: "1"  {"name":"Other"}   -> 412  (someone else changed it first)
+```
+**Why it matters:** `304` saves bandwidth, and `If-Match` turns PUT into a safe "update only if unchanged" operation. This is the HTTP version of EF Core's concurrency token.
+
+### Example 6 — gRPC: the "fastest" option from the comparison table
+The REST vs gRPC table says gRPC uses Protobuf over HTTP/2, but there is no code. A contract, a server and a client look like this.
+```protobuf
+// Protos/employee.proto
+syntax = "proto3";
+option csharp_namespace = "EmployeeGrpc";
+
+service EmployeeService {
+  rpc GetEmployee (EmployeeRequest) returns (EmployeeReply);
+}
+message EmployeeRequest { int32 id = 1; }
+message EmployeeReply   { int32 id = 1; string name = 2; }
+```
+```csharp
+// Server: add <Protobuf Include="Protos\employee.proto" GrpcServices="Server" /> in the .csproj
+public class EmployeeGrpcService : EmployeeService.EmployeeServiceBase
+{
+    public override Task<EmployeeReply> GetEmployee(EmployeeRequest request, ServerCallContext context) =>
+        Task.FromResult(new EmployeeReply { Id = request.Id, Name = "Asha" });
+}
+
+// Program.cs (server)
+builder.Services.AddGrpc();
+app.MapGrpcService<EmployeeGrpcService>();
+
+// Client project: GrpcServices="Client" and package Grpc.Net.ClientFactory
+builder.Services.AddGrpcClient<EmployeeService.EmployeeServiceClient>(o =>
+    o.Address = new Uri("https://localhost:5001"));
+
+// Usage
+var reply = await client.GetEmployeeAsync(new EmployeeRequest { Id = 7 });
+Console.WriteLine($"{reply.Id}: {reply.Name}");
+```
+```text
+7: Asha
+```
+**Why it matters:** the `.proto` file is the contract, and both sides get strongly typed generated classes. gRPC is a good fit between your own microservices, but browsers cannot call it directly without gRPC-Web.
+
+### Practice
+1. In the login code, `ExpiryMinutes` is 60. Which line of the JWT middleware setup makes the API reject the token at minute 61, and which claim is checked?
+   **Answer:** `ValidateLifetime = true`. It checks the `exp` claim (and `nbf`). Note that the default `ClockSkew` adds 5 minutes of tolerance, so set `ClockSkew = TimeSpan.Zero` for strict timing.
+2. Set the refresh token cookie so it is only sent to the refresh endpoint.
+   **Answer:**
+   ```csharp
+   Response.Cookies.Append("refreshToken", token, new CookieOptions
+   {
+       HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict,
+       Path = "/api/auth/refresh",
+       Expires = DateTimeOffset.UtcNow.AddDays(7)
+   });
+   ```
+3. Why should `UseCors` come before `UseAuthentication`?
+   **Answer:** the preflight `OPTIONS` request has no `Authorization` header. If authentication or authorization runs first it can answer 401 and the browser blocks the real request.
+<!-- examples:end -->

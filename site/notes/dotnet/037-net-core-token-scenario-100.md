@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# .Net core Token scenario - 100
+<!-- part: Real-Time Scenarios & Challenges -->
+# .NET Core Token Scenarios — 100 Questions on JWT, Refresh Tokens & Policies
 > From your notes · Token · updated 17 Mar 2026
 
 <!-- visual:start -->

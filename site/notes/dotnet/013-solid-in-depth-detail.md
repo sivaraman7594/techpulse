@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# SOLID In-depth detail
+<!-- part: .NET Fundamentals, OOP & SOLID -->
+# SOLID Principles In-Depth — SRP, OCP, LSP, ISP & DIP with Examples
 > From your notes · OOPS · updated 11 Mar 2026
 
 <!-- visual:start -->

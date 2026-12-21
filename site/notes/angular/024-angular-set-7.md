@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular set 7
+<!-- part: HTTP, API Integration, Interceptors & Security -->
+# Angular Interview Set 7 — File Upload, Offline Queue, Preloading & NgRx Effects
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -324,3 +324,281 @@ loadUsers() {
   this.store.dispatch({ type: '[Users Page] Load Users' });
 }
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note uses patterns that have newer forms: `retryWhen` is deprecated, interceptors are now functions, and NgRx has functional effects. These examples rebuild the main ideas the current way and fill the gaps the note leaves as comments, such as the offline queue storage.
+
+### Example 1 — Upload with a typed progress state and cancel
+The note's service returns only a number. A union type lets the component tell "uploading" from "finished" and read the server response at the end.
+```ts
+import { HttpClient, HttpEventType } from '@angular/common/http';
+import { filter, map, Observable } from 'rxjs';
+
+export interface UploadResult { fileId: string; url: string; }
+export type UploadState =
+  | { state: 'uploading'; progress: number }
+  | { state: 'done'; result: UploadResult };
+
+@Injectable({ providedIn: 'root' })
+export class UploadService {
+  private http = inject(HttpClient);
+
+  upload(file: File): Observable<UploadState> {
+    const body = new FormData();
+    body.append('file', file, file.name);
+
+    return this.http.post<UploadResult>('/api/upload', body, {
+      reportProgress: true,
+      observe: 'events',
+    }).pipe(
+      map((e): UploadState | null => {
+        switch (e.type) {
+          case HttpEventType.UploadProgress:
+            return { state: 'uploading', progress: e.total ? Math.round((100 * e.loaded) / e.total) : 0 };
+          case HttpEventType.Response:
+            return { state: 'done', result: e.body! };
+          default:
+            return null;
+        }
+      }),
+      filter((s): s is UploadState => s !== null)
+    );
+  }
+}
+```
+```ts
+@Component({
+  selector: 'app-uploader',
+  standalone: true,
+  template: `
+    <input type="file" (change)="pick($event)" />
+    @if (status(); as s) {
+      @if (s.state === 'uploading') {
+        <progress max="100" [value]="s.progress"></progress> {{ s.progress }}%
+        <button (click)="cancel()">Cancel</button>
+      } @else {
+        <p>Uploaded: {{ s.result.url }}</p>
+      }
+    }
+  `,
+})
+export class UploaderComponent {
+  private uploads = inject(UploadService);
+  status = signal<UploadState | null>(null);
+  private sub?: Subscription;
+
+  pick(e: Event) {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    this.sub = this.uploads.upload(file).subscribe(s => this.status.set(s));
+  }
+
+  cancel() {
+    this.sub?.unsubscribe();   // aborts the XHR, the upload stops
+    this.status.set(null);
+  }
+}
+```
+```text
+12%  ->  47%  ->  100%  ->  Uploaded: /files/a1b2.mp4
+```
+**Why it matters:** unsubscribing from an `HttpClient` request cancels the underlying request, so "Cancel" works with no extra code.
+
+### Example 2 — A functional retry interceptor (replacing `retryWhen`)
+`retryWhen` is deprecated and class interceptors are legacy. This version retries only safe methods and only for transient errors, with exponential backoff and a little random jitter.
+```ts
+import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { retry, timer, throwError } from 'rxjs';
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'PUT', 'DELETE']);   // idempotent by definition
+const TRANSIENT = new Set([0, 502, 503, 504]);                    // 0 = network error
+
+export const retryInterceptor: HttpInterceptorFn = (req, next) => {
+  if (!SAFE_METHODS.has(req.method)) return next(req);
+
+  return next(req).pipe(
+    retry({
+      count: 3,
+      delay: (error: HttpErrorResponse, attempt) => {
+        if (!TRANSIENT.has(error.status)) return throwError(() => error);
+        const backoff = 2 ** (attempt - 1) * 500;          // 500, 1000, 2000
+        const jitter = Math.random() * 200;                // avoids all clients retrying together
+        return timer(backoff + jitter);
+      },
+    })
+  );
+};
+
+// app.config.ts
+provideHttpClient(withInterceptors([retryInterceptor]));
+```
+```text
+GET /api/items -> 503, 503, 200  => 2 retries, the caller only sees the 200
+GET /api/items -> 404            => no retry, error reaches the caller
+POST /api/orders -> 503          => no retry, error reaches the caller
+```
+**Why it matters:** retry rules live in one place, and the method check stops a retry from creating duplicates.
+
+### Example 3 — An offline queue with real storage and idempotency keys
+The note leaves `saveQueueToStorage` empty. Here the queue is a signal that is saved to `localStorage` automatically, and each item has an id the server can use to ignore duplicates.
+```ts
+interface QueuedPost { id: string; url: string; body: unknown; }
+const KEY = 'offline-queue';
+
+@Injectable({ providedIn: 'root' })
+export class OfflineQueue {
+  private http = inject(HttpClient);
+
+  private queue = signal<QueuedPost[]>(JSON.parse(localStorage.getItem(KEY) ?? '[]'));
+  readonly pending = computed(() => this.queue().length);
+
+  constructor() {
+    effect(() => localStorage.setItem(KEY, JSON.stringify(this.queue())));   // persist on every change
+    fromEvent(window, 'online').pipe(takeUntilDestroyed()).subscribe(() => this.flush());
+  }
+
+  async post(url: string, body: unknown) {
+    const item: QueuedPost = { id: crypto.randomUUID(), url, body };
+    if (!navigator.onLine) {
+      this.queue.update(q => [...q, item]);
+      return 'queued' as const;
+    }
+    await this.send(item);
+    return 'sent' as const;
+  }
+
+  async flush() {
+    for (const item of this.queue()) {
+      try {
+        await this.send(item);
+        this.queue.update(q => q.filter(x => x.id !== item.id));   // remove only after success
+      } catch {
+        break;                                                      // still offline: keep order, try later
+      }
+    }
+  }
+
+  private send(item: QueuedPost) {
+    return firstValueFrom(
+      this.http.post(item.url, item.body, { headers: { 'Idempotency-Key': item.id } })
+    );
+  }
+}
+```
+```text
+Offline: post('/api/visits', {...})  -> 'queued'   (pending() = 1, saved in localStorage)
+Back online: 'online' event          -> POST with Idempotency-Key, pending() = 0
+```
+**Why it matters:** if the app closes while offline, the queue survives. If a request reached the server but the response was lost, the same key lets the API ignore the repeat.
+
+> [!TIP]
+> For large payloads such as photos, use IndexedDB instead of `localStorage` (about 5 MB limit), and for background sync consider the service worker.
+
+### Example 4 — Selective preloading with a delay
+Preload only the routes marked in route data, and wait a few seconds so the first screen is not slowed down.
+```ts
+import { Injectable } from '@angular/core';
+import { PreloadingStrategy, Route } from '@angular/router';
+import { EMPTY, Observable, mergeMap, timer } from 'rxjs';
+
+@Injectable({ providedIn: 'root' })
+export class SelectivePreloadingStrategy implements PreloadingStrategy {
+  preload(route: Route, load: () => Observable<unknown>): Observable<unknown> {
+    const delay = route.data?.['preloadAfterMs'];
+    return typeof delay === 'number'
+      ? timer(delay).pipe(mergeMap(() => load()))
+      : EMPTY;                          // not marked: stays lazy
+  }
+}
+
+// app.config.ts
+provideRouter(routes, withPreloading(SelectivePreloadingStrategy));
+
+// routes
+export const routes: Routes = [
+  { path: 'dashboard', loadChildren: () => import('./dashboard/routes').then(m => m.routes), data: { preloadAfterMs: 2000 } },
+  { path: 'reports',   loadComponent: () => import('./reports/reports.component').then(m => m.ReportsComponent), data: { preloadAfterMs: 8000 } },
+  { path: 'admin',     loadChildren: () => import('./admin/routes').then(m => m.routes) },   // no data: only loads when visited
+];
+```
+```text
+t=0s   app starts
+t=2s   dashboard chunk downloaded in the background
+t=8s   reports chunk downloaded
+admin chunk: downloaded only when the user opens /admin
+```
+**Why it matters:** `loadComponent` and `loadChildren` both work with a preloading strategy, so it applies to standalone apps too.
+
+### Example 5 — NgRx Effects with functional effects and action groups
+The note uses string action types, which are easy to mistype. `createActionGroup` makes typed actions, and functional effects (NgRx 16+) need no class.
+```ts
+// users.actions.ts
+import { createActionGroup, emptyProps, props } from '@ngrx/store';
+
+export const UsersActions = createActionGroup({
+  source: 'Users Page',
+  events: {
+    Load: emptyProps(),
+    'Load Success': props<{ users: User[] }>(),
+    'Load Failure': props<{ error: string }>(),
+  },
+});
+// creates: UsersActions.load(), UsersActions.loadSuccess({ users }), UsersActions.loadFailure({ error })
+```
+```ts
+// users.effects.ts
+import { inject } from '@angular/core';
+import { Actions, createEffect, ofType } from '@ngrx/effects';
+import { catchError, exhaustMap, map, of, tap } from 'rxjs';
+
+export const loadUsers = createEffect(
+  (actions$ = inject(Actions), api = inject(UserApi)) =>
+    actions$.pipe(
+      ofType(UsersActions.load),
+      exhaustMap(() =>
+        api.getAll().pipe(
+          map(users => UsersActions.loadSuccess({ users })),
+          catchError(err => of(UsersActions.loadFailure({ error: err.message })))
+        )
+      )
+    ),
+  { functional: true }
+);
+
+export const toastOnFailure = createEffect(
+  (actions$ = inject(Actions), toast = inject(ToastService)) =>
+    actions$.pipe(
+      ofType(UsersActions.loadFailure),
+      tap(({ error }) => toast.error(error))
+    ),
+  { functional: true, dispatch: false }
+);
+```
+```ts
+// users.reducer.ts and app.config.ts
+export const usersReducer = createReducer(
+  { users: [] as User[], error: null as string | null },
+  on(UsersActions.loadSuccess, (state, { users }) => ({ ...state, users, error: null })),
+  on(UsersActions.loadFailure, (state, { error }) => ({ ...state, error }))
+);
+
+provideStore({ users: usersReducer }),
+provideEffects({ loadUsers, toastOnFailure }),
+```
+```ts
+// component: still tiny
+users = inject(Store).selectSignal(state => state.users.users);
+constructor() { inject(Store).dispatch(UsersActions.load()); }
+```
+**Why it matters:** the component only dispatches `load()`. The HTTP call, the error toast and the state change are each in their own file and each can be tested alone. `exhaustMap` ignores repeated clicks while a load is running.
+
+### Practice
+1. In Example 2, the server answers 429 (Too Many Requests) with a `Retry-After: 5` header. Where would you change the code to wait 5 seconds?
+   **Answer:** add 429 to `TRANSIENT` and read the header inside `delay`: `const s = Number(error.headers.get('Retry-After')); return timer(s ? s * 1000 : backoff);`.
+2. Add a `retry` to a single call instead of all calls.
+   **Answer:** `this.http.get<Item[]>('/api/items').pipe(retry({ count: 2, delay: 1000 }))`. A number `delay` is milliseconds between attempts.
+3. Show the progress bar as a percentage text only when the upload is above 0%.
+   **Answer:** `@if (s.state === 'uploading' && s.progress > 0) { <span>{{ s.progress }}%</span> }`
+<!-- examples:end -->

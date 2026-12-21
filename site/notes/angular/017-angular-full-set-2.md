@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Full Set 2
+<!-- part: HTTP, API Integration, Interceptors & Security -->
+# Angular Full Set 2 — Advanced Interceptors, Typeahead, Guards & Testing
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -412,3 +412,285 @@ describe('UserService', () => {
 3.  **Interceptors:** Use them for **Auth**, **Global Error Handling**, **Loading Spinners**, and **Caching**.
 4.  **Testing:** Always use `HttpTestingController` to mock backend responses in unit tests.
 5.  **Security:** Never store tokens in `localStorage` if you can avoid it (use `HttpOnly` cookies), but if you do use `localStorage`, sanitize the data.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note shows senior patterns in class-based and NgModule style. These examples add the current standalone versions (signals, functional interceptors, `provideHttpClientTesting`) and cover gaps: a cache with expiry, upload progress, error cases in tests and the difference between `switchMap`, `mergeMap`, `concatMap` and `exhaustMap`.
+
+### Example 1 — Loading spinner with a signal counter (functional interceptor)
+The same idea as the note's loading interceptor, but the pending count lives in a signal. The overlay needs no async pipe, and `finalize` still runs on success, error and cancel.
+```ts
+// loading.service.ts
+import { Injectable, computed, signal } from '@angular/core';
+
+@Injectable({ providedIn: 'root' })
+export class LoadingService {
+  private pending = signal(0);
+  readonly isLoading = computed(() => this.pending() > 0);
+
+  start() { this.pending.update(n => n + 1); }
+  stop()  { this.pending.update(n => Math.max(0, n - 1)); }
+}
+
+// loading.interceptor.ts
+import { inject } from '@angular/core';
+import { HttpInterceptorFn } from '@angular/common/http';
+import { finalize } from 'rxjs';
+
+export const loadingInterceptor: HttpInterceptorFn = (req, next) => {
+  const loading = inject(LoadingService);
+  loading.start();
+  return next(req).pipe(finalize(() => loading.stop()));
+};
+
+// app.component.ts
+@Component({
+  selector: 'app-root',
+  standalone: true,
+  imports: [RouterOutlet],
+  template: `
+    @if (loading.isLoading()) { <div class="overlay">Loading...</div> }
+    <router-outlet />
+  `
+})
+export class AppComponent {
+  loading = inject(LoadingService);
+}
+```
+```text
+3 requests start      -> pending = 3, overlay visible
+2 requests finish     -> pending = 1, overlay still visible
+last request finishes -> pending = 0, overlay hidden
+```
+**Why it matters:** the counter stops the spinner from disappearing while other requests are still running.
+
+### Example 2 — Cache with expiry and invalidation on writes
+The note's cache never expires, so a user could see old data forever. This version keeps entries for 60 seconds and clears the cache when something is changed.
+```ts
+// cache.interceptor.ts
+import { HttpInterceptorFn, HttpResponse } from '@angular/common/http';
+import { of, tap } from 'rxjs';
+
+interface CacheEntry { response: HttpResponse<unknown>; expires: number; }
+
+const TTL_MS = 60_000;
+const cache = new Map<string, CacheEntry>();
+
+export const cacheInterceptor: HttpInterceptorFn = (req, next) => {
+  if (req.method !== 'GET') {
+    // after a successful POST/PUT/DELETE the cached lists may be wrong
+    return next(req).pipe(
+      tap(event => { if (event instanceof HttpResponse) cache.clear(); })
+    );
+  }
+
+  const hit = cache.get(req.urlWithParams);
+  if (hit && hit.expires > Date.now()) {
+    return of(hit.response.clone());
+  }
+
+  return next(req).pipe(
+    tap(event => {
+      if (event instanceof HttpResponse) {
+        cache.set(req.urlWithParams, { response: event, expires: Date.now() + TTL_MS });
+      }
+    })
+  );
+};
+```
+```text
+GET /api/countries            -> network (cached)
+GET /api/countries            -> from cache, no network call
+POST /api/countries (success) -> cache cleared
+GET /api/countries            -> network again
+```
+**Why it matters:** cache only data that changes rarely, and always give it an expiry.
+
+> [!WARNING]
+> Never cache responses that contain user-specific data in a module-level map shared across users. Clear the cache on logout.
+
+### Example 3 — Modern typeahead with a FormControl and signals
+The note uses a `Subject` and a manual `(input)` handler. A `FormControl` already exposes `valueChanges`, and `toSignal` handles subscription and cleanup. Short terms are ignored and an API error does not kill the stream.
+```ts
+// user-search.component.ts
+import { Component, inject } from '@angular/core';
+import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { catchError, debounceTime, distinctUntilChanged, map, of, switchMap } from 'rxjs';
+
+@Component({
+  selector: 'app-user-search',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    <input [formControl]="term" placeholder="Search users..." class="form-control">
+    <ul>
+      @for (u of users(); track u.id) {
+        <li>{{ u.name }}</li>
+      } @empty {
+        <li>No results</li>
+      }
+    </ul>
+  `
+})
+export class UserSearchComponent {
+  private userService = inject(UserService);
+  term = new FormControl('', { nonNullable: true });
+
+  users = toSignal(
+    this.term.valueChanges.pipe(
+      debounceTime(300),
+      map(t => t.trim()),
+      distinctUntilChanged(),
+      switchMap(t =>
+        t.length < 2
+          ? of<User[]>([])                                      // do not call the API
+          : this.userService.searchUsers(t).pipe(
+              catchError(() => of<User[]>([]))                  // error inside switchMap
+            )
+      )
+    ),
+    { initialValue: [] as User[] }
+  );
+}
+```
+```text
+types "a"         -> no request
+types "ang"       -> after 300 ms: GET /api/users?search=ang
+types "angu" fast -> earlier request cancelled, only the latest result is shown
+```
+**Why it matters:** `catchError` inside `switchMap` keeps the outer stream alive. If it were outside, the first error would end the search for good.
+
+### Example 4 — Upload a file with a progress bar
+The note uploads a file but cannot show progress. Using `observe: 'events'` and `reportProgress: true` gives progress events.
+```ts
+// user.service.ts
+uploadProfilePhoto(file: File) {
+  const formData = new FormData();
+  formData.append('file', file);          // key must match the backend parameter name
+  return this.http.post<{ url: string }>(`${this.apiUrl}/upload`, formData, {
+    reportProgress: true,
+    observe: 'events'                     // no manual Content-Type header
+  });
+}
+
+// profile-photo.component.ts
+import { HttpEventType } from '@angular/common/http';
+
+@Component({
+  selector: 'app-profile-photo',
+  standalone: true,
+  template: `
+    <input type="file" accept="image/*" (change)="onFileSelected($event)">
+    @if (progress() > 0 && progress() < 100) {
+      <progress [value]="progress()" max="100"></progress>
+    }
+    @if (photoUrl()) { <img [src]="photoUrl()" alt="Profile photo"> }
+  `
+})
+export class ProfilePhotoComponent {
+  private userService = inject(UserService);
+  progress = signal(0);
+  photoUrl = signal<string | null>(null);
+
+  onFileSelected(event: Event) {
+    const file = (event.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+
+    this.userService.uploadProfilePhoto(file).subscribe(e => {
+      if (e.type === HttpEventType.UploadProgress && e.total) {
+        this.progress.set(Math.round((100 * e.loaded) / e.total));
+      } else if (e.type === HttpEventType.Response) {
+        this.photoUrl.set(e.body?.url ?? null);
+      }
+    });
+  }
+}
+```
+```text
+progress: 12 -> 47 -> 83 -> 100
+response body: { "url": "/files/photos/42.jpg" }
+```
+**Why it matters:** the browser needs to create the multipart boundary, so never set `Content-Type` yourself for `FormData`.
+
+### Example 5 — Testing with the current testing providers, including errors and interceptors
+`HttpClientTestingModule` is deprecated. Use `provideHttpClient()` with `provideHttpClientTesting()`. The tests below check a POST body, an error response, and that an interceptor adds the header.
+```ts
+import { TestBed } from '@angular/core/testing';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+
+describe('UserService with authInterceptor', () => {
+  let service: UserService;
+  let httpMock: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: AuthService, useValue: { getToken: () => 'abc123' } },
+        provideHttpClient(withInterceptors([authInterceptor])),
+        provideHttpClientTesting()
+      ]
+    });
+    service = TestBed.inject(UserService);
+    httpMock = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => httpMock.verify());
+
+  it('sends the body and the bearer token', () => {
+    service.createUser({ name: 'Ann', email: 'ann@example.com' }).subscribe();
+
+    const req = httpMock.expectOne('https://api.example.com/users');
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({ name: 'Ann', email: 'ann@example.com' });
+    expect(req.request.headers.get('Authorization')).toBe('Bearer abc123');
+    req.flush({ id: 5, name: 'Ann', email: 'ann@example.com' }, { status: 201, statusText: 'Created' });
+  });
+
+  it('passes a 404 to the subscriber', () => {
+    let status = 0;
+    service.getUserById(99).subscribe({ error: e => (status = e.status) });
+
+    httpMock.expectOne('https://api.example.com/users/99')
+      .flush('Not found', { status: 404, statusText: 'Not Found' });
+
+    expect(status).toBe(404);
+  });
+});
+```
+```text
+UserService with authInterceptor
+  ok sends the body and the bearer token
+  ok passes a 404 to the subscriber
+```
+**Why it matters:** `httpMock.verify()` in `afterEach` fails the test if a request was made that the test did not expect.
+
+### Example 6 — switchMap, mergeMap, concatMap or exhaustMap?
+The summary lists `switchMap` and `mergeMap`. The right choice depends on what should happen when a new event arrives while the previous request is still running. Here the user clicks Save three times quickly.
+```ts
+import { interval, of, delay, take, map, exhaustMap } from 'rxjs';
+
+const save = (n: number) => of(`saved ${n}`).pipe(delay(100));   // fake 100 ms API call
+const clicks$ = interval(10).pipe(take(3), map(i => i + 1));      // clicks 1, 2, 3
+
+clicks$.pipe(exhaustMap(n => save(n))).subscribe(console.log);
+// replace exhaustMap with switchMap, mergeMap or concatMap to compare
+```
+```text
+exhaustMap : saved 1                        (ignores clicks while busy, good for Save buttons)
+switchMap  : saved 3                        (cancels older calls, good for search and typeahead)
+mergeMap   : saved 1, saved 2, saved 3      (all in parallel, order not guaranteed)
+concatMap  : saved 1, saved 2, saved 3      (one after another, order kept, about 300 ms total)
+```
+**Why it matters:** `switchMap` on a save button can cancel a write the user wanted. Use `exhaustMap` or `concatMap` for writes.
+
+### Practice
+1. Why is the typeahead's `catchError` placed inside `switchMap`?
+   **Answer:** An error ends the outer stream. Inside the inner observable, the error only ends that one request, and the search keeps working for the next keystroke.
+2. Which `HttpTestingController` call fails a test if any unexpected request was made?
+   **Answer:** `httpMock.verify()`, usually in `afterEach`.
+3. Write the options that make `HttpClient.post` emit upload progress events.
+   **Answer:** `{ reportProgress: true, observe: 'events' }`, then check `event.type === HttpEventType.UploadProgress`.
+<!-- examples:end -->

@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Set 8
+<!-- part: Modern Angular, State & Architecture -->
+# Angular Interview Set 8 — Role-Based Directives, Web Workers, XSS & Micro-Frontends
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -365,3 +365,261 @@ this.router.navigate(['/products', { category: 'shoes' }]);
 ```
 
 **Key difference:** Query params `?` apply to the whole URL. Matrix params `;` apply to a specific segment (e.g., `/products;id=5/details`). This is useful if you have multiple routers outlets loading independent data.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note shows each topic once. These examples make them closer to production: a role directive that reacts when roles change, a Web Worker with a promise wrapper, a typed dynamic form, safe handling of HTML and URLs, and query-parameter state that survives a page refresh.
+
+### Example 1 — A role directive that reacts to changes, plus a route guard
+The note's directive checks the role once in `ngOnInit`, so it stays wrong if the user logs out or gets a new role. A signal-based version updates the view by itself. The same rule is also enforced on the route.
+```ts
+import { Directive, TemplateRef, ViewContainerRef, computed, effect, inject, input, untracked } from '@angular/core';
+
+@Directive({ selector: '[appHasRole]', standalone: true })
+export class HasRoleDirective {
+  private tpl = inject(TemplateRef);
+  private vcr = inject(ViewContainerRef);
+  private auth = inject(AuthService);        // exposes roles = signal<string[]>([])
+
+  appHasRole = input.required<string[]>();
+
+  private allowed = computed(() =>
+    this.appHasRole().some(r => this.auth.roles().includes(r))
+  );
+
+  constructor() {
+    effect(() => {
+      const show = this.allowed();           // the only tracked value
+      untracked(() => {
+        this.vcr.clear();
+        if (show) this.vcr.createEmbeddedView(this.tpl);
+      });
+    });
+  }
+}
+```
+```html
+<button *appHasRole="['admin']" (click)="deleteUser()">Delete user</button>
+<section *appHasRole="['admin', 'manager']">Financial report</section>
+```
+```ts
+// the same rule on the route, because hiding a button protects nothing
+export const roleGuard = (allowed: string[]): CanMatchFn => () => {
+  const auth = inject(AuthService);
+  return allowed.some(r => auth.roles().includes(r)) || inject(Router).createUrlTree(['/forbidden']);
+};
+
+{ path: 'reports', canMatch: [roleGuard(['admin', 'manager'])], loadComponent: () => import('./reports') }
+```
+```text
+Logged in as manager: "Financial report" visible, "Delete user" hidden
+Role changes to admin at runtime: both appear without a reload
+```
+**Why it matters:** `untracked` stops the view creation from being tracked by the effect, so only a role change re-runs it.
+
+> [!WARNING]
+> The directive and the guard only shape the UI. The API must still check the role on every request.
+
+### Example 2 — A Web Worker behind a promise
+Wrap the worker in a small service so components just `await` the result. The worker is generated with `ng generate web-worker csv-parser`.
+```ts
+// csv-parser.worker.ts
+/// <reference lib="webworker" />
+
+addEventListener('message', ({ data }: MessageEvent<string>) => {
+  const rows = data
+    .split('\n')
+    .filter(line => line.trim().length > 0)
+    .map(line => line.split(','));
+  postMessage(rows);
+});
+```
+```ts
+// csv.service.ts
+@Injectable({ providedIn: 'root' })
+export class CsvService {
+  parse(text: string): Promise<string[][]> {
+    if (typeof Worker === 'undefined') {
+      // SSR or old browser: fall back to the main thread
+      return Promise.resolve(text.split('\n').filter(Boolean).map(l => l.split(',')));
+    }
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(new URL('./csv-parser.worker', import.meta.url), { type: 'module' });
+      worker.onmessage = ({ data }) => { resolve(data); worker.terminate(); };
+      worker.onerror = e => { reject(e); worker.terminate(); };
+      worker.postMessage(text);
+    });
+  }
+}
+
+// component
+async onFile(e: Event) {
+  const file = (e.target as HTMLInputElement).files![0];
+  this.busy.set(true);
+  const rows = await this.csv.parse(await file.text());
+  this.rows.set(rows);
+  this.busy.set(false);
+}
+```
+```text
+50,000-line CSV: the spinner keeps animating while the worker parses
+Result: rows.length = 50000
+```
+**Why it matters:** `file.text()` replaces the older `FileReader` callbacks. This simple split does not handle quoted commas, so use a CSV library inside the worker for real files.
+
+### Example 3 — A typed dynamic form from a JSON description
+The note's version builds `FormGroup` from `any`. This version types the config, builds validators from it, and uses `@switch` to render the right input.
+```ts
+export interface FieldConfig {
+  key: string;
+  label: string;
+  type: 'text' | 'number' | 'date' | 'select';
+  required?: boolean;
+  min?: number;
+  max?: number;
+  options?: { value: string; label: string }[];
+}
+
+function buildForm(fields: FieldConfig[]) {
+  const form = new FormRecord<FormControl<string | number | null>>({});
+  for (const f of fields) {
+    const validators: ValidatorFn[] = [];
+    if (f.required) validators.push(Validators.required);
+    if (f.min !== undefined) validators.push(Validators.min(f.min));
+    if (f.max !== undefined) validators.push(Validators.max(f.max));
+    form.addControl(f.key, new FormControl<string | number | null>(null, validators));
+  }
+  return form;
+}
+
+@Component({
+  selector: 'app-dynamic-form',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    @let f = form();
+    <form [formGroup]="f" (ngSubmit)="submit()">
+      @for (field of fields(); track field.key) {
+        <label>{{ field.label }}
+          @switch (field.type) {
+            @case ('select') {
+              <select [formControlName]="field.key">
+                @for (o of field.options; track o.value) { <option [value]="o.value">{{ o.label }}</option> }
+              </select>
+            }
+            @default { <input [type]="field.type" [formControlName]="field.key" /> }
+          }
+        </label>
+        @if (f.controls[field.key].touched && f.controls[field.key].errors; as errs) {
+          <small class="error">
+            @if (errs['required']) { Required }
+            @if (errs['min']) { Minimum is {{ errs['min'].min }} }
+            @if (errs['max']) { Maximum is {{ errs['max'].max }} }
+          </small>
+        }
+      }
+      <button type="submit" [disabled]="f.invalid">Submit</button>
+    </form>
+  `,
+})
+export class DynamicFormComponent {
+  fields = input.required<FieldConfig[]>();
+  form = computed(() => buildForm(this.fields()));    // rebuilt if the config changes
+
+  submit() { console.log(this.form().getRawValue()); }
+}
+```
+```json
+[
+  { "key": "firstName", "label": "First name", "type": "text", "required": true },
+  { "key": "age", "label": "Age", "type": "number", "min": 18, "max": 65 },
+  { "key": "plan", "label": "Plan", "type": "select", "options": [ { "value": "free", "label": "Free" }, { "value": "pro", "label": "Pro" } ] }
+]
+```
+```text
+Submit with age = 12  ->  "Minimum is 18" appears and the button is disabled
+Submit result: { firstName: 'Ada', age: 30, plan: 'pro' }
+```
+**Why it matters:** adding a new field type means adding one `@case`, and the form logic is not repeated.
+
+### Example 4 — Angular's HTML sanitizer, and the legitimate bypass
+By default `[innerHTML]` removes dangerous parts. A bypass should be limited to a value you build yourself and check.
+```ts
+@Component({
+  selector: 'app-comment',
+  standalone: true,
+  template: `<div class="comment" [innerHTML]="html()"></div>`,
+})
+export class CommentComponent {
+  html = input.required<string>();
+}
+// <app-comment [html]="comment" />
+```
+```text
+Input:      Nice post! <img src="x" onerror="alert('hacked')"> <script>steal()</script>
+Rendered:   Nice post! <img src="x">
+            (onerror and the script tag are removed; Angular logs "sanitizing HTML stripped some content" in dev mode)
+```
+When you really need a bypass, build the value from a checked piece, never from raw user text:
+```ts
+@Pipe({ name: 'safeVideoUrl', standalone: true })
+export class SafeVideoUrlPipe implements PipeTransform {
+  private sanitizer = inject(DomSanitizer);
+
+  transform(videoId: string): SafeResourceUrl {
+    if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
+      throw new Error('Invalid video id');          // user input never becomes part of the URL unchecked
+    }
+    return this.sanitizer.bypassSecurityTrustResourceUrl(`https://videos.example.com/embed/${videoId}`);
+  }
+}
+// <iframe [src]="post.videoId | safeVideoUrl"></iframe>
+```
+**Why it matters:** the host is fixed in code and only a strictly validated id is added, so the bypass cannot be turned into an open redirect or script injection.
+
+> [!WARNING]
+> Never pass `bypassSecurityTrustHtml` a value that came from a user, an email body or an API you do not control. If you must show rich text, clean it with a library such as DOMPurify first.
+
+### Example 5 — Filters in query params that survive refresh
+Query params are the right place for list filters because they can be bookmarked and shared. Read them as inputs, write them with `merge`.
+```ts
+// app.config.ts
+provideRouter(routes, withComponentInputBinding());
+
+@Component({ selector: 'app-products', standalone: true, imports: [FormsModule], templateUrl: './products.html' })
+export class ProductsComponent {
+  private router = inject(Router);
+
+  // /products?sort=asc&page=2  ->  sort() = 'asc', page() = '2'
+  sort = input<'asc' | 'desc'>('asc');
+  page = input(1, { transform: numberAttribute });
+
+  setSort(sort: 'asc' | 'desc') {
+    this.router.navigate([], {
+      queryParams: { sort, page: 1 },      // reset to page 1 when sorting changes
+      queryParamsHandling: 'merge',        // keep other params such as ?q=shoes
+      replaceUrl: true,                    // do not add a history entry for every change
+    });
+  }
+}
+```
+```html
+<a routerLink="/products" [queryParams]="{ sort: 'desc', page: 1 }">Newest first</a>
+```
+```text
+Start:               /products?q=shoes
+setSort('desc'):     /products?q=shoes&sort=desc&page=1
+Refresh the browser: same list, same sort
+Matrix form:         /products;category=shoes;color=red   (belongs to the "products" segment only)
+```
+**Why it matters:** the component has no subscription code, and `numberAttribute` turns the string `'2'` into the number `2`.
+
+### Practice
+1. Write the micro-frontend rule of thumb: which Angular packages should be `singleton: true` in Module Federation, and why?
+   **Answer:** the framework packages (`@angular/core`, `@angular/common`, `@angular/router`, `rxjs`). Two copies of Angular on one page break dependency injection and change detection, so the shell and the remotes must share one.
+2. Change `HasRoleDirective` so an `else` template can be shown to users without the role.
+   **Answer:** add a second input `appHasRoleElse = input<TemplateRef<unknown>>()`, and when not allowed call `this.vcr.createEmbeddedView(this.appHasRoleElse()!)` if it is set. Use it as `*appHasRole="['admin']; else noAccess"`.
+3. A page is opened at `/products?sort=asc&page=3`. What does `this.route.snapshot.queryParamMap.get('page')` return, and of what type?
+   **Answer:** the string `'3'`, not a number. Convert with `Number(...)` or use an input with `numberAttribute`.
+<!-- examples:end -->

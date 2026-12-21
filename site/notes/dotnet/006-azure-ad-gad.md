@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Azure AD + GAD
+<!-- part: Authentication, Tokens, JWT & OAuth -->
+# Azure AD (Microsoft Entra ID) Tokens — Comprehensive Overview
 > From your notes · Token · updated 12 Feb 2026
 
 <!-- visual:start -->
@@ -273,3 +273,199 @@ If "Global AD" means hybrid integration with on-premises AD:
 - Global Nature: Entra ID is inherently global, replicated across 30+ datacenters for high availability.
 
 For troubleshooting: Use tools like jwt.ms to decode tokens (non-validating). If you meant something else by "global AD" (e.g., Azure AD B2C for global consumers), provide more details!
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains Entra ID token types and shows the basic setup. These examples add scope and role checks in the API, the client credentials flow, reading token claims, calling Graph the clean way and managing app registrations from the command line.
+
+### Example 1 — Protecting API endpoints with scopes and app roles
+The note says tokens carry `scp` (delegated scopes) and `roles` (app roles) but never shows how an API checks them. `Microsoft.Identity.Web` has an attribute for scopes, and normal role checks work for app roles.
+```json
+{
+  "AzureAd": {
+    "Instance": "https://login.microsoftonline.com/",
+    "TenantId": "11111111-2222-3333-4444-555555555555",
+    "ClientId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    "Audience": "api://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+  }
+}
+```
+```csharp
+using Microsoft.Identity.Web;
+using Microsoft.Identity.Web.Resource;
+
+builder.Services.AddMicrosoftIdentityWebApiAuthentication(builder.Configuration, "AzureAd");
+
+[Authorize]
+[ApiController]
+[Route("api/[controller]")]
+public class InvoicesController : ControllerBase
+{
+    // A signed-in USER calls this: token must contain scp = "Invoices.Read"
+    [HttpGet]
+    [RequiredScope("Invoices.Read")]
+    public IActionResult List() => Ok(new[] { "INV-1", "INV-2" });
+
+    // A DAEMON app calls this: token must contain roles = ["Invoices.Admin"]
+    [HttpDelete("{id}")]
+    [Authorize(Roles = "Invoices.Admin")]
+    public IActionResult Delete(string id) => NoContent();
+}
+```
+Result of calls:
+```text
+Token with scp "Invoices.Read"        GET    /api/invoices      -> 200 OK
+Token with scp "Invoices.Write" only  GET    /api/invoices      -> 403 Forbidden
+Token with roles ["Invoices.Admin"]   DELETE /api/invoices/INV-1 -> 204 No Content
+User token without the role           DELETE /api/invoices/INV-1 -> 403 Forbidden
+```
+**Why it matters:** `scp` is for delegated access (a user using an app), while `roles` is for app permissions (no user). Choosing the right one in code and in the app registration is a common interview question.
+
+> [!IMPORTANT]
+> Check that the API's app registration has the scope or role defined under "Expose an API" or "App roles", and that the client has been granted it, or the claim will never appear in the token.
+
+### Example 2 — Client credentials flow for a background service
+The note names this flow for daemons. Here it is with MSAL (`Microsoft.Identity.Client`) and as the raw HTTP call underneath.
+```csharp
+using Microsoft.Identity.Client;
+
+var app = ConfidentialClientApplicationBuilder
+    .Create("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")                 // client id of the daemon
+    .WithClientSecret(Environment.GetEnvironmentVariable("CLIENT_SECRET"))
+    .WithAuthority(new Uri("https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555"))
+    .Build();
+
+// ".default" means: give me every application permission already granted to this app
+var result = await app.AcquireTokenForClient(new[] { "api://orders-api-id/.default" })
+                      .ExecuteAsync();
+
+using var http = new HttpClient();
+http.DefaultRequestHeaders.Authorization = new("Bearer", result.AccessToken);
+var json = await http.GetStringAsync("https://orders.contoso.com/api/invoices");
+
+Console.WriteLine($"Token expires: {result.ExpiresOn:u}");
+```
+```text
+Token expires: 2026-12-20 10:42:17Z
+```
+The same request without a library:
+```bash
+curl -X POST "https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token" \
+  -d "grant_type=client_credentials" \
+  -d "client_id=<client-id>" \
+  -d "client_secret=<secret>" \
+  -d "scope=api://orders-api-id/.default"
+```
+```json
+{ "token_type": "Bearer", "expires_in": 3599, "access_token": "eyJ0eXAiOiJKV1Qi..." }
+```
+**Why it matters:** there is no user and no refresh token in this flow. MSAL caches the token and asks again when it expires, so call `AcquireTokenForClient` each time you need one.
+
+> [!TIP]
+> On Azure, prefer a managed identity (no secret to store or rotate). `DefaultAzureCredential` can get a token for an API scope without any secret in configuration.
+
+### Example 3 — Inspecting the claims of a token (decode, not validate)
+The note says tokens are JWTs with `aud`, `iss`, `scp`, `roles` and `oid`. This small tool shows what a real token contains, which helps when debugging a 401.
+```csharp
+using System.IdentityModel.Tokens.Jwt;
+
+var jwt = new JwtSecurityTokenHandler().ReadJwtToken(args[0]);   // no signature check!
+
+Console.WriteLine($"alg      : {jwt.Header.Alg}  kid: {jwt.Header.Kid}");
+Console.WriteLine($"issuer   : {jwt.Issuer}");
+Console.WriteLine($"audience : {string.Join(",", jwt.Audiences)}");
+Console.WriteLine($"expires  : {jwt.ValidTo:u}  (expired: {jwt.ValidTo < DateTime.UtcNow})");
+
+foreach (var name in new[] { "oid", "tid", "scp", "roles", "azp" })
+{
+    var values = jwt.Claims.Where(c => c.Type == name).Select(c => c.Value);
+    Console.WriteLine($"{name,-8} : {string.Join(" ", values)}");
+}
+```
+```text
+alg      : RS256  kid: i6lGk3FZxhRcUbM63Kj7W9BP-852vRdU3tL0Lh32RGU
+issuer   : https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0
+audience : aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+expires  : 2026-12-20 10:42:17Z  (expired: False)
+oid      : 5d2c0b6e-3a41-4c8f-9a22-7a1e6f0c9b10
+tid      : 11111111-2222-3333-4444-555555555555
+scp      : Invoices.Read
+roles    :
+azp      : 99999999-8888-7777-6666-555555555555
+```
+**Why it matters:** most "invalid token" errors are a wrong `aud` (token was issued for another API) or a wrong `iss` (v1 vs v2 endpoint). Reading the claims shows which one at once.
+
+> [!WARNING]
+> Decoding is not validation. Anyone can create a token that decodes fine. Only the API middleware, which checks the signature, may trust the claims.
+
+### Example 4 — Calling Microsoft Graph without `new HttpClient()`
+The note's controller creates a new `HttpClient` per request and builds the header by hand. `Microsoft.Identity.Web` can acquire the token (on behalf of the user), cache it and call the API for you.
+```json
+{
+  "AzureAd": { "Instance": "https://login.microsoftonline.com/", "TenantId": "...", "ClientId": "...", "ClientSecret": "..." },
+  "Graph": {
+    "BaseUrl": "https://graph.microsoft.com/v1.0/",
+    "Scopes": [ "User.Read" ]
+  }
+}
+```
+```csharp
+// Program.cs
+builder.Services.AddMicrosoftIdentityWebApiAuthentication(builder.Configuration)
+    .EnableTokenAcquisitionToCallDownstreamApi()
+    .AddDownstreamApi("Graph", builder.Configuration.GetSection("Graph"))
+    .AddInMemoryTokenCaches();
+
+// Endpoint
+app.MapGet("/profile", async (IDownstreamApi graph) =>
+{
+    var me = await graph.GetForUserAsync<GraphUser>("Graph",
+        o => o.RelativePath = "me");
+    return Results.Ok(me);
+}).RequireAuthorization();
+
+public record GraphUser(string DisplayName, string? Mail, string UserPrincipalName);
+```
+```json
+{ "displayName": "Asha Kumar", "mail": "asha@contoso.com", "userPrincipalName": "asha@contoso.com" }
+```
+**Why it matters:** this is the On-Behalf-Of flow in three lines. The library exchanges the incoming access token for a Graph token, caches it per user and refreshes it, and `IHttpClientFactory` is used inside, so there is no socket problem.
+
+> [!TIP]
+> If the user must give extra consent, `GetForUserAsync` throws `MicrosoftIdentityWebChallengeUserException`. In a web app use `[AuthorizeForScopes]`; in an API return a 401 or 403 so the client app can ask again.
+
+### Example 5 — Managing app registrations and finding Global Administrators with the Azure CLI
+The "Global AD" part of the note describes the Global Administrator role and app registrations in words. Here are the commands an admin runs for the same tasks.
+```bash
+# 1. Register an API app and create its service principal
+az ad app create --display-name "orders-api" --sign-in-audience AzureADMyOrg
+# note the "appId" from the output, then:
+az ad sp create --id <appId>
+
+# 2. Create a client secret that expires in 6 months (store it in Key Vault!)
+az ad app credential reset --id <appId> --append --years 0.5 --display-name "daemon-secret"
+
+# 3. List the members of the Global Administrator role
+#    (62e90394-... is the fixed role template id of Global Administrator)
+az rest --method GET \
+  --url "https://graph.microsoft.com/v1.0/directoryRoles/roleTemplateId=62e90394-69f5-4237-9190-012177145e10/members" \
+  --query "value[].userPrincipalName" -o tsv
+```
+```text
+admin1@contoso.com
+breakglass@contoso.com
+```
+**Why it matters:** the note recommends keeping 2 to 5 Global Admins. A quick list like this is how you audit that number. Scripts also make app registration repeatable across dev, test and production tenants.
+
+> [!IMPORTANT]
+> Your own account needs enough directory permission to read role members (for example Directory Readers or an admin role). Prefer PIM so the Global Administrator role is only active when needed.
+
+### Practice
+1. A client app gets a token for Microsoft Graph and sends it to your own API. Why does your API reject it, and what is the fix?
+   **Answer:** the `aud` claim is Graph, not your API. A token must be requested for your API's scope, for example `api://<api-client-id>/Invoices.Read`.
+2. Which claim tells you whether a token came from a signed-in user or from a daemon using client credentials?
+   **Answer:** a user token has `scp` (and user claims such as `name` or `preferred_username`). A daemon token has `roles` and no `scp`. The `idtyp` optional claim can also show `app`.
+3. Write the attribute that allows an endpoint only for tokens that contain the scope `Invoices.Write`.
+   **Answer:** `[RequiredScope("Invoices.Write")]` on the action or controller, together with `[Authorize]`.
+<!-- examples:end -->

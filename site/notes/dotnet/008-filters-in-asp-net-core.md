@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Filters in ASP.NET Core
+<!-- part: Web API, MVC & Calling APIs -->
+# Filters in ASP.NET Core — Pipeline Order, Filter Types & Registration
 > From your notes · filters in .net core · updated 10 Mar 2026
 
 <!-- visual:start -->
@@ -332,3 +332,237 @@ public IActionResult Index()
 | **Action** | `IActionFilter` | Validating inputs, Logging execution time, modifying arguments. |
 | **Exception** | `IExceptionFilter` | Global error handling, converting exceptions to JSON responses. |
 | **Result** | `IResultFilter` | Adding headers, modifying the JSON response format, compression. |
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains the five filter types and how to register them. These examples show filters used in realistic jobs: timing with dependency injection, an API key gate with constructor arguments, automatic validation, the exact execution order, and the minimal API version of filters.
+
+### Example 1 — Async action filter with DI: timing every action
+The note's `LogActionFilter` writes to the console. A real filter uses `ILogger` from DI, wraps the action with `await next()`, and can see whether the action threw.
+```csharp
+public class TimingFilter(ILogger<TimingFilter> logger) : IAsyncActionFilter
+{
+    public async Task OnActionExecutionAsync(
+        ActionExecutingContext context, ActionExecutionDelegate next)
+    {
+        var sw = Stopwatch.StartNew();
+
+        ActionExecutedContext executed = await next();   // the action (and later filters) run here
+
+        sw.Stop();
+        logger.LogInformation("{Action} took {Ms} ms, exception: {Ex}",
+            context.ActionDescriptor.DisplayName,
+            sw.ElapsedMilliseconds,
+            executed.Exception?.GetType().Name ?? "none");
+    }
+}
+
+// Program.cs
+builder.Services.AddScoped<TimingFilter>();                    // needed for ServiceFilter
+builder.Services.AddControllers(o => o.Filters.AddService<TimingFilter>());   // global
+```
+Log output:
+```text
+info: TimingFilter[0]
+      MyApp.Controllers.OrdersController.Get (MyApp) took 42 ms, exception: none
+info: TimingFilter[0]
+      MyApp.Controllers.OrdersController.Delete (MyApp) took 3 ms, exception: KeyNotFoundException
+```
+**Why it matters:** the async version (`IAsyncActionFilter`) is preferred because it can `await`, and one method wraps both "before" and "after" so a `Stopwatch` can stay in a local variable.
+
+> [!TIP]
+> Implement either the sync or the async interface of a filter type, not both. If both exist, only the async one runs.
+
+### Example 2 — An API key authorization filter with constructor arguments
+The note says attributes cannot receive services. `TypeFilterAttribute` solves this: it creates the filter through DI and lets you pass fixed arguments too.
+```csharp
+public class ApiKeyFilter(IConfiguration config, string headerName) : IAsyncAuthorizationFilter
+{
+    public Task OnAuthorizationAsync(AuthorizationFilterContext context)
+    {
+        if (!context.HttpContext.Request.Headers.TryGetValue(headerName, out var supplied))
+        {
+            context.Result = new UnauthorizedResult();                         // 401: no key
+            return Task.CompletedTask;
+        }
+
+        if (supplied != config["ApiKey"])
+        {
+            context.Result = new StatusCodeResult(StatusCodes.Status403Forbidden); // 403: wrong key
+        }
+        return Task.CompletedTask;   // not setting Result means: continue
+    }
+}
+
+public class RequireApiKeyAttribute : TypeFilterAttribute
+{
+    public RequireApiKeyAttribute(string headerName = "X-Api-Key")
+        : base(typeof(ApiKeyFilter)) => Arguments = new object[] { headerName };
+}
+
+[ApiController]
+[Route("api/reports")]
+public class ReportsController : ControllerBase
+{
+    [HttpGet]
+    [RequireApiKey]
+    public IActionResult Get() => Ok(new[] { "Q1", "Q2" });
+}
+```
+```text
+GET /api/reports                          -> 401 Unauthorized
+GET /api/reports  X-Api-Key: wrong        -> 403 Forbidden
+GET /api/reports  X-Api-Key: secret-123   -> 200 ["Q1","Q2"]
+```
+**Why it matters:** `config` comes from DI, `headerName` comes from the attribute, and setting `context.Result` short-circuits the pipeline so the action never runs.
+
+### Example 3 — A validation filter for MVC controllers
+With `[ApiController]` an invalid model returns 400 automatically. Plain MVC controllers and old projects do not, so a global filter removes the repeated `if (!ModelState.IsValid)` check.
+```csharp
+public class ValidateModelFilter : IActionFilter
+{
+    public void OnActionExecuting(ActionExecutingContext context)
+    {
+        if (!context.ModelState.IsValid)
+        {
+            context.Result = new BadRequestObjectResult(
+                new ValidationProblemDetails(context.ModelState));   // short-circuit with 400
+        }
+    }
+    public void OnActionExecuted(ActionExecutedContext context) { }
+}
+
+public class CreateUserDto
+{
+    [Required, EmailAddress] public string Email { get; set; } = "";
+    [Range(18, 120)] public int Age { get; set; }
+}
+
+// Program.cs
+builder.Services.AddControllers(o => o.Filters.Add<ValidateModelFilter>());
+
+// Controller: no manual ModelState check
+[HttpPost]
+public IActionResult Create(CreateUserDto dto) => Created("/users/1", dto);
+```
+`POST` with `{ "email": "not-an-email", "age": 5 }`:
+```json
+{
+  "title": "One or more validation errors occurred.",
+  "status": null,
+  "errors": {
+    "Email": ["The Email field is not a valid e-mail address."],
+    "Age": ["The field Age must be between 18 and 120."]
+  }
+}
+```
+**Why it matters:** the rule lives in one place, and the action method contains only business logic. The `status` is null because the filter did not set it, so you can add `Status = 400` to the `ValidationProblemDetails` initializer if clients need it.
+
+### Example 4 — Seeing the real execution order (global, controller, action)
+The note says filters can be registered at three levels but does not show how they nest. This small trace filter makes the order visible, and `Order` changes it.
+```csharp
+public class TraceAttribute(string name) : ActionFilterAttribute
+{
+    public override void OnActionExecuting(ActionExecutingContext c) =>
+        Console.WriteLine($"{name}: before");
+    public override void OnActionExecuted(ActionExecutedContext c) =>
+        Console.WriteLine($"{name}: after");
+}
+
+// Program.cs
+builder.Services.AddControllers(o => o.Filters.Add(new TraceAttribute("Global")));
+
+[Trace("Controller")]
+public class DemoController : ControllerBase
+{
+    [HttpGet("demo")]
+    [Trace("Action")]
+    public IActionResult Get()
+    {
+        Console.WriteLine("  ACTION RUNS");
+        return Ok();
+    }
+}
+```
+```text
+Global: before
+Controller: before
+Action: before
+  ACTION RUNS
+Action: after
+Controller: after
+Global: after
+```
+Now give the action filter `Order = -1` (`[Trace("Action", Order = -1)]`). Lower numbers run first on the way in, and the order is reversed on the way out:
+```text
+Action: before
+Global: before
+Controller: before
+  ACTION RUNS
+Controller: after
+Global: after
+Action: after
+```
+**Why it matters:** filters nest like layers of an onion. "Before" runs outside-in, "after" runs inside-out, and `Order` overrides the default scope ordering.
+
+### Example 5 — Endpoint filters: the same idea for Minimal APIs
+The note's filters belong to MVC. Minimal APIs have their own version, `AddEndpointFilter` (.NET 7+), which also answers "filter versus middleware": it sees the endpoint arguments, middleware does not.
+```csharp
+app.MapPost("/orders", (OrderDto dto) => Results.Created($"/orders/{dto.Sku}", dto))
+   .AddEndpointFilter(async (context, next) =>
+   {
+       var dto = context.GetArgument<OrderDto>(0);        // typed access to the parameter
+
+       if (dto.Quantity <= 0)
+       {
+           return Results.ValidationProblem(new Dictionary<string, string[]>
+           {
+               ["Quantity"] = new[] { "Quantity must be greater than zero." }
+           });
+       }
+
+       var result = await next(context);                   // run the endpoint
+       context.HttpContext.Response.Headers["X-Validated"] = "true";
+       return result;
+   });
+
+// A reusable filter class applied to a whole group
+var admin = app.MapGroup("/admin").AddEndpointFilter<AuditFilter>();
+
+public record OrderDto(string Sku, int Quantity);
+
+public class AuditFilter(ILogger<AuditFilter> logger) : IEndpointFilter
+{
+    public async ValueTask<object?> InvokeAsync(
+        EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        logger.LogInformation("Admin call {Path}", context.HttpContext.Request.Path);
+        return await next(context);
+    }
+}
+```
+```text
+POST /orders {"sku":"A1","quantity":0}  -> 400 {"title":"One or more validation errors occurred.","errors":{"Quantity":["Quantity must be greater than zero."]}}
+POST /orders {"sku":"A1","quantity":2}  -> 201 Created
+```
+**Why it matters:** if you use minimal APIs there are no `IActionFilter`s at all. Endpoint filters give you the same "run before and after the handler" power.
+
+### Practice
+1. Write a result filter that adds the header `X-Server-Name: web-01` to every response, and register it globally.
+   **Answer:**
+   ```csharp
+   public class ServerNameFilter : IResultFilter
+   {
+       public void OnResultExecuting(ResultExecutingContext context) =>
+           context.HttpContext.Response.Headers["X-Server-Name"] = "web-01";
+       public void OnResultExecuted(ResultExecutedContext context) { }
+   }
+   builder.Services.AddControllers(o => o.Filters.Add<ServerNameFilter>());
+   ```
+   (The indexer is safer than `Headers.Add` used in the note, which throws if the key already exists.)
+2. In an authorization filter, what must you do to stop the request, and what happens if you do nothing?
+   **Answer:** set `context.Result` to an `IActionResult` (for example `new UnauthorizedResult()`). If you do not set it, the pipeline continues to the action.
+3. An exception thrown in a middleware before MVC runs is not caught by your `IExceptionFilter`. Why?
+   **Answer:** exception filters only see exceptions from actions and other filters inside the MVC pipeline. Use exception-handling middleware (`UseExceptionHandler` or `IExceptionHandler`) for everything else.
+<!-- examples:end -->

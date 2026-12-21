@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Angular Memory Leaks
+<!-- part: Performance, Memory & Change Detection -->
+# Angular Memory Leaks — Unsubscription, async Pipe & takeUntil
 > From your notes · Angular · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -213,3 +213,158 @@ ngOnDestroy() {
   window.removeEventListener('resize', this.onResize);
 }
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note names the causes of leaks and the fixes. These examples show a leak you can see in the console, the listener and timer leaks that are easy to get wrong, the async pipe trap, and the modern `DestroyRef` approach.
+
+### Example 1 — Reproducing the chat leak and fixing it (Q3)
+Q3 shows the leaky `subscribe`. Here is the whole picture: a service that emits every second, a leaky component, and the fixed component.
+```ts
+@Injectable({ providedIn: 'root' })
+export class ChatService {
+  private subject = new Subject<string>();
+  messages$ = this.subject.asObservable();
+
+  constructor() {
+    interval(1000).subscribe(n => this.subject.next(`msg ${n}`));   // lives as long as the app
+  }
+}
+
+// LEAKY
+@Component({ selector: 'app-chat-leaky', standalone: true, template: `<p>{{ messages.length }} messages</p>` })
+export class ChatLeakyComponent implements OnInit {
+  private chat = inject(ChatService);
+  messages: string[] = [];
+
+  ngOnInit() {
+    this.chat.messages$.subscribe(msg => {          // never unsubscribed
+      this.messages.push(msg);
+      console.log('Leaky component got', msg);
+    });
+  }
+}
+
+// FIXED
+@Component({ selector: 'app-chat', standalone: true, template: `<p>{{ messages().length }} messages</p>` })
+export class ChatComponent {
+  messages = signal<string[]>([]);
+
+  constructor() {
+    inject(ChatService).messages$
+      .pipe(takeUntilDestroyed())                   // stops when the component is destroyed
+      .subscribe(msg => this.messages.update(list => [...list, msg]));
+  }
+}
+```
+Open the leaky page, leave it, open it again, leave again. The console now prints two lines every second, one per destroyed component that is still alive:
+```text
+Leaky component got msg 12
+Leaky component got msg 12
+```
+With `ChatComponent` the logs stop as soon as you leave the page. In Chrome DevTools you can confirm this in the Memory tab by taking a heap snapshot and searching for `ChatLeakyComponent`. The number of instances grows with each visit.
+
+**Why it matters:** every visit adds one more hidden component that keeps its array growing.
+
+### Example 2 — Event listeners and timers: the bugs inside the "clean-up" code (Q7, Method B)
+The note removes a listener with `window.removeEventListener('resize', this.onResize)`. That only works if `onResize` is the very same function object that was added, and if `this` is correct. Here are the wrong and right ways.
+```ts
+export class ResizeComponent implements OnInit, OnDestroy {
+  width = window.innerWidth;
+  private timerId?: ReturnType<typeof setInterval>;
+
+  // Arrow function property: one stable reference, and `this` is the component
+  private onResize = () => { this.width = window.innerWidth; };
+
+  ngOnInit() {
+    window.addEventListener('resize', this.onResize);
+    this.timerId = setInterval(() => console.log('polling...'), 1000);
+  }
+
+  ngOnDestroy() {
+    window.removeEventListener('resize', this.onResize);   // same reference, so it is removed
+    clearInterval(this.timerId);
+  }
+}
+
+// WRONG: a new arrow function is a different object, nothing is removed
+window.addEventListener('resize', () => this.update());
+window.removeEventListener('resize', () => this.update());
+```
+Two Angular ways that need no manual cleanup code at all:
+```ts
+// 1. HostListener: Angular removes it when the component is destroyed
+@HostListener('window:resize')
+onWindowResize() { this.width = window.innerWidth; }
+
+// 2. Renderer2.listen returns a function that removes the listener
+private renderer = inject(Renderer2);
+private stopListening = this.renderer.listen('window', 'resize', () => this.width = window.innerWidth);
+ngOnDestroy() { this.stopListening(); }
+```
+**Why it matters:** a clean-up line that does not match the original reference looks correct in a code review but removes nothing.
+
+### Example 3 — The async pipe trap: calling a method in the template
+The async pipe cleans up for you, but only if it receives the same Observable every time.
+```ts
+// BAD: a new Observable (and a new HTTP request) on every change detection run
+getUser() { return this.http.get<User>('/api/user'); }
+```
+```html
+<div>{{ (getUser() | async)?.name }}</div>
+```
+```ts
+// GOOD: create the Observable once, as a field
+user$ = this.http.get<User>('/api/user');
+```
+```html
+@if (user$ | async; as user) {
+  <h3>{{ user.name }}</h3>
+  <p>{{ user.email }}</p>
+} @else {
+  <p>Loading...</p>
+}
+```
+In the browser's Network tab, the bad version sends `GET /api/user` again and again as the component re-renders. The good version sends it once.
+
+> [!TIP]
+> Use one `async` pipe with `as user` instead of several `(user$ | async)?.x` in the same template. Each `async` pipe creates its own subscription, which means its own HTTP request unless you add `shareReplay(1)`.
+
+### Example 4 — DestroyRef: cleanup outside the constructor, and the no-subscribe option (Q6, Q7)
+`takeUntilDestroyed()` with no argument works only in an injection context such as a constructor. In `ngOnInit` or in other methods, pass a `DestroyRef`. The same object can also register any cleanup code.
+```ts
+@Component({
+  selector: 'app-stock',
+  standalone: true,
+  template: `<p>Price: {{ price() }}</p>`
+})
+export class StockComponent implements OnInit {
+  private destroyRef = inject(DestroyRef);
+  private stocks = inject(StockService);
+  price = signal(0);
+
+  ngOnInit() {
+    this.stocks.getTicker()
+      .pipe(takeUntilDestroyed(this.destroyRef))        // works outside the constructor
+      .subscribe(p => this.price.set(p));
+
+    const id = setInterval(() => console.log('heartbeat'), 5000);
+    this.destroyRef.onDestroy(() => clearInterval(id)); // any cleanup, no ngOnDestroy needed
+  }
+}
+```
+If you only need the latest value in the template, there is nothing to clean up at all:
+```ts
+price = toSignal(inject(StockService).getTicker(), { initialValue: 0 });   // unsubscribes automatically
+```
+**Why it matters:** the fewer manual `unsubscribe()` calls you write, the fewer you can forget.
+
+### Practice
+1. Why can `first()` be a bad way to stop a subscription, and what is safer?
+   **Answer:** `first()` throws an `EmptyError` if the source completes without emitting. `take(1)` simply completes. Both only help for a stream that emits soon; they do not protect a stream that never emits.
+2. Does an `HttpClient` call need `takeUntil` when the component is destroyed?
+   **Answer:** it completes by itself, so there is no leak. But unsubscribing cancels the request if it is still in flight, which saves work for a slow request. Use `takeUntilDestroyed()` there if that matters.
+3. You have three subscriptions in a component. Which pattern removes all three with one line?
+   **Answer:** add `.pipe(takeUntilDestroyed(this.destroyRef))` to each, or collect them with `const subs = new Subscription(); subs.add(a$.subscribe()); subs.add(b$.subscribe());` and call `subs.unsubscribe()` once in `ngOnDestroy`.
+<!-- examples:end -->

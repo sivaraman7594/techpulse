@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Angular — Complete Guide With Full Explanations (Not Just Syntax) (Claude)
+<!-- part: Fundamentals & Complete Guides -->
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 > From your notes · Claude · updated 2 Aug 2026
 
 <!-- visual:start -->
@@ -62,7 +62,7 @@ Every topic below follows the same structure: **what it is → why it exists (th
 
 ---
 
-# 1. What Angular Actually Is, and Why It Exists
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **What it is:** Angular is a TypeScript-based framework for building single-page applications (SPAs) — apps where the browser loads one HTML page once, and JavaScript then handles all further "page changes" by swapping content in and out, without full page reloads.
 
@@ -72,7 +72,7 @@ Every topic below follows the same structure: **what it is → why it exists (th
 
 ---
 
-# 2. Components — Why Angular Is Built Around Them
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **What it is:** A component is a TypeScript class paired with an HTML template (and optionally CSS) that controls one piece of the UI.
 
@@ -96,7 +96,7 @@ export class EmployeeComponent {
 
 ---
 
-# 3. Data Binding — Why Four Different Syntaxes Exist
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **What it is:** Data binding connects your component's TypeScript data to what's shown/interacted with in the HTML template.
 
@@ -118,7 +118,7 @@ export class EmployeeComponent {
 
 ---
 
-# 4. Directives — Why They're Split Into Two Categories
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **What it is:** A directive is a way to attach custom behavior to an HTML element. Angular splits directives into **structural** (add/remove elements from the DOM) and **attribute** (change an existing element's appearance/behavior) because these are fundamentally different operations with different performance implications — adding/removing DOM nodes is much more expensive than just changing a CSS class, so Angular treats them as conceptually distinct.
 
@@ -161,7 +161,7 @@ export class HighlightDirective {
 
 ---
 
-# 5. Pipes — Why They Exist Instead of Just Calling a Function in the Template
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **What it is:** A pipe transforms a value for display, using the `|` syntax: `{{ value | pipeName }}`.
 
@@ -185,7 +185,7 @@ export class TruncatePipe implements PipeTransform {
 
 ---
 
-# 6. Component Communication — Why Multiple Mechanisms Exist
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **The underlying problem:** Components are intentionally isolated (that's the whole point of components, per Section 2) — but real apps need pieces of UI to talk to each other. Angular provides different mechanisms depending on the *relationship* between the components involved, because a one-size-fits-all approach would either be too restrictive or too loosely coupled.
 
@@ -228,7 +228,7 @@ export class DataSharingService {
 
 ---
 
-# 7. Lifecycle Hooks — Why Angular Exposes These Specific Moments
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **Why they exist at all:** A component isn't just "created" and "destroyed" instantaneously — it goes through distinct phases (inputs get set, the template renders, child components initialize, data can change over time). Different tasks need to happen at different phases: fetching initial data needs the component to exist but doesn't need the view rendered yet; grabbing a reference to a DOM element needs the view to be fully rendered first; cleanup needs to happen right before destruction to avoid memory leaks. Angular exposes hooks for each of these moments so you're not guessing when it's "safe" to do something.
 
@@ -249,7 +249,7 @@ export class DemoComponent implements OnInit, OnDestroy {
 
 ---
 
-# 8. Services & Dependency Injection — Why Angular Doesn't Just Let You Use `new`
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **The problem DI solves:** Imagine `EmployeeComponent` directly does `new EmployeeService()` inside itself. Now: (1) every component that needs employee data creates its *own separate instance*, so they can't share cached data or state; (2) testing `EmployeeComponent` in isolation is hard, because you can't swap in a fake/mock version of `EmployeeService` — the real one is hardcoded inside; (3) if `EmployeeService` itself needs an `HttpClient`, that dependency chain has to be manually wired everywhere it's used.
 
@@ -269,7 +269,7 @@ export class EmployeeService {
 
 ---
 
-# 9. Routing — Why Angular Needs Its Own Router at All
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **Why it exists:** In a traditional multi-page website, clicking a link makes the browser request a whole new HTML page from the server. In a single-page app, that would defeat the purpose — you'd lose all your JavaScript state and re-download the entire app on every navigation. Angular's Router intercepts navigation, matches the URL against a config, and swaps out which component is displayed **without a full page reload**, while still keeping the URL bar in sync (so bookmarking, back/forward buttons, and sharing links still work as users expect).
 
@@ -301,7 +301,7 @@ export const authGuard: CanActivateFn = () => {
 
 ---
 
-# 10. Forms — Why Angular Has TWO Completely Different Form Systems
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **Why both exist:** Angular deliberately offers two different philosophies because different apps have genuinely different needs.
 
@@ -326,7 +326,7 @@ this.employeeForm = this.fb.group({
 
 ---
 
-# 11. HTTP Client & Interceptors — Why Interceptors Exist
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **The problem:** Say every single API call in your app needs an `Authorization: Bearer <token>` header attached. Without interceptors, you'd have to remember to manually add that header in every single service method that calls `HttpClient` — extremely repetitive, and easy to forget in just one place, creating a subtle bug where one specific API call silently fails auth.
 
@@ -343,7 +343,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
 ---
 
-# 12. RxJS & Observables — Why Angular Is Built Around Them Instead of Just Promises
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **The core problem Promises don't solve:** A `Promise` represents ONE eventual value (e.g., "the result of this one HTTP call"), and it starts running immediately once created — you can't "cancel" a Promise or get multiple values over time from it. But real UI needs often involve **streams of values over time**: keystrokes in a search box, WebSocket messages, a value that changes repeatedly. Observables model this natively — they represent a *stream* that can emit zero, one, or many values over time, and critically, they're **lazy** (nothing happens until something `.subscribe()`s) and **cancellable** (`.unsubscribe()` stops it, which matters for avoiding wasted work or memory leaks when a component is destroyed mid-request).
 
@@ -361,7 +361,7 @@ searchInput.valueChanges.pipe(
 
 ---
 
-# 13. Signals — Why Angular Introduced a Second Reactivity System
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **The problem Signals solve:** Angular's traditional change detection (via Zone.js) works by patching almost all async browser APIs (`setTimeout`, event listeners, HTTP callbacks, Promises) so that ANY of them triggers Angular to re-check the ENTIRE component tree for changes, top to bottom, to see what needs updating in the DOM. This works, but it's inherently a blunt instrument — Angular doesn't actually know WHICH piece of data changed, so it re-checks everything just to be safe, which becomes a performance bottleneck in large apps with deep component trees.
 
@@ -377,7 +377,7 @@ increment() { this.count.update(value => value + 1); }
 
 ---
 
-# 14. Change Detection — Why `OnPush` Exists
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **The default problem:** By default, whenever ANYTHING happens anywhere in the app (a click, an HTTP response, a timer), Angular's default change detection strategy re-checks EVERY component in the tree to see if any bindings need updating — even components that have nothing to do with what just happened. In a small app this is imperceptible; in a large app with hundreds of components, this becomes a real, measurable performance problem.
 
@@ -392,7 +392,7 @@ export class EmployeeComponent { }
 
 ---
 
-# 15. Standalone Components vs NgModules — Why Angular Changed Direction
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **Why NgModules existed originally:** Early Angular borrowed ideas from Angular's predecessor and other frameworks of the time, using `NgModule` as an organizational unit — a way to group related components/directives/pipes/services and declare what's available where. This was meant to help with code organization and lazy-loading boundaries.
 
@@ -400,7 +400,7 @@ export class EmployeeComponent { }
 
 ---
 
-# 16. Lazy Loading — Why It Matters for Real Apps
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **The problem:** If your entire app's JavaScript (every feature, every admin panel, every rarely-used settings page) is bundled into one file, users have to download ALL of it before they can see even the login page — even if they'll never touch 90% of those features. This directly hurts initial load time, which matters enormously for user retention (users abandon slow-loading sites).
 
@@ -413,7 +413,7 @@ The `import()` here is a dynamic import — a browser/JS feature that fetches a 
 
 ---
 
-# 17. State Management — Why NgRx Exists When Services Already Hold State
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **The problem NgRx solves:** A simple service with a `BehaviorSubject` works fine for small, localized shared state. But in large apps, state gets touched by MANY different components/services, in MANY different ways, and debugging "why did this value change, and what triggered it?" becomes genuinely hard when updates can come from anywhere, with no consistent pattern.
 
@@ -429,7 +429,7 @@ export const employeeReducer = createReducer(initialState,
 
 ---
 
-# 18. Testing — Why Angular's Testing Setup Looks the Way It Does
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 **Why `TestBed` exists:** A component doesn't exist in isolation — it needs Angular's dependency injection, its template compiled, and (if standalone) its declared imports resolved. `TestBed` is Angular's way of spinning up a miniature, isolated Angular environment just for the test, so you can create a real component instance with real change detection, without needing to run your whole actual app.
 
@@ -445,7 +445,7 @@ beforeEach(async () => {
 
 ---
 
-# 19. Performance Optimization — Why Each Technique Targets a Different Bottleneck
+# Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)
 
 - **OnPush** (Section 14) — reduces WASTED change-detection checks across the component tree.
 - **Lazy loading** (Section 16) — reduces INITIAL download size.
@@ -465,3 +465,311 @@ Each of these solves a DIFFERENT performance problem — which is why "just turn
 ## Final Note on How to Use This for Interviews
 
 When asked "explain X in Angular," the strongest answers follow this same shape: **state what it is → state the specific problem it solves (ideally with a concrete "without this, you'd have to..." example) → show a short code snippet → mention the most common pitfall.** This is exactly the structure used above, and it's what separates an answer that sounds memorized from one that sounds genuinely understood.
+
+<!-- examples:start -->
+## More examples & practice
+
+The guide explains the "why" of each Angular feature. These examples add complete, modern code for six areas that it only describes or shows in one line: signal inputs and outputs, the OnPush trap, reactive forms with a FormArray, interceptors, route guards with input binding, and HTTP testing.
+
+### Example 1 — Signal inputs, outputs and a two-way model (Section 6)
+Section 6 uses `@Input()` and `@Output()`. Since Angular 17.1+ you can use function-based `input()`, `output()` and `model()`, which work with signals and `computed()`.
+```ts
+import { Component, computed, input, model, output, signal } from '@angular/core';
+
+interface Employee { id: number; name: string; }
+
+@Component({
+  selector: 'app-employee-card',
+  standalone: true,
+  template: `
+    <h3>{{ name() }} ({{ label() }})</h3>
+    <button (click)="selected.emit(id())">Select</button>
+    <button (click)="stars.set(stars() + 1)">Rate: {{ stars() }}</button>
+  `
+})
+export class EmployeeCardComponent {
+  id = input.required<number>();       // must be provided by the parent
+  name = input('Unknown');             // optional, default value
+  label = computed(() => `#${this.id()}`);
+  selected = output<number>();         // replaces @Output + EventEmitter
+  stars = model(0);                    // input and output in one, for [(stars)]
+}
+
+@Component({
+  selector: 'app-employee-list',
+  standalone: true,
+  imports: [EmployeeCardComponent],
+  template: `
+    @for (emp of employees(); track emp.id) {
+      <app-employee-card [id]="emp.id" [name]="emp.name" [(stars)]="rating" (selected)="selectedId.set($event)" />
+    }
+    <p>Selected: {{ selectedName() }}, rating: {{ rating() }}</p>
+  `
+})
+export class EmployeeListComponent {
+  employees = signal<Employee[]>([{ id: 1, name: 'Raj' }, { id: 2, name: 'Asha' }]);
+  selectedId = signal<number | null>(null);
+  rating = signal(0);
+  selectedName = computed(() => this.employees().find(e => e.id === this.selectedId())?.name ?? 'nobody');
+}
+```
+Clicking "Select" on Asha's card shows `Selected: Asha, rating: 0`. Clicking the rate button three times shows `rating: 3` in the parent.
+
+**Why it matters:** inputs are read as `name()`, so Angular tracks exactly which bindings depend on them. `input.required` also gives a compile-time error if the parent forgets it.
+
+### Example 2 — The OnPush mutation trap, step by step (Section 14)
+Section 14 explains the gotcha in words. Here is the bug and the three ways to fix it.
+```ts
+@Component({
+  selector: 'app-emp-names',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `<ul>@for (e of employees; track e.id) { <li>{{ e.name }}</li> }</ul>`
+})
+export class EmpNamesComponent {
+  @Input() employees: Employee[] = [];
+}
+
+@Component({
+  selector: 'app-parent',
+  standalone: true,
+  imports: [EmpNamesComponent],
+  template: `
+    <button (click)="addBroken()">Add (broken)</button>
+    <button (click)="addFixed()">Add (fixed)</button>
+    <app-emp-names [employees]="list" />
+  `
+})
+export class ParentComponent {
+  list: Employee[] = [{ id: 1, name: 'Raj' }];
+  private nextId = 2;
+
+  addBroken() {
+    this.list.push({ id: this.nextId++, name: 'New' });   // same array reference: child is NOT re-checked
+  }
+  addFixed() {
+    this.list = [...this.list, { id: this.nextId++, name: 'New' }];   // new reference: child updates
+  }
+}
+```
+Click "Add (broken)": the list in the page stays the same. Click "Add (fixed)": the new names appear (including the ones pushed earlier).
+
+Fix options:
+- Create a new array (`[...list, item]`), as in `addFixed`.
+- Keep the list in a `signal` and use `this.list.update(l => [...l, item])`, then read `list()` in the template.
+- Pass an Observable and use the `async` pipe, which marks the component for check on each emission.
+
+**Why it matters:** with OnPush, Angular compares inputs by reference only. Treat data as immutable.
+
+### Example 3 — Reactive form with cross-field validation, conditional rules and dynamic rows (Section 10)
+Section 10 says Reactive Forms handle these cases but shows only a two-field group. This form has a "passwords match" rule, a field that is required only for contractors, and a list of phone numbers.
+```ts
+import { Component, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { AbstractControl, FormBuilder, ReactiveFormsModule, ValidationErrors, ValidatorFn, Validators } from '@angular/forms';
+
+const passwordsMatch: ValidatorFn = (group: AbstractControl): ValidationErrors | null =>
+  group.get('password')?.value === group.get('confirm')?.value ? null : { mismatch: true };
+
+@Component({
+  selector: 'app-register',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    <form [formGroup]="form" (ngSubmit)="save()">
+      <input type="password" formControlName="password" placeholder="Password">
+      <input type="password" formControlName="confirm" placeholder="Confirm">
+      @if (form.hasError('mismatch') && form.controls.confirm.touched) {
+        <small>Passwords do not match</small>
+      }
+
+      <label><input type="checkbox" formControlName="isContractor"> Contractor</label>
+      @if (form.controls.isContractor.value) {
+        <input formControlName="agency" placeholder="Agency (required)">
+      }
+
+      @for (phone of form.controls.phones.controls; track $index) {
+        <input [formControl]="phone" placeholder="10 digit phone">
+        <button type="button" (click)="removePhone($index)">Remove</button>
+      }
+      <button type="button" (click)="addPhone()">Add phone</button>
+
+      <button type="submit" [disabled]="form.invalid">Save</button>
+    </form>
+  `
+})
+export class RegisterComponent {
+  private fb = inject(FormBuilder).nonNullable;
+
+  form = this.fb.group({
+    password: ['', [Validators.required, Validators.minLength(8)]],
+    confirm: [''],
+    isContractor: [false],
+    agency: [''],
+    phones: this.fb.array([this.newPhone()])
+  }, { validators: passwordsMatch });
+
+  constructor() {
+    // field B is required only when A is true
+    this.form.controls.isContractor.valueChanges.pipe(takeUntilDestroyed()).subscribe(isContractor => {
+      const agency = this.form.controls.agency;
+      agency.setValidators(isContractor ? [Validators.required] : []);
+      agency.updateValueAndValidity();
+    });
+  }
+
+  private newPhone() {
+    return this.fb.control('', [Validators.required, Validators.pattern(/^\d{10}$/)]);
+  }
+  addPhone() { this.form.controls.phones.push(this.newPhone()); }
+  removePhone(i: number) { this.form.controls.phones.removeAt(i); }
+  save() { console.log(this.form.getRawValue()); }
+}
+```
+Typing `abc12345` and `abc12346` in the two password fields makes `form.errors` equal `{ mismatch: true }`, so the Save button stays disabled.
+
+**Why it matters:** all rules are plain TypeScript, so you can test them with `form.setValue(...)` and `form.valid` without rendering any HTML.
+
+### Example 4 — Registering interceptors and handling 401 (Section 11)
+The guide shows one `authInterceptor` but not how it is registered or how to handle errors in one place.
+```ts
+// auth.interceptor.ts
+import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { inject } from '@angular/core';
+import { Router } from '@angular/router';
+import { catchError, throwError } from 'rxjs';
+
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  const token = inject(AuthService).token();
+  // only add the header for our own API, never for third-party URLs
+  if (!token || !req.url.startsWith('/api')) return next(req);
+  return next(req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }));
+};
+
+export const errorInterceptor: HttpInterceptorFn = (req, next) => {
+  const router = inject(Router);
+  return next(req).pipe(
+    catchError((err: HttpErrorResponse) => {
+      if (err.status === 401) router.navigate(['/login']);
+      return throwError(() => err);        // let the caller handle it too
+    })
+  );
+};
+
+// app.config.ts
+export const appConfig: ApplicationConfig = {
+  providers: [
+    provideRouter(routes),
+    provideHttpClient(withInterceptors([authInterceptor, errorInterceptor]))
+  ]
+};
+```
+A request to `/api/employees` leaves with `Authorization: Bearer <token>`. If the server answers 401, the user is sent to `/login` and the original `subscribe` still receives the error.
+
+> [!TIP]
+> Interceptors run in the order listed for requests, and in reverse order for responses.
+
+### Example 5 — Guards that redirect, plus route params as inputs (Section 9)
+The guide's `authGuard` calls `router.navigate` and returns `false`. Returning a `UrlTree` is cleaner, and a guard factory lets one guard check different roles.
+```ts
+export const authGuard: CanActivateFn = (route, state) => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+  return auth.isLoggedIn()
+    ? true
+    : router.createUrlTree(['/login'], { queryParams: { returnUrl: state.url } });
+};
+
+export const roleGuard = (role: string): CanActivateFn => () => {
+  const auth = inject(AuthService);
+  return auth.hasRole(role) ? true : inject(Router).createUrlTree(['/forbidden']);
+};
+
+// app.routes.ts
+export const routes: Routes = [
+  { path: 'employees/:id', component: EmployeeDetailComponent },
+  {
+    path: 'admin',
+    canActivate: [authGuard, roleGuard('Admin')],
+    loadChildren: () => import('./admin/admin.routes').then(m => m.ADMIN_ROUTES)
+  },
+  { path: '**', component: NotFoundComponent }
+];
+
+// app.config.ts
+provideRouter(routes, withComponentInputBinding())
+
+// employee-detail.component.ts: the :id segment arrives as a signal input
+@Component({ standalone: true, template: `<h2>Employee {{ id() }}</h2>` })
+export class EmployeeDetailComponent {
+  id = input.required<string>();     // route params are strings
+}
+```
+Visiting `/admin` while logged out redirects to `/login?returnUrl=%2Fadmin`. Visiting `/employees/7` shows `Employee 7`.
+
+**Why it matters:** the router does the redirect itself (so it cancels the current navigation cleanly), and the component no longer needs `ActivatedRoute`.
+
+### Example 6 — Testing a service with HttpTestingController (Section 18)
+Section 18 mentions `HttpTestingController` without code. This test checks the URL, the method, and the error path with no real backend.
+```ts
+import { TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+
+@Injectable({ providedIn: 'root' })
+export class EmployeeService {
+  private http = inject(HttpClient);
+  getAll() { return this.http.get<Employee[]>('/api/employees'); }
+}
+
+describe('EmployeeService', () => {
+  let service: EmployeeService;
+  let httpMock: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()]
+    });
+    service = TestBed.inject(EmployeeService);
+    httpMock = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => httpMock.verify());   // fails if an expected call was never made or an extra one happened
+
+  it('returns employees', () => {
+    let result: Employee[] = [];
+    service.getAll().subscribe(list => (result = list));
+
+    const req = httpMock.expectOne('/api/employees');
+    expect(req.request.method).toBe('GET');
+    req.flush([{ id: 1, name: 'Raj' }, { id: 2, name: 'Asha' }]);
+
+    expect(result.length).toBe(2);
+  });
+
+  it('passes the error to the caller', () => {
+    let status = 0;
+    service.getAll().subscribe({ error: e => (status = e.status) });
+
+    httpMock.expectOne('/api/employees').flush('boom', { status: 500, statusText: 'Server Error' });
+
+    expect(status).toBe(500);
+  });
+});
+```
+**Why it matters:** the test is fast and repeatable, and it proves your service builds the right request.
+
+### Practice
+1. Change `@Input() name = ''` in a child into a signal input and show how the template uses it.
+   **Answer:** `name = input('');` and in the template `{{ name() }}`. The parent still writes `[name]="parentName"`.
+2. A component subscribes to `interval(1000)` in `ngOnInit`. Remove the manual `ngOnDestroy` by using the modern helper.
+   **Answer:**
+   ```ts
+   constructor() {
+     interval(1000).pipe(takeUntilDestroyed()).subscribe(n => console.log(n));
+   }
+   ```
+   (`takeUntilDestroyed()` without arguments must run in an injection context such as a constructor. In `ngOnInit`, inject `DestroyRef` and pass it.)
+3. In Example 5, what must you change so a user with role `Manager` can also open `/admin`?
+   **Answer:** make the factory accept several roles, for example `roleGuard(...roles: string[])` and check `roles.some(r => auth.hasRole(r))`.
+<!-- examples:end -->

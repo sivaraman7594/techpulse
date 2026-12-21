@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Performance & Optimization and Architecture & Best Practices questions.
+<!-- part: Performance, Memory & Change Detection -->
+# Angular Performance & Architecture Best Practices — Scenario Questions
 > From your notes · Angular · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -326,3 +326,263 @@ Processing a payment.
 3.  **Incremental Updates:** Don't jump 5 versions at once. Upgrade one major version at a time (e.g., 12 -> 13 -> 14).
 4.  **Testing:** Have a robust test suite (Unit + E2E). Run tests after every upgrade step.
 5.  **Deprecation Policy:** Monitor console warnings during development to fix deprecated APIs before they break in the next major version.
+
+<!-- examples:start -->
+## More examples & practice
+
+Each example here is a scenario from the note: a real problem, the code fix and the result. They cover a Web Worker for heavy parsing, template method calls versus `computed`, virtual scrolling with lazy loading, a signal-based store, a global error handler and keeping a payment secret on the server.
+
+### Example 1 — The 5 MB JSON that freezes the chart: move parsing to a Web Worker
+The note says to use a Web Worker but shows no code. The problem: `JSON.parse` and the aggregation run on the UI thread, so clicks do nothing for about a second.
+```bash
+ng generate web-worker chart/chart   # creates chart.worker.ts and updates tsconfig
+```
+```ts
+// chart.worker.ts
+/// <reference lib="webworker" />
+
+addEventListener('message', ({ data }: MessageEvent<string>) => {
+  const rows = JSON.parse(data) as { month: string; amount: number }[];
+  const totals = new Map<string, number>();
+  for (const r of rows) totals.set(r.month, (totals.get(r.month) ?? 0) + r.amount);
+  postMessage([...totals.entries()]);          // small result goes back to the UI thread
+});
+
+// chart.component.ts
+export class ChartComponent implements OnInit, OnDestroy {
+  points = signal<[string, number][]>([]);
+  loading = signal(true);
+  private worker?: Worker;
+
+  async ngOnInit() {
+    const text = await (await fetch('/api/sales/raw')).text();   // the big payload as text
+    if (typeof Worker === 'undefined') { /* fallback: parse here */ return; }
+
+    this.worker = new Worker(new URL('./chart.worker', import.meta.url), { type: 'module' });
+    this.worker.onmessage = ({ data }) => { this.points.set(data); this.loading.set(false); };
+    this.worker.postMessage(text);
+  }
+
+  ngOnDestroy() { this.worker?.terminate(); }
+}
+```
+```text
+Before: UI frozen for ~900 ms (long task in the Performance tab)
+After:  main thread task < 16 ms, spinner keeps animating, chart appears when the worker answers
+```
+**Why it matters:** a worker has no access to the DOM and communicates only by messages, so send small, plain data back and forth.
+
+### Example 2 — Method calls in templates versus `computed` and a pure pipe
+The note's OnPush advice only works if the template does not do heavy work on each check. The problem: `total()` below runs for every change detection pass.
+```ts
+// Slow: runs on every pass, also when the user types in an unrelated field
+@Component({
+  selector: 'app-cart-bad',
+  template: `<p>Total: {{ total() }}</p>`,
+})
+export class CartBadComponent {
+  items = [/* 5,000 items */];
+  total() { console.count('total ran'); return this.items.reduce((s, i) => s + i.price * i.qty, 0); }
+}
+
+// Fast: computed is cached until `items` changes
+@Component({
+  selector: 'app-cart',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [CurrencyPipe, InitialsPipe],
+  template: `
+    <p>Total: {{ total() | currency }}</p>
+    <p>Owner: {{ owner() | initials }}</p>
+  `,
+})
+export class CartComponent {
+  items = signal<{ price: number; qty: number }[]>([]);
+  owner = input.required<string>();
+  total = computed(() => this.items().reduce((s, i) => s + i.price * i.qty, 0));
+}
+
+@Pipe({ name: 'initials', standalone: true })   // pure by default: runs only when the input changes
+export class InitialsPipe implements PipeTransform {
+  transform(name: string) { return name.split(' ').map(p => p[0]).join('').toUpperCase(); }
+}
+```
+```text
+total ran: 1   total ran: 2   ... total ran: 143     (bad version, while typing in a search box)
+total computed once; recalculated only after items.set(...) or items.update(...)
+```
+**Why it matters:** `computed` and pure pipes make the cost proportional to data changes, not to the number of change detection runs.
+
+### Example 3 — 10,000 rows: virtual scroll with `trackBy` and load-more near the end
+The problem: a dropdown or feed with thousands of rows creates thousands of DOM nodes. The viewport needs a fixed height, and you can fetch the next page when the user nears the end.
+```ts
+import { ScrollingModule, CdkVirtualScrollViewport } from '@angular/cdk/scrolling';
+
+@Component({
+  selector: 'app-feed',
+  standalone: true,
+  imports: [ScrollingModule],
+  styles: [`.viewport { height: 400px; width: 100%; }`],
+  template: `
+    <cdk-virtual-scroll-viewport itemSize="50" class="viewport"
+                                 (scrolledIndexChange)="onScroll()">
+      <div *cdkVirtualFor="let item of items(); trackBy: trackById; templateCacheSize: 20"
+           class="row">
+        {{ item.id }} - {{ item.name }}
+      </div>
+    </cdk-virtual-scroll-viewport>
+  `,
+})
+export class FeedComponent {
+  private http = inject(HttpClient);
+  viewport = viewChild.required(CdkVirtualScrollViewport);
+  items = signal<{ id: number; name: string }[]>([]);
+  private page = 0;
+  private loading = false;
+
+  constructor() { this.loadMore(); }
+
+  trackById = (_: number, item: { id: number }) => item.id;
+
+  onScroll() {
+    const end = this.viewport().getRenderedRange().end;
+    if (end >= this.items().length - 10) this.loadMore();     // near the end
+  }
+
+  private loadMore() {
+    if (this.loading) return;
+    this.loading = true;
+    this.http.get<{ id: number; name: string }[]>('/api/feed', { params: { page: this.page++, size: 100 } })
+      .subscribe(rows => { this.items.update(l => [...l, ...rows]); this.loading = false; });
+  }
+}
+```
+```text
+Elements in DOM with 10,000 items: about 12 rows instead of 10,000
+```
+> [!TIP]
+> Virtual scroll needs a fixed row height (`itemSize`). If rows have very different heights, use `autosize` from the CDK experimental package or paginate instead.
+
+**Why it matters:** DOM size stays constant, so scroll stays smooth and memory stays low.
+
+### Example 4 — State without NgRx: a cart store with signals and local persistence
+The note uses `BehaviorSubject`. Signals do the same with less code, and an `effect` can save the cart.
+```ts
+interface CartItem { id: number; name: string; price: number; qty: number; }
+
+@Injectable({ providedIn: 'root' })
+export class CartStore {
+  private readonly _items = signal<CartItem[]>(JSON.parse(localStorage.getItem('cart') ?? '[]'));
+
+  readonly items = this._items.asReadonly();
+  readonly count = computed(() => this._items().reduce((n, i) => n + i.qty, 0));
+  readonly total = computed(() => this._items().reduce((s, i) => s + i.price * i.qty, 0));
+
+  constructor() {
+    effect(() => localStorage.setItem('cart', JSON.stringify(this._items())));
+  }
+
+  add(item: Omit<CartItem, 'qty'>) {
+    this._items.update(list =>
+      list.some(i => i.id === item.id)
+        ? list.map(i => (i.id === item.id ? { ...i, qty: i.qty + 1 } : i))
+        : [...list, { ...item, qty: 1 }]
+    );
+  }
+  remove(id: number) { this._items.update(list => list.filter(i => i.id !== id)); }
+  clear() { this._items.set([]); }
+}
+```
+```html
+<a routerLink="/cart">Cart ({{ cart.count() }}) - {{ cart.total() | currency }}</a>
+```
+```text
+add({id:1, price:10}) twice, add({id:2, price:5}) -> count 3, total 25 (and saved after a page reload)
+```
+**Why it matters:** the note's version added a duplicate row for the same product. Here the quantity is increased, and the state change is always a new array, which suits OnPush.
+
+### Example 5 — Global error handler that logs to the server without showing `alert`
+The note's handler calls `alert`, which blocks the browser. A better handler logs quietly, avoids loops and shows a toast only for the user's own actions.
+```ts
+@Injectable()
+export class GlobalErrorHandler implements ErrorHandler {
+  private injector = inject(Injector);           // get services lazily to avoid circular dependencies
+
+  handleError(error: unknown): void {
+    const err = error instanceof Error ? error : new Error(String(error));
+    console.error(err);
+
+    const payload = JSON.stringify({
+      message: err.message,
+      stack: err.stack,
+      url: location.href,
+      time: new Date().toISOString(),
+    });
+    // sendBeacon never throws into the app and survives page unload
+    navigator.sendBeacon('/api/logs/client', new Blob([payload], { type: 'application/json' }));
+
+    this.injector.get(ToastService).show('Something went wrong. We have been notified.', 'error');
+  }
+}
+
+// app.config.ts
+providers: [{ provide: ErrorHandler, useClass: GlobalErrorHandler }]
+```
+```csharp
+// API side
+app.MapPost("/api/logs/client", (ClientLog log, ILogger<Program> logger) =>
+{
+    logger.LogError("Client error {Message} at {Url}\n{Stack}", log.Message, log.Url, log.Stack);
+    return Results.Accepted();
+}).AllowAnonymous().RequireRateLimiting("client-logs");
+
+public record ClientLog(string Message, string? Stack, string? Url, DateTime Time);
+```
+> [!WARNING]
+> `ErrorHandler` catches errors in templates, event handlers and promises. It does not catch HTTP errors that you handled yourself with `catchError`; those need an interceptor.
+
+**Why it matters:** rate limiting the log endpoint stops a broken page from flooding your server with reports.
+
+### Example 6 — Keep the payment secret on the server
+The note says "move sensitive logic to the backend". Here is the flow: the browser sends only a token it received from the payment provider's JavaScript, and the API adds the secret key.
+```ts
+// Angular: no secret anywhere
+pay(paymentMethodId: string, amount: number) {
+  return this.http.post<{ status: string }>('/api/payments', { paymentMethodId, amount });
+}
+```
+```csharp
+// Program.cs
+builder.Services.AddHttpClient("gateway", c =>
+{
+    c.BaseAddress = new Uri("https://api.payments.example.com/");
+    c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+        "Bearer", builder.Configuration["Payments:SecretKey"]);   // from Key Vault or user-secrets
+});
+
+app.MapPost("/api/payments", async (PayRequest req, IHttpClientFactory f, ClaimsPrincipal user) =>
+{
+    if (req.Amount <= 0) return Results.BadRequest("Invalid amount");
+
+    var client = f.CreateClient("gateway");
+    var res = await client.PostAsJsonAsync("v1/charges", new
+    {
+        amount = (long)(req.Amount * 100),
+        method = req.PaymentMethodId,
+        customer = user.FindFirstValue(ClaimTypes.NameIdentifier)
+    });
+    return res.IsSuccessStatusCode ? Results.Ok(new { status = "paid" }) : Results.StatusCode(502);
+}).RequireAuthorization();
+
+public record PayRequest(string PaymentMethodId, decimal Amount);
+```
+**Why it matters:** the Angular bundle can be read by anyone, so only public keys belong there. The amount is also validated on the server, never trusted from the client.
+
+### Practice
+1. Turn the note's `*ngFor ... trackBy: trackById` into the new syntax.
+   **Answer:** `@for (msg of messages; track msg.id) { <li>{{ msg.text }}</li> }`. No function is needed.
+2. Add `shareReplay` to the settings call so that it unsubscribes from the source when nobody is subscribed.
+   **Answer:** `this.http.get<Settings>('/api/settings').pipe(shareReplay({ bufferSize: 1, refCount: true }))`
+3. How do you create a separate API URL for production without a code change in each service (modern CLI)?
+   **Answer:** run `ng generate environments`, put `apiUrl` in `environment.ts` and `environment.development.ts`, and let `fileReplacements` (added to the development configuration) swap the file. Services always import `environment` from the same path.
+<!-- examples:end -->

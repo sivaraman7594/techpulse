@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular set 10
+<!-- part: Components, Templates & Communication -->
+# Angular Interview Set 10 — ViewEncapsulation, ViewChild, Material Dialogs & i18n
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -292,10 +292,10 @@ export class TodoListComponent {
 
 **Command Line:**
 ```bash
-# 1. Extract strings to messages.xlf
+# Angular Interview Set 10 — ViewEncapsulation, ViewChild, Material Dialogs & i18n
 ng extract-i18n --output-path src/locale
 
-# 2. Build for specific language (e.g., Spanish)
+# Angular Interview Set 10 — ViewEncapsulation, ViewChild, Material Dialogs & i18n
 ng build --configuration=es
 ```
 

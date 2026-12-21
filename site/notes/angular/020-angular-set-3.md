@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Set 3
+<!-- part: Modern Angular, State & Architecture -->
+# Angular Interview Set 3 — Signals, Resolvers, Dynamic Components & WebSockets
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -405,3 +405,277 @@ export class ChatComponent implements OnInit, OnDestroy {
 | **FormArray** | Invoice/Order Forms | Handling variable-length lists of inputs. |
 | **OnPush Strategy** | Heavy Data Grids | Stops unnecessary rendering cycles. |
 | **WebSockets** | Chat/Tickers | Real-time bidirectional communication using RxJS. |
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples extend the set with modern versions of each topic: a resolver that redirects on error, a typed `FormArray` with a live total, the classic OnPush mutation bug, dynamic components without `ComponentFactoryResolver`, and a WebSocket that reconnects.
+
+### Example 1 — A resolver that redirects when the data is missing
+The order page should not open at all if the order does not exist. Instead of showing an empty page, the resolver sends the user to a "not found" route.
+```ts
+import { inject } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { RedirectCommand, ResolveFn, Router } from '@angular/router';
+import { catchError, of } from 'rxjs';
+
+export const orderResolver: ResolveFn<Order | RedirectCommand> = (route) => {
+  const orders = inject(OrderService);
+  const router = inject(Router);
+  const id = route.paramMap.get('id')!;
+
+  return orders.getOrderById(id).pipe(
+    catchError((err: HttpErrorResponse) =>
+      of(new RedirectCommand(router.parseUrl(err.status === 404 ? '/not-found' : '/error')))
+    )
+  );
+};
+
+// app.config.ts: withComponentInputBinding() copies resolved data into inputs
+provideRouter(routes, withComponentInputBinding());
+
+// routes
+{ path: 'order/:id', component: OrderDetailComponent, resolve: { order: orderResolver } }
+
+// component: the resolver key "order" becomes an input
+export class OrderDetailComponent {
+  order = input.required<Order>();
+}
+```
+```text
+/order/42   -> API returns 200 -> page renders with order 42
+/order/999  -> API returns 404 -> navigation goes to /not-found, the order page never renders
+```
+**Why it matters:** `RedirectCommand` (Angular 18+) is the clean way to redirect from a resolver; before it, people called `router.navigate` and returned `EMPTY`.
+
+### Example 2 — A typed `FormArray` with a live total
+The invoice form from the note needs a quantity, a price and a running total. Typed forms catch mistakes such as reading `price` as a string.
+```ts
+import { Component, inject } from '@angular/core';
+import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { map, startWith } from 'rxjs';
+import { CurrencyPipe } from '@angular/common';
+
+@Component({
+  selector: 'app-invoice-form',
+  standalone: true,
+  imports: [ReactiveFormsModule, CurrencyPipe],
+  template: `
+    <form [formGroup]="form" (ngSubmit)="submit()">
+      <input formControlName="clientName" placeholder="Client" />
+      <div formArrayName="items">
+        @for (row of items.controls; track row; let i = $index) {
+          <div [formGroupName]="i">
+            <input formControlName="name" placeholder="Item" />
+            <input formControlName="qty" type="number" />
+            <input formControlName="price" type="number" />
+            <button type="button" (click)="items.removeAt(i)">Remove</button>
+          </div>
+        }
+      </div>
+      <button type="button" (click)="add()">Add item</button>
+      <p>Total: {{ total() | currency }}</p>
+      <button type="submit" [disabled]="form.invalid">Save</button>
+    </form>
+  `,
+})
+export class InvoiceFormComponent {
+  private fb = inject(NonNullableFormBuilder);
+
+  form = this.fb.group({
+    clientName: ['', Validators.required],
+    items: this.fb.array([this.newItem()], Validators.minLength(1)),
+  });
+
+  get items() { return this.form.controls.items; }
+
+  total = toSignal(
+    this.items.valueChanges.pipe(
+      startWith(null),
+      map(() => this.items.getRawValue().reduce((sum, i) => sum + i.qty * i.price, 0))
+    ),
+    { initialValue: 0 }
+  );
+
+  newItem() {
+    return this.fb.group({
+      name: ['', Validators.required],
+      qty: [1, [Validators.required, Validators.min(1)]],
+      price: [0, [Validators.required, Validators.min(0.01)]],
+    });
+  }
+
+  add() { this.items.push(this.newItem()); }
+
+  submit() {
+    console.log(this.form.getRawValue());
+  }
+}
+```
+```text
+{ clientName: 'Acme', items: [ { name: 'Keyboard', qty: 2, price: 49 }, { name: 'Mouse', qty: 1, price: 19 } ] }
+Total shown: $117.00
+```
+**Why it matters:** `NonNullableFormBuilder` makes every control type `string` or `number`, not `string | null`, and the total always matches the form because it is derived from `valueChanges`.
+
+### Example 3 — The OnPush mutation bug and its fixes
+The ticker list is OnPush, but adding a stock with `push` shows nothing new. Angular compares the array reference, which did not change.
+```ts
+@Component({
+  selector: 'app-watchlist',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <ul>
+      @for (s of symbols; track s) { <li>{{ s }}</li> }
+    </ul>
+  `,
+})
+export class WatchlistComponent {
+  @Input() symbols: string[] = [];
+}
+
+@Component({
+  selector: 'app-parent',
+  standalone: true,
+  imports: [WatchlistComponent],
+  template: `
+    <app-watchlist [symbols]="symbols" />
+    <button (click)="addBroken()">Add (broken)</button>
+    <button (click)="addFixed()">Add (fixed)</button>
+  `,
+})
+export class ParentComponent {
+  symbols = ['MSFT', 'AAPL'];
+
+  addBroken() { this.symbols.push('NVDA'); }               // same reference: child is not checked
+  addFixed()  { this.symbols = [...this.symbols, 'NVDA']; } // new reference: child re-renders
+}
+```
+```text
+Click "Add (broken)": the array now has NVDA, but the list on screen still shows MSFT, AAPL
+Click "Add (fixed)":  the list shows MSFT, AAPL, NVDA (the new array also brings the earlier push to the screen)
+```
+**Why it matters:** with OnPush, treat data as immutable. A signal input or `signal<string[]>` with `update(s => [...s, x])` avoids the problem entirely.
+
+> [!TIP]
+> If you cannot change who mutates the array, inject `ChangeDetectorRef` in the child and call `markForCheck()`, but fixing the parent is cleaner.
+
+### Example 4 — Dynamic components without `ComponentFactoryResolver`
+`ComponentFactoryResolver` is no longer needed. `ViewContainerRef.createComponent` takes the class directly, and `setInput` works with both `@Input` and signal inputs.
+```ts
+import { Component, ComponentRef, Type, viewChild, ViewContainerRef } from '@angular/core';
+import { NgComponentOutlet } from '@angular/common';
+
+const WIDGETS: Record<string, Type<unknown>> = {
+  chart: ChartWidgetComponent,
+  list: ListWidgetComponent,
+};
+
+@Component({
+  selector: 'app-dashboard',
+  standalone: true,
+  imports: [NgComponentOutlet],
+  template: `
+    <!-- Option A: declarative -->
+    @for (w of config; track w.id) {
+      <ng-container *ngComponentOutlet="widgets[w.type]; inputs: { title: w.title }" />
+    }
+
+    <!-- Option B: imperative, when you need the ComponentRef -->
+    <ng-container #host />
+    <button (click)="addChart()">Add chart</button>
+    <button (click)="removeLast()">Remove</button>
+  `,
+})
+export class DashboardComponent {
+  widgets = WIDGETS;
+  config = [
+    { id: 1, type: 'chart', title: 'Sales' },
+    { id: 2, type: 'list', title: 'Orders' },
+  ];
+
+  private host = viewChild.required('host', { read: ViewContainerRef });
+  private refs: ComponentRef<ChartWidgetComponent>[] = [];
+
+  addChart() {
+    const ref = this.host().createComponent(ChartWidgetComponent);
+    ref.setInput('title', `Chart ${this.refs.length + 1}`);
+    this.refs.push(ref);
+  }
+
+  removeLast() {
+    this.refs.pop()?.destroy();   // removes it from the DOM and runs ngOnDestroy
+  }
+}
+```
+**Why it matters:** the widget map is data, so a database config like `["chart", "list"]` can drive the layout, and `destroy()` prevents leaked components.
+
+### Example 5 — A WebSocket that reconnects and cleans up
+The chat service from the note closes the socket manually. This version reconnects after errors, and the socket closes automatically when the component is destroyed.
+```ts
+import { Injectable } from '@angular/core';
+import { webSocket } from 'rxjs/webSocket';
+import { retry, share, scan } from 'rxjs';
+
+export interface ChatMessage { user: string; text: string; }
+
+@Injectable({ providedIn: 'root' })
+export class ChatSocket {
+  private socket$ = webSocket<ChatMessage>({
+    url: 'wss://chat.example.com/ws',
+    openObserver: { next: () => console.log('connected') },
+  });
+
+  // retry re-subscribes, which opens a new socket; share keeps one connection for all subscribers
+  readonly messages$ = this.socket$.pipe(retry({ delay: 2000 }), share());
+
+  send(msg: ChatMessage) { this.socket$.next(msg); }
+}
+
+@Component({
+  selector: 'app-chat',
+  standalone: true,
+  template: `
+    @for (m of messages(); track $index) { <p><b>{{ m.user }}:</b> {{ m.text }}</p> }
+    <input #box (keyup.enter)="send(box.value); box.value = ''" />
+  `,
+})
+export class ChatComponent {
+  private chat = inject(ChatSocket);
+
+  messages = toSignal(
+    this.chat.messages$.pipe(scan((all, m) => [...all, m], [] as ChatMessage[])),
+    { initialValue: [] as ChatMessage[] }
+  );
+
+  send(text: string) { this.chat.send({ user: 'me', text }); }
+}
+```
+```text
+connected
+(server restarts)  ... 2 seconds later ...
+connected
+```
+**Why it matters:** `toSignal` unsubscribes on destroy, and with `share()` the last unsubscribe closes the socket, so there is no `ngOnDestroy` to forget.
+
+### Practice
+1. In Example 2, show a red message under the client name when it is touched and empty, using the new control flow.
+   **Answer:**
+   ```html
+   @if (form.controls.clientName.touched && form.controls.clientName.hasError('required')) {
+     <small class="error">Client name is required</small>
+   }
+   ```
+2. A signal holds `count = signal(0)`. Write a `computed` called `isEven` and an `effect` that logs only when the count is even.
+   **Answer:**
+   ```ts
+   isEven = computed(() => this.count() % 2 === 0);
+   constructor() {
+     effect(() => { if (this.isEven()) console.log('even', this.count()); });
+   }
+   ```
+3. Why does a resolver not need to unsubscribe from the Observable it returns?
+   **Answer:** The router subscribes to it and manages that subscription itself. Return an Observable that completes, which `HttpClient` calls do.
+<!-- examples:end -->

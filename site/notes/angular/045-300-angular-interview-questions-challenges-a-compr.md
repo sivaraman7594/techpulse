@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# 300+ Angular Interview Questions & Challenges: A Comprehensive Guide (Deepseek)
+<!-- part: Interview Question Banks -->
+# 300+ Angular Interview Questions & Challenges — Comprehensive Guide (Deepseek)
 > From your notes · Deepseek · updated 13 Aug 2026
 
 <!-- visual:start -->
@@ -674,3 +674,294 @@ Wrap high-frequency events (like `requestAnimationFrame` or WebSocket messages) 
 ---
 
 *This comprehensive guide covers 300+ Angular interview questions, from fundamentals to advanced architecture patterns, with real-world examples and challenges.*
+
+<!-- examples:start -->
+## More examples & practice
+
+Six questions from this bank whose answers are given in words or tables only, now with code: `ng-content` versus `ng-template`, the `ExpressionChanged` error, `setValue` versus `patchValue`, the four Subject types, zoneless change detection and a real-time chat service.
+
+### Example 1 — Q10: `ng-content` (slots) versus `ng-template` (a template you render later)
+The table says one projects content and the other defines a template. Here both are used in one small design: a card with slots and a list that lets the parent supply the row template.
+```ts
+// card.component.ts - ng-content with named slots
+@Component({
+  selector: 'app-card',
+  standalone: true,
+  template: `
+    <header><ng-content select="[card-title]" /></header>
+    <section><ng-content /></section>
+    <footer><ng-content select="[card-actions]" /></footer>
+  `,
+})
+export class CardComponent {}
+
+// list.component.ts - ng-template received from the parent and rendered per item
+@Component({
+  selector: 'app-list',
+  standalone: true,
+  imports: [NgTemplateOutlet],
+  template: `
+    <ul>
+      @for (item of items(); track item.id) {
+        <li>
+          <ng-container
+            [ngTemplateOutlet]="rowTpl() ?? defaultRow"
+            [ngTemplateOutletContext]="{ $implicit: item, index: $index }" />
+        </li>
+      }
+    </ul>
+    <ng-template #defaultRow let-item>{{ item.name }}</ng-template>
+  `,
+})
+export class ListComponent {
+  items = input<{ id: number; name: string }[]>([]);
+  rowTpl = contentChild<TemplateRef<unknown>>('row');
+}
+```
+```html
+<app-card>
+  <h3 card-title>Orders</h3>
+  <p>Content goes into the default slot.</p>
+  <button card-actions>Refresh</button>
+</app-card>
+
+<app-list [items]="users">
+  <ng-template #row let-user let-i="index">{{ i + 1 }}. <strong>{{ user.name }}</strong></ng-template>
+</app-list>
+```
+```text
+1. Ann
+2. Raj
+```
+**Why it matters:** `ng-content` is fixed markup supplied by the parent, while `ng-template` with a context lets the child decide how many times to render it and with which data.
+
+### Example 2 — Q12: Reproduce and fix `ExpressionChangedAfterItHasBeenCheckedError`
+The answer lists `setTimeout` first, which hides the cause. Here is the actual cause and cleaner fixes.
+```ts
+// BAD: the parent template already printed {{ total }}, then the child changes it
+@Component({
+  selector: 'app-report',
+  standalone: true,
+  imports: [RowsComponent],
+  template: `
+    <h2>Rows: {{ total }}</h2>
+    <app-rows />
+  `,
+})
+export class ReportComponent implements AfterViewInit {
+  total = 0;
+  rows = viewChild.required(RowsComponent);
+
+  ngAfterViewInit() {
+    this.total = this.rows().count;   // changes a value that was already rendered
+  }
+}
+// Dev console: NG0100: ExpressionChangedAfterItHasBeenCheckedError
+// Expression has changed after it was checked. Previous value: '0'. Current value: '12'.
+```
+```ts
+// FIX 1 (best): derive the value with a signal, no lifecycle hook needed
+export class ReportComponent {
+  rows = viewChild.required(RowsComponent);
+  total = computed(() => this.rows().count());   // RowsComponent.count is a signal
+}
+
+// FIX 2: let the child tell the parent through an output
+// <app-rows (loaded)="total = $event" />   (set in an event, not during change detection)
+
+// FIX 3: if you must keep the field, ask for another pass explicitly
+ngAfterViewInit() {
+  this.total = this.rows().count;
+  this.cdr.detectChanges();
+}
+```
+> [!WARNING]
+> `setTimeout` makes the error go away, but it adds a second change detection pass and a visible flicker. Use it only as a last resort.
+
+**Why it matters:** the error tells you that data flows "upwards" during rendering. Fixing the data flow is better than hiding the symptom.
+
+### Example 3 — Q32: `setValue` versus `patchValue`, with output
+The table says one throws when fields are missing. Seeing the error and the nested case makes it stick.
+```ts
+form = new FormGroup({
+  name: new FormControl('', { nonNullable: true }),
+  email: new FormControl('', { nonNullable: true }),
+  address: new FormGroup({
+    city: new FormControl('', { nonNullable: true }),
+    zip: new FormControl('', { nonNullable: true }),
+  }),
+});
+
+// patchValue: partial, also in nested groups
+form.patchValue({ name: 'Ann', address: { city: 'Pune' } });
+console.log(form.getRawValue());
+
+// setValue: must match the full shape
+try {
+  form.setValue({ name: 'Raj', email: 'raj@x.com' } as any);
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+// Typical use: load an entity into an edit form
+this.userService.get(id).subscribe(u => this.form.patchValue(u));   // extra properties on u are ignored by patchValue
+```
+```text
+{ name: 'Ann', email: '', address: { city: 'Pune', zip: '' } }
+Must supply a value for form control with name: 'address'.
+```
+**Why it matters:** `setValue` is a safety check that your object has exactly the form's shape. `patchValue` is tolerant, so a typo in a field name is silently ignored.
+
+### Example 4 — Q20 and Q22: the four Subject types in one runnable script
+The bank defines them. This output shows exactly what a late subscriber receives.
+```ts
+import { Subject, BehaviorSubject, ReplaySubject, AsyncSubject } from 'rxjs';
+
+const subject = new Subject<number>();
+const behavior = new BehaviorSubject<number>(0);          // needs an initial value
+const replay = new ReplaySubject<number>(2);              // remembers the last 2
+const asyncSub = new AsyncSubject<number>();              // only the last value, on complete
+
+for (const s of [subject, behavior, replay, asyncSub]) {
+  s.next(1); s.next(2); s.next(3);
+}
+
+subject.subscribe(v => console.log('Subject (late):', v));         // nothing yet
+behavior.subscribe(v => console.log('Behavior (late):', v));
+replay.subscribe(v => console.log('Replay (late):', v));
+asyncSub.subscribe(v => console.log('Async (late):', v));
+
+subject.next(4);
+asyncSub.complete();
+```
+```text
+Behavior (late): 3
+Replay (late): 2
+Replay (late): 3
+Subject (late): 4
+Async (late): 3
+```
+| Type | New subscriber receives |
+|---|---|
+| Subject | Only values emitted after subscribing |
+| BehaviorSubject | The current value, then new ones |
+| ReplaySubject(n) | The last n values, then new ones |
+| AsyncSubject | Only the final value, after `complete()` |
+
+**Why it matters:** `BehaviorSubject` is the right base for "current state" (it always has a value), and `ReplaySubject` for "recent history".
+
+### Example 5 — Q53: Switch to zoneless and find the first bug it exposes
+The answer says zoneless relies on signals. Here is the setup and what stops working if your component still mutates plain fields.
+```ts
+// app.config.ts
+import { provideZonelessChangeDetection } from '@angular/core';
+
+export const appConfig: ApplicationConfig = {
+  providers: [provideZonelessChangeDetection(), provideRouter(routes), provideHttpClient()],
+};
+// angular.json -> "polyfills": []   (remove "zone.js" from build and test polyfills)
+```
+```ts
+// Works under Zone.js, breaks when zoneless: setTimeout no longer triggers a refresh
+@Component({ selector: 'app-timer', standalone: true, template: `{{ seconds }}` })
+export class TimerBadComponent {
+  seconds = 0;
+  constructor() { setInterval(() => this.seconds++, 1000); }   // screen stays at 0
+}
+
+// Fix: a signal tells Angular that this component needs a refresh
+@Component({
+  selector: 'app-timer',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `{{ seconds() }}`,
+})
+export class TimerComponent {
+  seconds = signal(0);
+  constructor() {
+    const id = setInterval(() => this.seconds.update(s => s + 1), 1000);
+    inject(DestroyRef).onDestroy(() => clearInterval(id));
+  }
+}
+```
+```text
+Things that still schedule a refresh when zoneless: signal changes, async pipe, markForCheck(),
+template event listeners, ComponentRef.setInput(), router navigation.
+```
+**Why it matters:** OnPush-ready components with signals (the phase 1 and 2 from Q65) migrate to zoneless with almost no changes, while code that mutates plain fields in timers and callbacks does not.
+
+### Example 6 — Q64: Real-time chat service with WebSocket, reconnect, ordered history and delayed offline status
+The answer lists challenges (ordering, presence, leaks). Here is one service that handles each of them.
+```ts
+import { Injectable, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { webSocket } from 'rxjs/webSocket';
+import { filter, groupBy, map, mergeMap, of, retry, scan, switchMap, timer, Observable } from 'rxjs';
+
+type Incoming =
+  | { type: 'message'; id: string; user: string; text: string; sentAt: string }
+  | { type: 'presence'; user: string; online: boolean };
+
+@Injectable({ providedIn: 'root' })
+export class ChatService {
+  private destroyRef = inject(DestroyRef);
+  readonly messages = signal<{ id: string; user: string; text: string; sentAt: string }[]>([]);
+  readonly online = signal<Set<string>>(new Set());
+
+  private socket$ = webSocket<Incoming>('wss://chat.example.com/ws');
+
+  connect() {
+    const events$ = this.socket$.pipe(
+      retry({ delay: () => timer(2000) }),          // reconnect after a drop
+      takeUntilDestroyed(this.destroyRef),         // close the socket when the service dies
+    );
+
+    // 1) messages: accumulate, drop duplicates, keep time order
+    events$.pipe(
+      filter((e): e is Extract<Incoming, { type: 'message' }> => e.type === 'message'),
+      scan((all, m) =>
+        all.some(x => x.id === m.id)
+          ? all
+          : [...all, m].sort((a, b) => a.sentAt.localeCompare(b.sentAt)), [] as any[]),
+    ).subscribe(list => this.messages.set(list));
+
+    // 2) presence: online at once, offline only after 5 s without coming back
+    events$.pipe(
+      filter((e): e is Extract<Incoming, { type: 'presence' }> => e.type === 'presence'),
+      groupBy(e => e.user),
+      mergeMap(group => group.pipe(
+        switchMap(e => (e.online ? of(e) : timer(5000).pipe(map(() => e)))),
+      )),
+    ).subscribe(e => this.online.update(set => {
+      const next = new Set(set);
+      e.online ? next.add(e.user) : next.delete(e.user);
+      return next;
+    }));
+  }
+
+  send(text: string) { this.socket$.next({ type: 'message', text } as any); }
+}
+```
+```text
+Ann goes offline at 10:00:00 and is back at 10:00:03 -> never shown as offline
+Ann goes offline at 10:00:00 and stays away         -> shown as offline at 10:00:05
+```
+> [!TIP]
+> Each subscription above opens its own socket in this simplified code. Add `share()` to `events$` (`events$ = ... .pipe(share())`) so both pipelines use one connection.
+
+**Why it matters:** `switchMap` inside `groupBy` cancels the pending "offline" timer for that user only, which is the usual flicker fix. The history list is the place to use virtual scrolling.
+
+### Practice
+1. Write the `@Input()` of `OrderItemComponent` from Q8 with signal inputs and an `output()`.
+   **Answer:**
+   ```ts
+   order = input.required<Order>();
+   isEditable = input(true);
+   deleteOrder = output<number>();
+   onDelete() { this.deleteOrder.emit(this.order().id); }
+   ```
+2. A `BehaviorSubject<number>` has the value 5. A component subscribes late and the subject then gets `next(6)`. What does the component print?
+   **Answer:** `5` immediately, then `6`.
+3. Use `effect` correctly to save the order filter to `localStorage` whenever it changes.
+   **Answer:** `constructor() { effect(() => localStorage.setItem('filter', this.filter())); }`. Do not set another signal inside this effect to derive a value; use `computed` for that.
+<!-- examples:end -->

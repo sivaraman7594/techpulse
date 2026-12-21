@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Set 21
+<!-- part: HTTP, API Integration, Interceptors & Security -->
+# Angular Interview Set 21 — Date Parsing, Response Envelopes, SSE & TTL Caching
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -290,3 +290,246 @@ export class CountryService {
   }
 }
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples turn the note's ideas into modern, typed code: a functional date interceptor, a typed envelope, correct handling of 204 responses, an SSE stream that reconnects, request cancellation on destroy, and a reusable TTL cache.
+
+### Example 1 — Functional date-parsing interceptor
+The note mutates the response body in a class-based interceptor. This version is functional, builds new objects and only touches JSON bodies.
+```ts
+import { HttpInterceptorFn, HttpResponse } from '@angular/common/http';
+import { map } from 'rxjs';
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+function reviveDates(value: unknown): unknown {
+  if (typeof value === 'string' && ISO_DATE.test(value)) return new Date(value);
+  if (Array.isArray(value)) return value.map(reviveDates);
+  if (value && typeof value === 'object' && !(value instanceof Date) && !(value instanceof Blob)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, reviveDates(v)])
+    );
+  }
+  return value;
+}
+
+export const dateInterceptor: HttpInterceptorFn = (req, next) =>
+  next(req).pipe(
+    map(event =>
+      event instanceof HttpResponse && event.body
+        ? event.clone({ body: reviveDates(event.body) })
+        : event
+    ),
+  );
+
+// app.config.ts
+provideHttpClient(withInterceptors([dateInterceptor]))
+```
+```text
+Response body:  { "id": 5, "createdAt": "2023-10-25T10:00:00Z" }
+In component:   order.createdAt instanceof Date  ->  true
+Template:       {{ order.createdAt | date:'dd MMM yyyy' }}  ->  25 Oct 2023
+```
+**Why it matters:** the `date` pipe and date comparisons work without conversions in every component. The regex is strict, so normal text is never converted by mistake.
+
+### Example 2 — Typed envelope with a small `unwrap` operator
+Unwrapping every response in an interceptor also affects calls that have no envelope (for example `/config.json`). A typed operator is explicit and safe.
+```ts
+// api-response.ts
+export interface ApiResponse<T> {
+  statusCode: number;
+  message: string;
+  data: T;
+}
+
+export const unwrap = <T>() => (source$: Observable<ApiResponse<T>>) =>
+  source$.pipe(
+    map(res => {
+      if (res.statusCode >= 400) throw new Error(res.message);
+      return res.data;
+    }),
+  );
+
+// user.service.ts
+getUser(id: number): Observable<User> {
+  return this.http.get<ApiResponse<User>>(`/api/users/${id}`).pipe(unwrap<User>());
+}
+```
+```json
+{ "statusCode": 200, "message": "Success", "data": { "id": 1, "name": "Ann" } }
+```
+```text
+getUser(1) emits { id: 1, name: 'Ann' }
+```
+**Why it matters:** the return type is `Observable<User>`, so components never see the envelope, and business errors inside a 200 response become normal RxJS errors.
+
+### Example 3 — Delete with `204 No Content` the right way
+The note forces `responseType: 'text'` with a type hack. In current Angular a `204` with the default JSON type already gives `null`, so you only need to type it as `void` and, if needed, read the status.
+```ts
+@Injectable({ providedIn: 'root' })
+export class UserApi {
+  private http = inject(HttpClient);
+
+  // Simple: body is null on 204
+  delete(id: number): Observable<void> {
+    return this.http.delete<void>(`/api/users/${id}`);
+  }
+
+  // When the status matters (204 deleted, 404 not found is an error)
+  deleteWithStatus(id: number): Observable<boolean> {
+    return this.http.delete(`/api/users/${id}`, { observe: 'response' }).pipe(
+      map(res => res.status === 204),
+    );
+  }
+}
+```
+```csharp
+// ASP.NET Core minimal API that returns 204
+app.MapDelete("/api/users/{id:int}", async (int id, AppDb db) =>
+{
+    var user = await db.Users.FindAsync(id);
+    if (user is null) return Results.NotFound();
+    db.Users.Remove(user);
+    await db.SaveChangesAsync();
+    return Results.NoContent();   // 204, empty body
+});
+```
+> [!TIP]
+> Use `responseType: 'text'` only when the server really sends a non-JSON body, for example a plain `OK`. An empty body that is not sent with 204 can also fail JSON parsing.
+
+**Why it matters:** no type hack is needed, and `observe: 'response'` gives access to status and headers when you need them.
+
+### Example 4 — SSE stream with typed events, `NgZone` and automatic reconnect
+The note's `EventSource` wrapper stops on the first error. `EventSource` itself reconnects, but errors that your observable forwards end the stream. This version keeps it alive.
+```ts
+import { Injectable, NgZone, inject } from '@angular/core';
+import { Observable, retry, timer } from 'rxjs';
+
+export interface Notice { id: number; text: string; }
+
+@Injectable({ providedIn: 'root' })
+export class NoticeStream {
+  private zone = inject(NgZone);
+
+  stream$(): Observable<Notice> {
+    return new Observable<Notice>(observer => {
+      const source = new EventSource('/api/notifications/stream');
+
+      source.onmessage = e =>
+        this.zone.run(() => observer.next(JSON.parse(e.data) as Notice));
+
+      source.onerror = () => {
+        source.close();
+        this.zone.run(() => observer.error(new Error('SSE connection lost')));
+      };
+
+      return () => source.close(); // runs on unsubscribe
+    }).pipe(
+      // new connection after 3 seconds, forever
+      retry({ delay: () => timer(3000) }),
+    );
+  }
+}
+```
+```text
+data: {"id":1,"text":"Order shipped"}
+
+data: {"id":2,"text":"New message"}
+```
+**Why it matters:** `EventSource` events run outside the Angular zone in some setups, so `zone.run` makes sure the screen updates. `unsubscribe` closes the connection, so leaving the page stops the stream.
+
+### Example 5 — Cancel work on destroy with `takeUntilDestroyed` (and abort the HTTP call)
+The note keeps a global `Subject` fed by router events. For one component, tie the request to the component's life instead.
+```ts
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+
+@Component({
+  selector: 'app-report',
+  standalone: true,
+  template: `
+    <button (click)="generate()" [disabled]="busy()">Generate report</button>
+    @if (busy()) { <p>Working...</p> }
+  `,
+})
+export class ReportComponent {
+  private http = inject(HttpClient);
+  private destroyRef = inject(DestroyRef);
+  busy = signal(false);
+
+  generate() {
+    this.busy.set(true);
+    this.http.get<Report>('/api/heavy-report').pipe(
+      takeUntilDestroyed(this.destroyRef),   // needed outside the constructor
+    ).subscribe({
+      next: r => { this.busy.set(false); console.log(r); },
+      error: () => this.busy.set(false),
+    });
+  }
+}
+```
+```text
+User clicks Home after 5 s -> component destroyed -> subscription ends
+-> the browser aborts the XHR/fetch (the network tab shows "canceled")
+```
+> [!IMPORTANT]
+> `takeUntilDestroyed()` without an argument works only in an injection context (constructor or field initialiser). Inside a method you must pass a `DestroyRef`.
+
+**Why it matters:** unsubscribing from an `HttpClient` observable aborts the real request, so the old report cannot update a destroyed view.
+
+### Example 6 — Generic TTL cache helper (memory first, `sessionStorage` second)
+The note's cache is tied to one service and one key. A tiny helper can be reused by many services, and version the key so old data is not read after a release.
+```ts
+interface Entry<T> { data: T; expiry: number; }
+
+@Injectable({ providedIn: 'root' })
+export class TtlCache {
+  private memory = new Map<string, Entry<unknown>>();
+  private static readonly VERSION = 'v2';
+
+  get<T>(key: string): T | null {
+    const k = `${TtlCache.VERSION}:${key}`;
+    let entry = this.memory.get(k) as Entry<T> | undefined;
+    if (!entry) {
+      const raw = sessionStorage.getItem(k);
+      entry = raw ? (JSON.parse(raw) as Entry<T>) : undefined;
+    }
+    if (!entry || Date.now() > entry.expiry) {
+      this.memory.delete(k);
+      sessionStorage.removeItem(k);
+      return null;
+    }
+    this.memory.set(k, entry);
+    return entry.data;
+  }
+
+  set<T>(key: string, data: T, ttlMs: number) {
+    const k = `${TtlCache.VERSION}:${key}`;
+    const entry: Entry<T> = { data, expiry: Date.now() + ttlMs };
+    this.memory.set(k, entry);
+    sessionStorage.setItem(k, JSON.stringify(entry));
+  }
+}
+
+// usage
+getCountries(): Observable<Country[]> {
+  const hit = this.cache.get<Country[]>('countries');
+  return hit
+    ? of(hit)
+    : this.http.get<Country[]>('/api/countries').pipe(
+        tap(list => this.cache.set('countries', list, 60 * 60 * 1000)),
+      );
+}
+```
+**Why it matters:** repeated calls in the same page load hit memory, a page refresh hits `sessionStorage`, and an expired or old-version entry is refetched.
+
+### Practice
+1. Why does the date interceptor in Example 1 skip `Blob` bodies?
+   **Answer:** a `Blob` is an object, so a recursive walk would copy it as a plain object and break the download. The check returns it unchanged.
+2. Write the one line that turns `Observable<ApiResponse<Order[]>>` into `Observable<Order[]>` without the `unwrap` operator.
+   **Answer:** `.pipe(map(r => r.data))`
+3. When would you choose WebSockets over SSE?
+   **Answer:** when the client must also send frequent messages on the same connection (chat, games, collaborative editing). For one-way push such as notifications, SSE is simpler and works over normal HTTP.
+<!-- examples:end -->

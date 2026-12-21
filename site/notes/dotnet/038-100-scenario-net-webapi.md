@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# 100 scenario .net webapi
+<!-- part: Real-Time Scenarios & Challenges -->
+# ASP.NET Core Web API Scenarios — 100 Questions on Middleware, DI, Caching & Security
 > From your notes · WebApi · updated 17 Mar 2026
 
 <!-- visual:start -->
@@ -929,3 +929,251 @@ builder.Services.AddSwaggerGen(c =>
 
 **100. Scenario: API Contract Testing (Pact).**
 **Answer:** Use `PactNet` to verify that the API adheres to the contract expected by the consumer, preventing breaking changes.
+
+<!-- examples:start -->
+## More examples & practice
+
+The scenarios above are mostly short snippets. These examples show complete, working versions of a few of them: global error handling with `IExceptionHandler`, endpoint-filter validation, keyset paging, testable time, and integration tests with a fake login.
+
+### Example 1 — Global exception handling with IExceptionHandler (Q2, Q76)
+Q2 uses a plain error endpoint. In .NET 8 you can write a typed handler that maps exception types to status codes and returns a proper `ProblemDetails` body, without leaking internals.
+```csharp
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger) : IExceptionHandler
+{
+    public async ValueTask<bool> TryHandleAsync(
+        HttpContext httpContext, Exception exception, CancellationToken ct)
+    {
+        logger.LogError(exception, "Unhandled exception for {Path}", httpContext.Request.Path);
+
+        var (status, title) = exception switch
+        {
+            KeyNotFoundException => (StatusCodes.Status404NotFound, "Resource not found"),
+            ArgumentException    => (StatusCodes.Status400BadRequest, "Invalid request"),
+            _                    => (StatusCodes.Status500InternalServerError, "Server error")
+        };
+
+        httpContext.Response.StatusCode = status;
+        await httpContext.Response.WriteAsJsonAsync(new ProblemDetails
+        {
+            Status = status,
+            Title = title,                       // safe, generic text
+            Instance = httpContext.Request.Path
+        }, ct);
+
+        return true; // handled, stop other handlers
+    }
+}
+
+// Program.cs
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddProblemDetails();
+var app = builder.Build();
+app.UseExceptionHandler();   // no path needed when handlers are registered
+app.MapGet("/orders/{id:int}", (int id) =>
+    id == 0 ? throw new KeyNotFoundException() : Results.Ok(new { id }));
+```
+Calling `GET /orders/0` returns:
+```json
+{
+  "title": "Resource not found",
+  "status": 404,
+  "instance": "/orders/0"
+}
+```
+**Why it matters:** the exception message and stack trace stay in the logs. The client only sees a stable, generic body.
+
+### Example 2 — Validating a minimal API body with an endpoint filter (Q54)
+Minimal APIs do not validate data annotations by themselves. Q54 mentions `ValidationFilter<T>` but does not show it. Here is a full version.
+```csharp
+using System.ComponentModel.DataAnnotations;
+
+public record CreateUser(
+    [property: Required, StringLength(50)] string Name,
+    [property: Required, EmailAddress] string Email);
+
+public class ValidationFilter<T> : IEndpointFilter where T : class
+{
+    public async ValueTask<object?> InvokeAsync(
+        EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var model = context.Arguments.OfType<T>().FirstOrDefault();
+        if (model is null)
+            return Results.BadRequest("Request body is missing.");
+
+        var results = new List<ValidationResult>();
+        if (!Validator.TryValidateObject(model, new ValidationContext(model), results, validateAllProperties: true))
+        {
+            var errors = results
+                .GroupBy(r => r.MemberNames.FirstOrDefault() ?? string.Empty)
+                .ToDictionary(g => g.Key, g => g.Select(r => r.ErrorMessage ?? "Invalid value").ToArray());
+            return Results.ValidationProblem(errors);   // 400 with ProblemDetails
+        }
+
+        return await next(context);
+    }
+}
+
+// Program.cs
+app.MapPost("/users", (CreateUser user) => Results.Created($"/users/1", user))
+   .AddEndpointFilter<ValidationFilter<CreateUser>>();
+```
+Sending `{ "name": "", "email": "not-an-email" }` returns `400`:
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+  "title": "One or more validation errors occurred.",
+  "status": 400,
+  "errors": {
+    "Name": ["The Name field is required."],
+    "Email": ["The Email field is not a valid e-mail address."]
+  }
+}
+```
+**Why it matters:** the filter is generic, so one class protects every POST/PUT endpoint, and the error shape matches what `[ApiController]` returns.
+
+### Example 3 — Keyset paging with EF Core (Q39)
+Offset paging (`Skip(10000).Take(20)`) makes SQL Server read and discard 10,000 rows. Keyset paging seeks straight to the next row using the primary key index.
+```csharp
+public record OrderDto(int OrderId, int CustomerId, DateTime OrderDate, decimal Amount);
+public record Page<T>(IReadOnlyList<T> Items, int? NextCursor);
+
+app.MapGet("/orders", async (AppDbContext db, CancellationToken ct, int? after = null, int size = 20) =>
+{
+    size = Math.Clamp(size, 1, 100);
+
+    IQueryable<Order> query = db.Orders.AsNoTracking();
+    if (after is int lastId)
+        query = query.Where(o => o.OrderId > lastId);      // seek, no skipping
+
+    var rows = await query
+        .OrderBy(o => o.OrderId)
+        .Take(size + 1)                                    // one extra row tells us if there is a next page
+        .Select(o => new OrderDto(o.OrderId, o.CustomerId, o.OrderDate, o.Amount))
+        .ToListAsync(ct);
+
+    var hasMore = rows.Count > size;
+    var items = hasMore ? rows.Take(size).ToList() : rows;
+    return new Page<OrderDto>(items, hasMore ? items[^1].OrderId : null);
+});
+```
+`GET /orders?after=40&size=2` returns:
+```json
+{
+  "items": [
+    { "orderId": 41, "customerId": 7, "orderDate": "2026-03-01T00:00:00", "amount": 120.50 },
+    { "orderId": 42, "customerId": 3, "orderDate": "2026-03-01T00:00:00", "amount": 75.00 }
+  ],
+  "nextCursor": 42
+}
+```
+> [!TIP]
+> If you sort by a non-unique column such as `OrderDate`, add the id as a tie-breaker and use a two-column cursor, or rows will be skipped or repeated.
+
+**Why it matters:** the cost of page 5,000 is the same as page 1.
+
+### Example 4 — Testing time-dependent logic with TimeProvider (Q98)
+Q98 says to inject `TimeProvider` but shows no code. `TimeProvider` is built into .NET 8, and `FakeTimeProvider` comes from the `Microsoft.Extensions.TimeProvider.Testing` package.
+```csharp
+// Production code
+public class TokenService(TimeProvider clock)
+{
+    public bool IsExpired(DateTimeOffset issuedAt, TimeSpan lifetime)
+        => clock.GetUtcNow() >= issuedAt + lifetime;
+}
+
+// Program.cs
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<TokenService>();
+
+// Test (xUnit)
+using Microsoft.Extensions.Time.Testing;
+
+public class TokenServiceTests
+{
+    [Fact]
+    public void Token_expires_after_lifetime()
+    {
+        var start = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var clock = new FakeTimeProvider(start);
+        var sut = new TokenService(clock);
+
+        Assert.False(sut.IsExpired(start, TimeSpan.FromMinutes(30)));
+
+        clock.Advance(TimeSpan.FromMinutes(31));   // "time travel", no Thread.Sleep
+
+        Assert.True(sut.IsExpired(start, TimeSpan.FromMinutes(30)));
+    }
+}
+```
+**Why it matters:** the test runs in milliseconds and never depends on the real clock, so it is never flaky.
+
+### Example 5 — Integration test for a protected endpoint with a fake login (Q91, Q96)
+Instead of generating real JWTs in tests, replace the authentication scheme in the test host with a handler that always signs in a test user.
+```csharp
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Options;
+
+public class TestAuthHandler(
+    IOptionsMonitor<AuthenticationSchemeOptions> options,
+    ILoggerFactory logger,
+    UrlEncoder encoder)
+    : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+{
+    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    {
+        var claims = new[] { new Claim(ClaimTypes.Name, "test-user"), new Claim(ClaimTypes.Role, "Admin") };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));
+        return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, "Test")));
+    }
+}
+
+public class SecureEndpointTests(WebApplicationFactory<Program> factory)
+    : IClassFixture<WebApplicationFactory<Program>>
+{
+    [Fact]
+    public async Task Anonymous_gets_401()
+    {
+        var client = factory.CreateClient();
+        var response = await client.GetAsync("/api/admin/report");
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Logged_in_user_gets_200()
+    {
+        var client = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+            services.AddAuthentication("Test")
+                    .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>("Test", _ => { })))
+            .CreateClient();
+
+        var response = await client.GetAsync("/api/admin/report");
+        response.EnsureSuccessStatusCode();
+    }
+}
+// Needed at the end of Program.cs so the test project can see the entry point:
+// public partial class Program { }
+```
+**Why it matters:** you test the real pipeline, routing and authorization policies, without a token server.
+
+### Practice
+1. Your Singleton `ReportCache` takes a scoped `AppDbContext` in its constructor. How can you make ASP.NET Core fail fast instead of silently capturing it?
+   **Answer:** turn on scope validation (it is on by default only in Development):
+   ```csharp
+   builder.Host.UseDefaultServiceProvider(o =>
+   {
+       o.ValidateScopes = true;    // throws on scoped-in-singleton
+       o.ValidateOnBuild = true;   // checks registrations at startup
+   });
+   ```
+2. The fixed-window limiter from Q6 rejects extra requests with 503 by default. How do you return 429 Too Many Requests?
+   **Answer:** set `options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;` inside `AddRateLimiter(options => ...)`.
+3. Change Example 3 so the page size is limited to 50 at most.
+   **Answer:** `size = Math.Clamp(size, 1, 50);`
+<!-- examples:end -->

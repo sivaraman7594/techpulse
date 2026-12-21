@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Keywords & Purpose
+<!-- part: Fundamentals & Complete Guides -->
+# Angular Keywords & Their Purpose — Modern Concepts Cheat Sheet
 > From your notes · Welcome! · updated 18 Feb 2026
 
 <!-- visual:start -->
@@ -1345,3 +1345,271 @@ Modern Angular (v17+) is a completely different framework from the NgModule-base
 6. Functional Patterns: Guards, interceptors, and resolvers are now functions
 
 The Angular team is committed to backward compatibility, so you can migrate incrementally. Start using these patterns today to build faster, more maintainable applications that will stand the test of time.
+
+<!-- examples:start -->
+## More examples & practice
+
+The glossary lists many keywords with short snippets. These examples put several of them together in small, realistic pieces: signal inputs with two-way binding, signals mixed with RxJS, `@defer` and `@let`, an HTTP context token, DI tokens with factories, and a test for a signal-based component.
+
+### Example 1 — Signal inputs, `transform` and two-way binding with `model()`
+You need a quantity picker. The parent must pass a required `max`, an optional `min` written as a plain HTML attribute, and keep the current value in sync both ways.
+```ts
+import { Component, input, model, numberAttribute } from '@angular/core';
+
+@Component({
+  selector: 'app-qty',
+  standalone: true,
+  template: `
+    <button (click)="dec()" [disabled]="value() <= min()">-</button>
+    <span>{{ value() }}</span>
+    <button (click)="inc()" [disabled]="value() >= max()">+</button>
+  `,
+})
+export class QtyComponent {
+  value = model(1);                                  // writable, supports [(value)]
+  min = input(0, { transform: numberAttribute });    // min="1" (string) becomes 1 (number)
+  max = input.required<number>();                    // compile error if the parent forgets it
+
+  inc() { this.value.update(v => Math.min(v + 1, this.max())); }
+  dec() { this.value.update(v => Math.max(v - 1, this.min())); }
+}
+```
+```ts
+// parent
+import { Component, signal } from '@angular/core';
+
+@Component({
+  selector: 'app-cart-line',
+  standalone: true,
+  imports: [QtyComponent],
+  template: `
+    <app-qty [(value)]="qty" min="1" [max]="5" />
+    <p>Selected: {{ qty() }}</p>
+  `,
+})
+export class CartLineComponent {
+  qty = signal(2);   // the parent signal is updated when the child changes value
+}
+```
+```text
+Click "+" twice  ->  Selected: 4
+Click "+" twice more -> Selected: 5 (the button is disabled at max)
+```
+**Why it matters:** `model()` replaces the `@Input() x` plus `@Output() xChange` pair, and `transform` removes manual string-to-number conversion.
+
+### Example 2 — Signals and RxJS together with `toObservable` and `toSignal`
+A search box holds its text in a signal, but debouncing and cancelling old requests are things RxJS does best. Convert in, do the stream work, and convert back.
+```ts
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { HttpClient } from '@angular/common/http';
+import { debounceTime, distinctUntilChanged, of, switchMap } from 'rxjs';
+
+interface Item { id: number; name: string; }
+
+@Component({
+  selector: 'app-item-search',
+  standalone: true,
+  template: `
+    <input [value]="term()" (input)="term.set($any($event.target).value)" />
+    <p>{{ count() }} result(s)</p>
+  `,
+})
+export class ItemSearchComponent {
+  private http = inject(HttpClient);
+  private analytics = inject(AnalyticsService);
+
+  term = signal('');
+
+  results = toSignal(
+    toObservable(this.term).pipe(
+      debounceTime(300),
+      distinctUntilChanged(),
+      switchMap(t =>
+        t.length < 2
+          ? of([] as Item[])
+          : this.http.get<Item[]>('/api/items', { params: { q: t } })
+      )
+    ),
+    { initialValue: [] as Item[] }
+  );
+
+  count = computed(() => this.results().length);
+
+  constructor() {
+    effect(() => {
+      const n = this.count();                              // only `count` is tracked
+      untracked(() => this.analytics.track('search', { n })); // reads inside untracked() do not re-run the effect
+    });
+  }
+}
+```
+**Why it matters:** `toSignal` unsubscribes when the component is destroyed, and `untracked` keeps an effect from depending on things you only want to read once.
+
+> [!TIP]
+> Use signals for state the template reads, and RxJS for time-based work such as debounce, retry and cancellation.
+
+### Example 3 — `@for` context variables, `@let`, and a viewport `@defer`
+A product page shows a cart summary and a heavy reviews widget that should only load when the user scrolls to it.
+```html
+@let items = cart().items;
+@let total = cart().total;
+
+<h2>Your cart ({{ items.length }})</h2>
+
+<ul>
+  @for (item of items; track item.id; let i = $index, last = $last) {
+    <li [class.last]="last">{{ i + 1 }}. {{ item.name }} - {{ item.price | currency }}</li>
+  } @empty {
+    <li>Your cart is empty</li>
+  }
+</ul>
+
+<p>Total: {{ total | currency }}</p>
+
+@defer (on viewport; prefetch on idle) {
+  <app-reviews [productId]="productId()" />
+} @placeholder (minimum 300ms) {
+  <div class="skeleton">Reviews will appear here</div>
+} @loading (after 100ms; minimum 500ms) {
+  <p>Loading reviews...</p>
+} @error {
+  <p>Could not load reviews.</p>
+}
+```
+```text
+Cart with 2 items:
+Your cart (2)
+1. Keyboard - $49.00
+2. Mouse - $19.00        (the last item gets the "last" class)
+Total: $68.00
+```
+**Why it matters:** `@let` avoids repeating a long expression, and `prefetch on idle` downloads the reviews code in the background so it is ready when the user scrolls.
+
+### Example 4 — A functional interceptor with `HttpContextToken`
+Most requests need the `Authorization` header, but the login call must not have one. A context token lets a single call opt out without checking the URL.
+```ts
+import { HttpContextToken, HttpContext, HttpInterceptorFn, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { inject } from '@angular/core';
+
+export const SKIP_AUTH = new HttpContextToken<boolean>(() => false);
+
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  if (req.context.get(SKIP_AUTH)) {
+    return next(req);
+  }
+  const token = inject(AuthService).token();
+  return next(token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req);
+};
+
+// app.config.ts
+export const appConfig: ApplicationConfig = {
+  providers: [provideHttpClient(withInterceptors([authInterceptor]))],
+};
+
+// login call: no bearer header is added
+this.http.post<LoginResult>('/api/login', creds, {
+  context: new HttpContext().set(SKIP_AUTH, true),
+});
+```
+```text
+GET  /api/orders  -> Authorization: Bearer eyJ...
+POST /api/login   -> (no Authorization header)
+```
+**Why it matters:** the interceptor stays one small function, and each call states its own exception in code.
+
+### Example 5 — DI tokens with a factory, a provider function and `inject()` options
+A feature needs a base URL with a sensible default, a feature-flag object that the app can configure, and an optional logger.
+```ts
+import { InjectionToken, EnvironmentProviders, makeEnvironmentProviders, inject } from '@angular/core';
+
+// 1. Token with a default value, no provider needed
+export const API_URL = new InjectionToken<string>('API_URL', {
+  providedIn: 'root',
+  factory: () => '/api',
+});
+
+// 2. Token configured by a provide function (the pattern used by provideRouter and friends)
+export interface FeatureFlags { darkMode: boolean; betaSearch: boolean; }
+export const FEATURE_FLAGS = new InjectionToken<FeatureFlags>('FEATURE_FLAGS');
+
+export function provideFeatureFlags(flags: FeatureFlags): EnvironmentProviders {
+  return makeEnvironmentProviders([{ provide: FEATURE_FLAGS, useValue: flags }]);
+}
+
+// app.config.ts
+providers: [provideFeatureFlags({ darkMode: true, betaSearch: false })]
+
+// 3. Consuming them
+@Injectable({ providedIn: 'root' })
+export class ProductApi {
+  private base = inject(API_URL);                          // '/api'
+  private flags = inject(FEATURE_FLAGS);
+  private http = inject(HttpClient);
+  private logger = inject(LoggerService, { optional: true }); // null if nobody provided it
+
+  search(q: string) {
+    this.logger?.debug('search', q);
+    const path = this.flags.betaSearch ? 'search-v2' : 'search';
+    return this.http.get(`${this.base}/${path}`, { params: { q } });
+  }
+}
+```
+**Why it matters:** `makeEnvironmentProviders` makes a provider list that can only be used in app or route config, which prevents it being added to a component by mistake.
+
+> [!WARNING]
+> `inject()` only works in an injection context: a field initializer, a constructor, a factory or a functional guard. Calling it inside a normal method such as `search()` throws NG0203, which is why every `inject()` call above is a field.
+
+### Example 6 — Testing a signal-based component
+Signal inputs cannot be assigned like `component.max = 3`. Use `componentRef.setInput`.
+```ts
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { QtyComponent } from './qty.component';
+
+describe('QtyComponent', () => {
+  let fixture: ComponentFixture<QtyComponent>;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({ imports: [QtyComponent] }).compileComponents();
+    fixture = TestBed.createComponent(QtyComponent);
+    fixture.componentRef.setInput('max', 3);   // required input
+    fixture.componentRef.setInput('min', 1);
+    fixture.detectChanges();
+  });
+
+  it('does not go above max', () => {
+    const buttons = fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>;
+    const plus = buttons[1];
+    plus.click(); plus.click(); plus.click();   // 1 -> 2 -> 3 -> stays 3
+    fixture.detectChanges();
+    expect(fixture.componentInstance.value()).toBe(3);
+    expect(plus.disabled).toBeTrue();
+  });
+});
+```
+**Why it matters:** a required input that is never set throws on the first `detectChanges`, so test setup must always provide it.
+
+### Practice
+1. Write a standalone pipe `initials` that turns `'Ada Lovelace'` into `'AL'`, and use it in a template with `@if`.
+   **Answer:**
+   ```ts
+   @Pipe({ name: 'initials', standalone: true })
+   export class InitialsPipe implements PipeTransform {
+     transform(name: string): string {
+       return name.split(' ').filter(Boolean).map(p => p[0].toUpperCase()).join('');
+     }
+   }
+   // template: @if (user(); as u) { <span>{{ u.name | initials }}</span> }
+   ```
+2. Replace `@Input() userId` and `@Output() saved = new EventEmitter<User>()` with the signal-based forms.
+   **Answer:** `userId = input.required<number>();` and `saved = output<User>();`, then call `this.saved.emit(user)`.
+3. Add a `canMatch` guard that blocks the lazy `admin` routes unless `auth.hasRole('admin')` is true, redirecting to `/login`.
+   **Answer:**
+   ```ts
+   export const adminGuard: CanMatchFn = () => {
+     const auth = inject(AuthService);
+     return auth.hasRole('admin') || inject(Router).createUrlTree(['/login']);
+   };
+   // { path: 'admin', canMatch: [adminGuard], loadChildren: () => import('./admin/admin.routes').then(m => m.adminRoutes) }
+   ```
+<!-- examples:end -->

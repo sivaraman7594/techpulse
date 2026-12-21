@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular interview set 1
+<!-- part: HTTP, API Integration, Interceptors & Security -->
+# Angular Interview Set 1 — HTTP Interceptors, Chaining & Global Errors
 > From your notes · Angular · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -350,3 +350,194 @@ export class AuthService {
 
 
 ---------------------------------------------------------
+
+<!-- examples:start -->
+## More examples & practice
+
+The interview answers in this note use class-based interceptors. These examples add the functional style: proof of the execution order, a timing interceptor, a base-URL and correlation-ID interceptor, a global error interceptor with a per-request opt-out via `HttpContext`, and a unit test.
+
+### Example 1 — Prove the execution order with console output
+Q4 says requests run in registration order and responses run in reverse. Two small interceptors make that visible.
+```ts
+import { HttpInterceptorFn, HttpResponse } from '@angular/common/http';
+import { tap } from 'rxjs';
+
+const makeLogger = (name: string): HttpInterceptorFn => (req, next) => {
+  console.log(`${name} request`);
+  return next(req).pipe(
+    tap(event => {
+      if (event instanceof HttpResponse) console.log(`${name} response`);
+    })
+  );
+};
+
+export const loggerA = makeLogger('A');
+export const loggerB = makeLogger('B');
+
+// app.config.ts
+provideHttpClient(withInterceptors([loggerA, loggerB]))
+
+// any call
+http.get('/api/ping').subscribe();
+```
+```text
+A request
+B request
+B response
+A response
+```
+**Why it matters:** put interceptors that must see the final request last (for example auth), and those that should see the final response first (for example logging) at the start.
+
+### Example 2 — Measure how long each request takes
+Q3 mentions a logging interceptor that records the request time. This one logs successes and failures with the elapsed time.
+```ts
+import { HttpErrorResponse, HttpInterceptorFn, HttpResponse } from '@angular/common/http';
+import { tap } from 'rxjs';
+
+export const timingInterceptor: HttpInterceptorFn = (req, next) => {
+  const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
+
+  return next(req).pipe(
+    tap({
+      next: event => {
+        if (event instanceof HttpResponse) {
+          console.log(`${req.method} ${req.urlWithParams} -> ${event.status} in ${elapsed()} ms`);
+        }
+      },
+      error: (err: HttpErrorResponse) =>
+        console.warn(`${req.method} ${req.urlWithParams} failed with ${err.status} in ${elapsed()} ms`)
+    })
+  );
+};
+```
+```text
+GET /api/orders?page=1 -> 200 in 143 ms
+POST /api/orders failed with 500 in 87 ms
+```
+**Why it matters:** `tap` observes the stream without changing it, so the component still receives the original response or error.
+
+### Example 3 — Add base URL and correlation ID in one place
+Services should write `/api/orders`, not the full address, and every call should carry an ID that the backend logs can be searched by. Only `req.clone` can change the request.
+```ts
+// api.interceptor.ts
+import { HttpInterceptorFn } from '@angular/common/http';
+import { environment } from '../environments/environment';   // apiUrl: 'https://api.example.com'
+
+export const apiInterceptor: HttpInterceptorFn = (req, next) => {
+  if (!req.url.startsWith('/api')) {
+    return next(req);                                      // leave third-party URLs alone
+  }
+
+  const apiReq = req.clone({
+    url: `${environment.apiUrl}${req.url}`,
+    setHeaders: { 'X-Correlation-Id': crypto.randomUUID() }
+  });
+  return next(apiReq);
+};
+```
+```text
+Service call   : http.get('/api/orders')
+Sent to server : GET https://api.example.com/api/orders
+Headers        : X-Correlation-Id: 3b1c5f1e-9f1d-4a3e-9d57-0d8c2c1f6a11
+```
+**Why it matters:** switching environments (dev, test, production) changes one value, not every service.
+
+> [!TIP]
+> Q6 sets `Content-Type: application/json` on every request. Do not do that globally, because it breaks `FormData` uploads. Angular already sends JSON for object bodies.
+
+### Example 4 — Global error interceptor that one request can silence
+Q5 shows a global handler. Sometimes a single call, such as a background "is the username free?" check, should not trigger the toast. An `HttpContext` token carries that choice without extra headers, so nothing leaks to the server (unlike the custom header in Q7).
+```ts
+// error.interceptor.ts
+import { inject } from '@angular/core';
+import { Router } from '@angular/router';
+import { HttpContext, HttpContextToken, HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { catchError, throwError } from 'rxjs';
+
+export const SILENT_ERRORS = new HttpContextToken<boolean>(() => false);
+
+export const errorInterceptor: HttpInterceptorFn = (req, next) => {
+  const router = inject(Router);
+  const toast = inject(ToastService);
+  const silent = req.context.get(SILENT_ERRORS);
+
+  return next(req).pipe(
+    catchError((error: HttpErrorResponse) => {
+      if (error.status === 401) {
+        router.navigate(['/login']);
+        toast.showError('Session expired. Please log in again.');
+      } else if (!silent) {
+        switch (error.status) {
+          case 0:   toast.showError('Network problem. Check your connection.'); break;
+          case 403: toast.showError('You do not have access to this.'); break;
+          case 500: toast.showError('Server error. Please try again later.'); break;
+        }
+      }
+      return throwError(() => error);        // the caller can still handle it
+    })
+  );
+};
+
+// a service call that should not show a toast
+isUsernameFree(name: string) {
+  return this.http.get<boolean>(`/api/users/available/${name}`, {
+    context: new HttpContext().set(SILENT_ERRORS, true)
+  });
+}
+```
+```text
+GET /api/orders            -> 500 -> toast "Server error. Please try again later."
+GET /api/users/available/x -> 500 -> no toast, component handles the error
+Any call                   -> 401 -> redirect to /login (always)
+```
+**Why it matters:** context tokens are type-safe and stay inside the app, which is the preferred way to skip or tune an interceptor for one request.
+
+### Example 5 — Unit test an interceptor
+An interceptor is easy to test with the real `HttpClient` and the testing controller. This test checks that the token is added.
+```ts
+import { TestBed } from '@angular/core/testing';
+import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+
+describe('authInterceptor', () => {
+  let http: HttpClient;
+  let httpMock: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: AuthService, useValue: { getToken: () => 'abc123' } },
+        provideHttpClient(withInterceptors([authInterceptor])),
+        provideHttpClientTesting()
+      ]
+    });
+    http = TestBed.inject(HttpClient);
+    httpMock = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => httpMock.verify());
+
+  it('adds the Authorization header', () => {
+    http.get('/api/profile').subscribe();
+
+    const req = httpMock.expectOne('/api/profile');
+    expect(req.request.headers.get('Authorization')).toBe('Bearer abc123');
+    req.flush({});
+  });
+});
+```
+```text
+authInterceptor
+  ok adds the Authorization header
+```
+**Why it matters:** the test runs the real interceptor chain but never touches the network.
+
+### Practice
+1. You register `provideHttpClient(withInterceptors([auth, logging, retry]))`. In which order do the three see the request, and in which order the response?
+   **Answer:** Request: auth, logging, retry. Response: retry, logging, auth.
+2. How do you use old class-based interceptors that are registered with `HTTP_INTERCEPTORS` together with `provideHttpClient`?
+   **Answer:** Add `withInterceptorsFromDi()`: `provideHttpClient(withInterceptorsFromDi())`.
+3. Why can an interceptor not do `req.headers.append('X', '1')` and then pass `req` on?
+   **Answer:** `HttpRequest` is immutable and `HttpHeaders.append` returns a new object. Use `req.clone({ setHeaders: { X: '1' } })` and pass the clone to `next`.
+<!-- examples:end -->

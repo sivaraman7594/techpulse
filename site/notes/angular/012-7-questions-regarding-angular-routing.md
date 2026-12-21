@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# 7 questions regarding Angular Routing.
+<!-- part: Routing, Guards & Lazy Loading -->
+# Angular Routing Interview Questions — 7 Questions with Scenarios
 > From your notes · Angular · updated 26 Mar 2026
 
 <!-- visual:start -->
@@ -180,3 +180,156 @@ const routes: Routes = [
   { path: '**', component: PageNotFoundComponent }
 ];
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+These interview answers get code that the note only describes: the classic NgModule setup, reacting to changing params, login redirects and the wildcard order bug.
+
+### Example 1 — RouterModule.forRoot and forChild (NgModule style)
+Interviewers often ask when to use `forRoot` and when to use `forChild`. In an NgModule app, the root module configures the router once, and each feature module only adds its own routes.
+```ts
+// app-routing.module.ts
+@NgModule({
+  imports: [RouterModule.forRoot(routes)],   // once, in the root: creates the Router service
+  exports: [RouterModule]
+})
+export class AppRoutingModule {}
+
+// products/products-routing.module.ts
+const routes: Routes = [
+  { path: '', component: ProductListComponent },
+  { path: ':id', component: ProductDetailComponent }
+];
+
+@NgModule({
+  imports: [RouterModule.forChild(routes)],  // feature: only registers routes
+  exports: [RouterModule]
+})
+export class ProductsRoutingModule {}
+
+// app-routing: lazy load the feature under /products
+const routes: Routes = [
+  { path: 'products', loadChildren: () => import('./products/products.module').then(m => m.ProductsModule) }
+];
+```
+```text
+/products     -> ProductListComponent
+/products/5   -> ProductDetailComponent
+```
+**Why it matters:** calling `forRoot` again in a feature module creates a second router and breaks navigation. Use `forChild` there.
+
+### Example 2 — Reading route params when the component is reused
+Going from `/product/1` to `/product/2` reuses the same component instance, so `ngOnInit` does not run again. A snapshot would show stale data. Subscribe to `paramMap` instead.
+```ts
+@Component({
+  selector: 'app-product-detail',
+  standalone: true,
+  imports: [AsyncPipe],
+  template: `
+    @if (product$ | async; as product) {
+      <h2>{{ product.name }}</h2>
+      <a [routerLink]="['/product', product.id + 1]">Next product</a>
+    }
+  `
+})
+export class ProductDetailComponent {
+  private route = inject(ActivatedRoute);
+  private products = inject(ProductService);
+
+  product$ = this.route.paramMap.pipe(
+    map(params => Number(params.get('id'))),
+    switchMap(id => this.products.getById(id))   // cancels the old request on change
+  );
+}
+```
+```text
+/product/1 -> shows "Keyboard"
+click Next -> URL /product/2, same component, shows "Mouse"
+```
+**Why it matters:** `snapshot.paramMap` is read once. The `paramMap` observable emits on every change.
+
+> [!TIP]
+> In Angular 16+ you can also enable `withComponentInputBinding()` and declare `@Input() id!: string;` so the param arrives as an input.
+
+### Example 3 — Programmatic navigation after login, with a return URL
+A user opens `/orders/55` while logged out, is sent to the login page, and should land on `/orders/55` after logging in. The guard stores the target and the login component uses it.
+```ts
+// auth.guard.ts
+export const authGuard: CanActivateFn = (route, state) => {
+  const router = inject(Router);
+  return inject(AuthService).isLoggedIn()
+    ? true
+    : router.createUrlTree(['/login'], { queryParams: { returnUrl: state.url } });
+};
+
+// login.component.ts
+export class LoginComponent {
+  private router = inject(Router);
+  private route = inject(ActivatedRoute);
+  private auth = inject(AuthService);
+
+  login(email: string, password: string) {
+    this.auth.login(email, password).subscribe(() => {
+      const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl') ?? '/dashboard';
+      this.router.navigateByUrl(returnUrl);
+    });
+  }
+}
+```
+```text
+Logged out -> /orders/55  => redirected to /login?returnUrl=%2Forders%2F55
+After login                => navigates to /orders/55
+Direct visit to /login     => after login goes to /dashboard
+```
+**Why it matters:** `navigateByUrl` accepts the full URL string, which is what the query parameter contains.
+
+> [!WARNING]
+> Only accept return URLs that start with a single `/`. Otherwise an attacker could pass an external address (open redirect).
+
+### Example 4 — Why the wildcard must be last, and a real 404 page
+With the wildcard first, every URL, even valid ones, shows the 404 page. The fix is the order of entries.
+```ts
+// WRONG: ** matches everything, so /home never loads
+const wrong: Routes = [
+  { path: '**', component: PageNotFoundComponent },
+  { path: 'home', component: HomeComponent }
+];
+
+// RIGHT
+const routes: Routes = [
+  { path: '', redirectTo: 'home', pathMatch: 'full' },
+  { path: 'home', component: HomeComponent },
+  { path: 'products', component: ProductsComponent },
+  { path: '**', component: PageNotFoundComponent }
+];
+
+// page-not-found.component.ts
+@Component({
+  standalone: true,
+  imports: [RouterLink],
+  template: `
+    <h1>404 - Page not found</h1>
+    <p>The page you asked for does not exist.</p>
+    <a routerLink="/home">Back to home</a>
+  `
+})
+export class PageNotFoundComponent {}
+```
+```text
+/dasboard  -> 404 page (typo)
+/home      -> HomeComponent
+```
+**Why it matters:** the router uses the first matching route. Specific routes first, wildcard last.
+
+> [!IMPORTANT]
+> This 404 is a client-side page. The server still returns HTTP 200 for the index file unless you configure it to return 404 for unknown paths.
+
+### Practice
+1. In which module do you call `RouterModule.forRoot()` and `RouterModule.forChild()`?
+   **Answer:** `forRoot` once in the root routing module (`AppRoutingModule`). `forChild` in every feature routing module.
+2. Write code that reads the query parameter `tab` as an Observable.
+   **Answer:** `this.route.queryParamMap.pipe(map(p => p.get('tab')))`
+3. A button should navigate to `/product/101` from code. Write it with `navigate`.
+   **Answer:** `this.router.navigate(['/product', 101]);`
+<!-- examples:end -->

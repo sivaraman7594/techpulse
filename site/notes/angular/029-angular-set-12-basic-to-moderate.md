@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Set 12 - Basic to moderate
+<!-- part: Components, Templates & Communication -->
+# Angular Interview Set 12 — Nested Routing, ng-template, Services & Validators
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->

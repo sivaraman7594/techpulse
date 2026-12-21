@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular set 24
+<!-- part: Interview Question Banks -->
+# Angular Interview Set 24 — Basic, Moderate & Senior Topics by Level
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -224,3 +224,222 @@ export class GlobalService {}
 @Injectable({ providedIn: AdminModule })
 export class AdminScopedService {}
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note lists topics at three levels, many with only a short snippet. These examples show them as complete, modern code: signal two-way binding, new control flow with safe navigation, OnPush with `markForCheck`, a signal-driven structural directive, and provider scopes in standalone Angular.
+
+### Example 1 — Two-way binding with `ngModel` and with a signal `model()`
+The note shows `[(ngModel)]` only. In Angular 17.2+ a child component can expose its own two-way property with `model()`, which is what `[(...)]` really is: an input plus an output named `...Change`.
+```ts
+import { Component, model, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+
+@Component({
+  selector: 'app-rating',
+  standalone: true,
+  template: `
+    @for (star of [1, 2, 3, 4, 5]; track star) {
+      <button [class.on]="star <= value()" (click)="value.set(star)">*</button>
+    }
+  `,
+})
+export class RatingComponent {
+  value = model(0);          // input + valueChange output in one line
+}
+
+@Component({
+  selector: 'app-review',
+  standalone: true,
+  imports: [FormsModule, RatingComponent],
+  template: `
+    <input [(ngModel)]="userName" placeholder="Name" />
+    <app-rating [(value)]="stars" />
+    <p>{{ userName }} gave {{ stars() }} stars</p>
+  `,
+})
+export class ReviewComponent {
+  userName = '';
+  stars = signal(3);         // a signal can be bound with [( )] directly
+}
+```
+```text
+Click the 4th star -> "Ann gave 4 stars"   (parent signal updated by the child)
+```
+**Why it matters:** `[(x)]` is just sugar for `[x]="..." (xChange)="..."`. Knowing that explains how to build your own two-way bindings.
+
+### Example 2 — `@if`, `@for` and `@let` replace `ngIf else`, `ng-container` and `?.` chains
+The note's three Level 2 topics all have a cleaner form in Angular 17/18.
+```ts
+@Component({
+  selector: 'app-user-card',
+  standalone: true,
+  template: `
+    @if (user(); as u) {
+      @let city = u.address?.city ?? 'Unknown city';
+      <h2>Welcome back, {{ u.name }}!</h2>
+      <p>{{ city }}</p>
+    } @else {
+      <p>Please log in...</p>
+    }
+
+    <div class="list">
+      @for (item of items(); track item.id) {
+        @if (item.isActive) {
+          <div class="item">{{ item.name }}</div>
+        }
+      }
+    </div>
+  `,
+})
+export class UserCardComponent {
+  user = input<{ name: string; address?: { city?: string } } | null>(null);
+  items = input<{ id: number; name: string; isActive: boolean }[]>([]);
+}
+```
+```text
+user = null                                  -> "Please log in..."
+user = { name: 'Ann' }                       -> "Welcome back, Ann!" + "Unknown city"
+user = { name: 'Raj', address: {city:'Pune'} } -> "Welcome back, Raj!" + "Pune"
+```
+**Why it matters:** `@if` and `@for` are blocks, not directives, so you can nest them without `ng-container`, and no extra DOM element appears. `@let` avoids repeating long paths.
+
+### Example 3 — OnPush with `markForCheck`, and when `detach` is really useful
+The note jumps to `detach()`. In practice OnPush plus `markForCheck` solves most cases. Use `detach` only when you want full manual control.
+```ts
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
+
+@Component({
+  selector: 'app-ticker',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `<p>Price: {{ price }}</p>`,
+})
+export class TickerComponent implements OnInit, OnDestroy {
+  private cdr = inject(ChangeDetectorRef);
+  price = 0;
+  private timer?: number;
+
+  ngOnInit() {
+    // Plain callback (not a signal, not an event in this template):
+    // OnPush will not re-render by itself.
+    this.timer = window.setInterval(() => {
+      this.price = Math.round(Math.random() * 100);
+      this.cdr.markForCheck();            // mark this component and its parents as dirty
+    }, 1000);
+  }
+  ngOnDestroy() { clearInterval(this.timer); }
+}
+
+@Component({ selector: 'app-heavy', standalone: true, template: `{{ data }}` })
+export class HeavyComponent implements OnInit {
+  private cdr = inject(ChangeDetectorRef);
+  data = 0;
+
+  ngOnInit() {
+    this.cdr.detach();                     // never checked automatically
+    setInterval(() => { this.data++; this.cdr.detectChanges(); }, 1000);
+  }
+}
+```
+| Method | What it does |
+|---|---|
+| `markForCheck()` | Marks the view for the next normal change detection run |
+| `detectChanges()` | Checks this view and its children right now |
+| `detach()` / `reattach()` | Removes or adds the view in the automatic check tree |
+
+> [!TIP]
+> If `price` was a `signal`, you would not need `markForCheck` at all, because reading a signal in the template marks the view automatically.
+
+**Why it matters:** with OnPush the usual bug is "my data changed but the screen did not", and `markForCheck` or a signal is the fix.
+
+### Example 4 — Structural directive `*appRole` with `inject()` and signal input
+The note's version uses constructor injection and an undefined `authService`. Here is a complete, current one.
+```ts
+import { Directive, TemplateRef, ViewContainerRef, effect, inject, input } from '@angular/core';
+
+@Directive({
+  selector: '[appRole]',
+  standalone: true,
+})
+export class RoleDirective {
+  private templateRef = inject(TemplateRef<unknown>);
+  private vcr = inject(ViewContainerRef);
+  private auth = inject(AuthService);
+
+  appRole = input.required<string>();
+
+  constructor() {
+    effect(() => {
+      this.vcr.clear();
+      if (this.auth.hasRole(this.appRole())) {
+        this.vcr.createEmbeddedView(this.templateRef);
+      }
+    });
+  }
+}
+```
+```html
+<button *appRole="'admin'">Delete all</button>
+<!-- Angular turns it into: <ng-template [appRole]="'admin'"><button>...</button></ng-template> -->
+```
+```text
+Admin user   -> button rendered
+Normal user  -> nothing rendered (not hidden by CSS, not in the DOM)
+```
+> [!WARNING]
+> Hiding a button is only UI. The server must still check the role on every request.
+
+**Why it matters:** the directive re-checks when the input changes, and the element does not exist in the DOM for users without the role.
+
+### Example 5 — Provider scopes: root, route and component
+The note uses `providedIn: AdminModule`, which is the NgModule way. With standalone code you give a route its own injector with `providers`, and a component its own instance with `providers`.
+```ts
+@Injectable()   // no providedIn: scope is decided by where it is provided
+export class DialogService {
+  readonly id = Math.floor(Math.random() * 1000);
+  opened = 0;
+}
+
+// 1) Route scope: one instance for everything under /admin, created when the route loads
+export const routes: Routes = [
+  {
+    path: 'admin',
+    providers: [DialogService],
+    children: [
+      { path: 'users', component: AdminUsersComponent },
+      { path: 'roles', component: AdminRolesComponent },
+    ],
+  },
+  { path: 'home', component: HomeComponent },
+];
+
+// 2) Component scope: a new instance for every component instance
+@Component({
+  selector: 'app-panel',
+  standalone: true,
+  providers: [DialogService],
+  template: `Panel dialog id: {{ dialogs.id }}`,
+})
+export class PanelComponent {
+  dialogs = inject(DialogService);
+}
+```
+```html
+<app-panel /> <app-panel />
+```
+```text
+Panel dialog id: 417
+Panel dialog id: 902      <- different instances
+```
+**Why it matters:** the same service class can be a singleton, per-feature or per-component, only by choosing where it is provided. Component-scoped services are destroyed with the component.
+
+### Practice
+1. Convert `<div *ngIf="loading; else content">Loading</div><ng-template #content>Done</ng-template>`.
+   **Answer:** `@if (loading) { <div>Loading</div> } @else { Done }`
+2. What does `inject(AuthService, { optional: true })` return when no provider exists, and how do you type it?
+   **Answer:** it returns `null`. The type is `AuthService | null`, so check it before use: `this.auth?.hasRole('admin')`.
+3. Why does an OnPush component not update when you do `this.items.push(x)`?
+   **Answer:** the array reference did not change, so Angular sees no new input. Use `this.items = [...this.items, x]`, or a signal with `items.update(l => [...l, x])`.
+<!-- examples:end -->

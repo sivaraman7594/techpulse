@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# real-time scenarios and code samples for these RxJS and State Management questions
+<!-- part: Real-Time Scenarios -->
+# RxJS & State Management Scenarios with Code — switchMap, Sharing & Errors
 > From your notes · Angular · updated 4 Mar 2026
 
 <!-- visual:start -->

@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# OAuth2 in-depth
+<!-- part: Authentication, Tokens, JWT & OAuth -->
+# OAuth 2.0 In-Depth — Grant Types, OIDC & ASP.NET Core Implementation
 > From your notes · Token · updated 10 Mar 2026
 
 <!-- visual:start -->
@@ -257,3 +257,232 @@ This is the most common confusion point.
     *   Mobile/SPA -> **Auth Code + PKCE**.
     *   Machine/Service -> **Client Credentials**.
 4.  **Tokens:** Access Token (Short life) + Refresh Token (Long life).
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains the OAuth 2.0 flows in words and shows one OAuth handler setup. These examples make the flows concrete: PKCE step by step, client credentials with token caching, a scope check in the API, the refresh token grant, and an OpenID Connect login that keeps the tokens.
+
+### Example 1 — PKCE step by step: verifier, challenge and token request
+The note describes PKCE as "a random string and a hash of it". Here is the actual calculation and the two requests it protects. (Libraries do this for you, but you should know what they send.)
+```csharp
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.WebUtilities;
+
+static string Base64Url(byte[] bytes) =>
+    Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+var verifier  = Base64Url(RandomNumberGenerator.GetBytes(32));                 // kept secret in the app
+var challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))); // sent in the redirect
+var state     = Base64Url(RandomNumberGenerator.GetBytes(16));                 // checked on return (anti-CSRF)
+
+var url = QueryHelpers.AddQueryString("https://auth.example.com/authorize", new Dictionary<string, string?>
+{
+    ["response_type"] = "code",
+    ["client_id"] = "spa-client",
+    ["redirect_uri"] = "https://app.example.com/callback",
+    ["scope"] = "openid profile read:contacts",
+    ["state"] = state,
+    ["code_challenge"] = challenge,
+    ["code_challenge_method"] = "S256"
+});
+Console.WriteLine(url);
+```
+Example values from the PKCE specification (RFC 7636):
+```text
+verifier  = dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
+challenge = E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
+```
+After the user signs in, the app gets `?code=AUTH_CODE_123&state=...`. It first checks that `state` equals the value it stored, then exchanges the code, sending the **verifier** and no client secret:
+```bash
+curl -X POST https://auth.example.com/oauth/token \
+  -d "grant_type=authorization_code" \
+  -d "code=AUTH_CODE_123" \
+  -d "redirect_uri=https://app.example.com/callback" \
+  -d "client_id=spa-client" \
+  -d "code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+```
+```json
+{ "access_token": "eyJhbGciOi...", "token_type": "Bearer", "expires_in": 3600, "refresh_token": "Rt_8f2a..." }
+```
+**Why it matters:** if an attacker steals the authorization code from the redirect URL, the code is useless without the verifier, which never left the app. The server checks `SHA256(verifier) == challenge`.
+
+### Example 2 — Client credentials flow with token caching
+For service-to-service calls the note says "send client id and secret, get a token". A real worker should not request a new token for every call. This provider caches the token until shortly before it expires.
+```csharp
+public record TokenResponse(
+    [property: JsonPropertyName("access_token")] string AccessToken,
+    [property: JsonPropertyName("expires_in")] int ExpiresIn);
+
+public class MachineTokenProvider(IHttpClientFactory factory, IMemoryCache cache, IConfiguration config)
+{
+    public async Task<string> GetTokenAsync(CancellationToken ct = default)
+    {
+        var token = await cache.GetOrCreateAsync("m2m-token", async entry =>
+        {
+            var http = factory.CreateClient("auth");     // BaseAddress = https://auth.example.com/
+            var response = await http.PostAsync("oauth/token", new FormUrlEncodedContent(
+                new Dictionary<string, string>
+                {
+                    ["grant_type"] = "client_credentials",
+                    ["client_id"] = config["OAuth:ClientId"]!,
+                    ["client_secret"] = config["OAuth:ClientSecret"]!,
+                    ["scope"] = "orders.read"
+                }), ct);
+            response.EnsureSuccessStatusCode();
+
+            var body = (await response.Content.ReadFromJsonAsync<TokenResponse>(ct))!;
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(body.ExpiresIn - 60); // renew 1 min early
+            return body.AccessToken;
+        });
+        return token!;
+    }
+}
+
+// Program.cs
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<MachineTokenProvider>();
+builder.Services.AddHttpClient("auth", c => c.BaseAddress = new Uri("https://auth.example.com/"));
+```
+```text
+Call 1 (cache empty)  -> POST /oauth/token ... then GET /orders
+Call 2 .. Call 500    -> GET /orders only (token reused)
+After 59 minutes      -> POST /oauth/token again
+```
+**Why it matters:** token endpoints are rate limited, and each token request adds latency. Reusing the token is both faster and kinder to the authorization server.
+
+### Example 3 — Checking scopes in the resource server
+Scopes "define what access is granted", but the API has to enforce them. A scope arrives as one space-separated claim, so a small authorization handler splits it.
+```csharp
+public class ScopeRequirement(string scope) : IAuthorizationRequirement
+{
+    public string Scope { get; } = scope;
+}
+
+public class ScopeHandler : AuthorizationHandler<ScopeRequirement>
+{
+    protected override Task HandleRequirementAsync(
+        AuthorizationHandlerContext context, ScopeRequirement requirement)
+    {
+        // "scope": "openid profile read:contacts"   (some providers use "scp" instead)
+        var scopes = context.User.FindAll("scope")
+            .SelectMany(c => c.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+        if (scopes.Contains(requirement.Scope))
+            context.Succeed(requirement);
+
+        return Task.CompletedTask;
+    }
+}
+
+// Program.cs
+builder.Services.AddSingleton<IAuthorizationHandler, ScopeHandler>();
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy("contacts:read",  p => p.AddRequirements(new ScopeRequirement("read:contacts")))
+    .AddPolicy("contacts:write", p => p.AddRequirements(new ScopeRequirement("write:contacts")));
+
+app.MapGet("/contacts", () => new[] { "Asha", "Ravi" }).RequireAuthorization("contacts:read");
+app.MapPost("/contacts", (string name) => Results.Created($"/contacts/{name}", name))
+   .RequireAuthorization("contacts:write");
+```
+```text
+Token scope "openid read:contacts"   GET  /contacts -> 200 ["Asha","Ravi"]
+Token scope "openid read:contacts"   POST /contacts -> 403 Forbidden
+Token scope "write:contacts"         POST /contacts -> 201 Created
+```
+**Why it matters:** the authorization server decides what the user consented to, but only the API can refuse the call. A valid token with the wrong scope must give 403, not 200.
+
+### Example 4 — Using a refresh token and handling `invalid_grant`
+The note describes the refresh flow in a few lines. Here is the request and the error you must handle, because a refresh token can be revoked, expired or already used.
+```csharp
+public record OAuthError(
+    [property: JsonPropertyName("error")] string Error,
+    [property: JsonPropertyName("error_description")] string? Description);
+
+public async Task<TokenResponse?> RefreshAsync(HttpClient http, string refreshToken)
+{
+    var response = await http.PostAsync("oauth/token", new FormUrlEncodedContent(
+        new Dictionary<string, string>
+        {
+            ["grant_type"] = "refresh_token",
+            ["refresh_token"] = refreshToken,
+            ["client_id"] = "web-app",
+            ["client_secret"] = _secret
+        }));
+
+    if (response.IsSuccessStatusCode)
+        return await response.Content.ReadFromJsonAsync<TokenResponse>();
+
+    var error = await response.Content.ReadFromJsonAsync<OAuthError>();
+    if (error?.Error == "invalid_grant")
+        return null;                      // revoked or expired: send the user to sign in again
+
+    throw new HttpRequestException($"Token endpoint error: {error?.Error}");
+}
+```
+Responses from the token endpoint:
+```json
+{ "access_token": "eyJhbGciOi...", "expires_in": 3600, "refresh_token": "Rt_new..." }
+```
+```json
+{ "error": "invalid_grant", "error_description": "Refresh token has been revoked" }
+```
+**Why it matters:** if the response contains a new `refresh_token`, store it and discard the old one (rotation). Treating `invalid_grant` as "user must log in again" avoids endless retry loops.
+
+### Example 5 — Login with OpenID Connect and calling an API with the saved token
+The note's quick example configures OIDC but not what happens afterwards. With `SaveTokens` the tokens are stored in the sign-in cookie, so server code can call an API on the user's behalf.
+```csharp
+builder.Services.AddAuthentication(o =>
+{
+    o.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+    o.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
+})
+.AddCookie()
+.AddOpenIdConnect(o =>
+{
+    o.Authority = "https://login.example.com";
+    o.ClientId = "web-app";
+    o.ClientSecret = builder.Configuration["Oidc:ClientSecret"];
+    o.ResponseType = "code";
+    o.UsePkce = true;
+    o.SaveTokens = true;                       // keep id, access and refresh tokens in the cookie
+    o.GetClaimsFromUserInfoEndpoint = true;
+    o.Scope.Add("profile");
+    o.Scope.Add("offline_access");             // ask for a refresh token
+    o.Scope.Add("read:contacts");
+});
+
+app.MapGet("/contacts-page", async (HttpContext ctx, IHttpClientFactory factory) =>
+{
+    var accessToken = await ctx.GetTokenAsync("access_token");
+    var client = factory.CreateClient("contactsApi");
+    client.DefaultRequestHeaders.Authorization = new("Bearer", accessToken);
+    return Results.Content(await client.GetStringAsync("contacts"), "application/json");
+}).RequireAuthorization();
+
+app.MapGet("/whoami", (ClaimsPrincipal user) => user.FindFirstValue("name")).RequireAuthorization();
+
+app.MapGet("/logout", () => Results.SignOut(
+    new AuthenticationProperties { RedirectUri = "/" },
+    [CookieAuthenticationDefaults.AuthenticationScheme, OpenIdConnectDefaults.AuthenticationScheme]));
+```
+```text
+GET /whoami  (not signed in) -> 302 to https://login.example.com/authorize?...&code_challenge=...
+(user signs in, returns to /signin-oidc, cookie is created)
+GET /whoami                  -> 200 "Asha Kumar"
+GET /logout                  -> clears the local cookie and signs out at the provider
+```
+**Why it matters:** the ID token proves who the user is (OIDC), the access token is for calling the API (OAuth), and `SaveTokens` lets the web app use the second one without asking the user again.
+
+> [!WARNING]
+> Mutating `DefaultRequestHeaders` on a client from the factory is fine here only because `CreateClient` returns a new instance each time. For shared typed clients, set headers per request with a `DelegatingHandler`.
+
+### Practice
+1. A SPA user is redirected back with `?code=abc&state=999`, but the app stored `state=123`. What should it do?
+   **Answer:** reject the response and do not exchange the code. A mismatched `state` means the redirect was not started by this app session, which is a CSRF or replay sign.
+2. Why does the Client Credentials example not need PKCE or a refresh token?
+   **Answer:** there is no user and no redirect, so there is no authorization code to protect. The service just asks again with its secret when the token expires.
+3. Your API accepts a valid token that has only `read:contacts` on `POST /contacts`. Which policy or check is missing?
+   **Answer:** a scope requirement for `write:contacts`, as in Example 3, applied with `RequireAuthorization("contacts:write")`.
+<!-- examples:end -->

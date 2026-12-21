@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Complete Angular Guide for .NET Core Developers (Deepseek)
+<!-- part: Fundamentals & Complete Guides -->
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 > From your notes · Deepseek · updated 13 Aug 2026
 
 <!-- visual:start -->
@@ -120,10 +120,10 @@ Angular is a TypeScript-based, open-source web framework maintained by Google. I
 ### 2.2 Installing Angular CLI
 
 ```bash
-# Install Angular CLI globally
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 npm install -g @angular/cli
 
-# Verify installation
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ng version
 ```
 
@@ -132,9 +132,9 @@ ng version
 **Option 1: Visual Studio Built-in Template (Recommended for Teams)**
 
 ```bash
-# Create new project in Visual Studio 2022
-# Search for "Angular and ASP.NET Core" template
-# Select .NET 8 as target framework
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ```
 
 **Key Files Created by the Template**:
@@ -149,14 +149,14 @@ ng version
 **Option 2: Manual Setup (More Control)**
 
 ```bash
-# Step 1: Create Angular application
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ng new MyAngularApp --ssr=false --style=css
 
-# Step 2: Create .NET Core API project
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 dotnet new webapi -n MyApi
 
-# Step 3: Configure proxy.conf.json in Angular project
-# (See below)
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ```
 
 ### 2.4 Setting Up Proxy for Development
@@ -435,13 +435,13 @@ export class WeatherComponent implements OnInit {
 ### 4.4 Creating Components with Angular CLI
 
 ```bash
-# Create a component with all files
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ng generate component components/weather
 
-# Create with specific options
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ng generate component components/weather --standalone --inline-template
 
-# Create with route
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ng generate component components/dashboard --route dashboard
 ```
 
@@ -1107,12 +1107,12 @@ export class UserProfileComponent {
 ### 11.1 Setting Up Angular Material
 
 ```bash
-# Install Angular Material
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ng add @angular/material
 
-# Choose a theme (Select Indigo/Pink)
-# Set up global typography styles (Yes)
-# Include animations (Yes)
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ```
 
 ### 11.2 Using Material Components
@@ -1471,20 +1471,20 @@ export class OptimizedComponent {
 ### 14.1 Building for Production
 
 ```bash
-# Build with AOT compilation
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ng build --configuration production
 
-# Build with optimization
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ng build --configuration production --optimization=true
 
-# Build with bundle budgets
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ng build --configuration production --stats-json
 ```
 
 ### 14.2 Deploying to Azure App Service with .NET API
 
 ```yaml
-# .github/workflows/angular-deploy.yml
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 name: Deploy Angular App to Azure
 
 on:
@@ -1562,14 +1562,14 @@ Alternatively, use the Angular proxy configuration during development.
 **Solution**: Create projects manually instead of using the combined template:
 
 ```bash
-# Step 1: Create .NET API
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 dotnet new webapi -n MyApi
 
-# Step 2: Create Angular app separately
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ng new MyAngularApp
 
-# Step 3: Add project reference
-# In Visual Studio, add reference from API to Angular project
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
+# Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)
 ```
 
 ### 15.3 Cold Starts with SSR
@@ -1729,3 +1729,372 @@ export class ApiService {
 ---
 
 *This guide provides everything you need to build production-ready Angular applications that seamlessly integrate with .NET Core backends.*
+
+<!-- examples:start -->
+## More examples & practice
+
+The guide explains the Angular and ASP.NET Core pieces separately. These examples connect both sides: a Minimal API with a matching typed service and dev proxy, mapping .NET validation errors onto a reactive form, JWT login with guard and interceptor, a signal store with optimistic delete, serving the built Angular app from ASP.NET Core, and `@defer` triggers.
+
+### Example 1 — One endpoint, both sides, and the dev proxy
+An orders list needs a .NET endpoint, a typed Angular service and a proxy so `ng serve` can call the API without CORS problems. The URL is `/api/orders` everywhere, so the proxy does not need `pathRewrite`.
+```csharp
+// Program.cs (.NET 8)
+var builder = WebApplication.CreateBuilder(args);
+var app = builder.Build();
+
+var orders = new List<Order>
+{
+    new(1, "Ann", 120.50m),
+    new(2, "Bob", 75.00m)
+};
+
+var api = app.MapGroup("/api/orders");
+api.MapGet("/", () => orders);
+api.MapGet("/{id:int}", (int id) =>
+    orders.FirstOrDefault(o => o.Id == id) is { } order ? Results.Ok(order) : Results.NotFound());
+
+app.Run();
+
+record Order(int Id, string Customer, decimal Amount);
+```
+`proxy.conf.json` in the Angular project root:
+```json
+{
+  "/api": {
+    "target": "http://localhost:5266",
+    "secure": false,
+    "changeOrigin": true
+  }
+}
+```
+```ts
+// order.service.ts
+export interface Order { id: number; customer: string; amount: number; }   // camelCase, like the JSON
+
+@Injectable({ providedIn: 'root' })
+export class OrderService {
+  private http = inject(HttpClient);
+  getAll()          { return this.http.get<Order[]>('/api/orders'); }
+  getById(id: number) { return this.http.get<Order>(`/api/orders/${id}`); }
+}
+```
+```bash
+ng serve --proxy-config proxy.conf.json
+```
+```text
+Browser:  GET http://localhost:4200/api/orders
+Proxy  :  forwards to http://localhost:5266/api/orders
+Response: [{"id":1,"customer":"Ann","amount":120.50},{"id":2,"customer":"Bob","amount":75.00}]
+```
+**Why it matters:** ASP.NET Core serializes to camelCase by default, so the TypeScript interface uses `customer`, not `Customer`.
+
+> [!WARNING]
+> The proxy sample in the guide uses `pathRewrite: { "^/api": "" }`. That removes `/api` before the request reaches .NET, so it only works if your controllers have no `/api` prefix. Keep the two sides consistent.
+
+### Example 2 — Show server validation errors on the form fields
+Client rules are only for convenience. The API validates again, and the Angular form should show what the API says. The .NET side returns `400` with a `ValidationProblem`, and the client puts each message on the matching control.
+```csharp
+// Program.cs
+api.MapPost("/", (CreateOrder dto) =>
+{
+    var errors = new Dictionary<string, string[]>();
+    if (string.IsNullOrWhiteSpace(dto.Customer))
+        errors["customer"] = ["Customer is required."];
+    if (dto.Amount <= 0)
+        errors["amount"] = ["Amount must be greater than 0."];
+
+    if (errors.Count > 0)
+        return Results.ValidationProblem(errors);
+
+    var order = new Order(orders.Count + 1, dto.Customer, dto.Amount);
+    orders.Add(order);
+    return Results.Created($"/api/orders/{order.Id}", order);
+});
+
+record CreateOrder(string Customer, decimal Amount);
+```
+```ts
+// new-order.component.ts
+@Component({
+  selector: 'app-new-order',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    <form [formGroup]="form" (ngSubmit)="save()">
+      <input formControlName="customer" placeholder="Customer">
+      @if (form.controls.customer.errors?.['server']; as msg) { <small>{{ msg }}</small> }
+
+      <input type="number" formControlName="amount">
+      @if (form.controls.amount.errors?.['server']; as msg) { <small>{{ msg }}</small> }
+
+      <button type="submit">Save</button>
+    </form>
+  `
+})
+export class NewOrderComponent {
+  private http = inject(HttpClient);
+  form = inject(FormBuilder).nonNullable.group({
+    customer: [''],
+    amount: [0]
+  });
+
+  save() {
+    this.http.post<Order>('/api/orders', this.form.getRawValue()).subscribe({
+      next: order => console.log('Created', order.id),
+      error: (err: HttpErrorResponse) => {
+        const errors = err.error?.errors as Record<string, string[]> | undefined;
+        if (err.status !== 400 || !errors) return;
+
+        for (const [field, messages] of Object.entries(errors)) {
+          const key = field.charAt(0).toLowerCase() + field.slice(1);   // "Customer" -> "customer"
+          this.form.get(key)?.setErrors({ server: messages[0] });
+        }
+      }
+    });
+  }
+}
+```
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+  "title": "One or more validation errors occurred.",
+  "status": 400,
+  "errors": {
+    "customer": ["Customer is required."],
+    "amount": ["Amount must be greater than 0."]
+  }
+}
+```
+**Why it matters:** the same rule set is enforced where it counts (the server), and users still see friendly messages next to the right field.
+
+### Example 3 — JWT login: .NET issues the token, Angular sends it
+The guide shows the interceptor and the guard but not the server side. This is a minimal, complete loop. The credentials check is hard-coded for the demo only. Use ASP.NET Core Identity or your user store in a real app.
+```csharp
+// Program.cs
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+
+var builder = WebApplication.CreateBuilder(args);
+var keyBytes = Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!);   // at least 32 characters, from user-secrets or Key Vault
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(o => o.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,   ValidIssuer = "orders-api",
+        ValidateAudience = true, ValidAudience = "orders-spa",
+        ValidateIssuerSigningKey = true,
+        IssuerSigningKey = new SymmetricSecurityKey(keyBytes)
+    });
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy("AdminOnly", p => p.RequireRole("Admin"));
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapPost("/api/auth/login", (LoginRequest req) =>
+{
+    if (req.Email != "admin@example.com" || req.Password != "Demo-Password-1")   // demo only
+        return Results.Unauthorized();
+
+    var token = new JwtSecurityToken(
+        issuer: "orders-api",
+        audience: "orders-spa",
+        claims: [new Claim(ClaimTypes.Name, req.Email), new Claim(ClaimTypes.Role, "Admin")],
+        expires: DateTime.UtcNow.AddMinutes(30),
+        signingCredentials: new SigningCredentials(new SymmetricSecurityKey(keyBytes), SecurityAlgorithms.HmacSha256));
+
+    return Results.Ok(new { token = new JwtSecurityTokenHandler().WriteToken(token) });
+});
+
+app.MapDelete("/api/orders/{id:int}", (int id) => Results.NoContent())
+   .RequireAuthorization("AdminOnly");
+
+app.Run();
+record LoginRequest(string Email, string Password);
+```
+```ts
+// auth.service.ts
+@Injectable({ providedIn: 'root' })
+export class AuthService {
+  private http = inject(HttpClient);
+  private _token = signal<string | null>(sessionStorage.getItem('token'));
+
+  readonly token = this._token.asReadonly();
+  readonly isLoggedIn = computed(() => this._token() !== null);
+
+  login(email: string, password: string) {
+    return this.http.post<{ token: string }>('/api/auth/login', { email, password }).pipe(
+      tap(res => { sessionStorage.setItem('token', res.token); this._token.set(res.token); })
+    );
+  }
+
+  logout() { sessionStorage.removeItem('token'); this._token.set(null); }
+}
+
+// auth.interceptor.ts
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  const token = inject(AuthService).token();
+  return next(token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req);
+};
+
+// auth.guard.ts
+export const authGuard: CanActivateFn = () =>
+  inject(AuthService).isLoggedIn() ? true : inject(Router).createUrlTree(['/login']);
+```
+```text
+POST /api/auth/login (wrong password)       -> 401
+DELETE /api/orders/1 without token          -> 401 Unauthorized
+DELETE /api/orders/1 with a User-role token -> 403 Forbidden
+DELETE /api/orders/1 with an Admin token    -> 204 No Content
+```
+**Why it matters:** 401 means "who are you?" and 403 means "you are not allowed". The Angular guard only hides screens, while `RequireAuthorization` protects the data.
+
+### Example 4 — A signal store with an optimistic delete
+The guide's `AppStateService` uses `toPromise()`, which is deprecated. This store uses `firstValueFrom`, and removes the row immediately and restores it if the API fails.
+```ts
+// order.store.ts
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+
+@Injectable({ providedIn: 'root' })
+export class OrderStore {
+  private http = inject(HttpClient);
+
+  private _orders = signal<Order[]>([]);
+  private _loading = signal(false);
+  private _error = signal<string | null>(null);
+
+  readonly orders = this._orders.asReadonly();
+  readonly loading = this._loading.asReadonly();
+  readonly error = this._error.asReadonly();
+  readonly total = computed(() => this._orders().reduce((sum, o) => sum + o.amount, 0));
+
+  async load() {
+    this._loading.set(true);
+    this._error.set(null);
+    try {
+      this._orders.set(await firstValueFrom(this.http.get<Order[]>('/api/orders')));
+    } catch {
+      this._error.set('Could not load orders.');
+    } finally {
+      this._loading.set(false);
+    }
+  }
+
+  async remove(id: number) {
+    const before = this._orders();
+    this._orders.update(list => list.filter(o => o.id !== id));     // optimistic
+    try {
+      await firstValueFrom(this.http.delete<void>(`/api/orders/${id}`));
+    } catch {
+      this._orders.set(before);                                     // roll back
+      this._error.set('Delete failed. The order was restored.');
+    }
+  }
+}
+
+// order-list.component.ts
+@Component({
+  selector: 'app-order-list',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (store.loading()) { <p>Loading...</p> }
+    @if (store.error(); as msg) { <p class="error">{{ msg }}</p> }
+    <ul>
+      @for (o of store.orders(); track o.id) {
+        <li>{{ o.customer }} - {{ o.amount | currency }}
+          <button (click)="store.remove(o.id)">Delete</button></li>
+      }
+    </ul>
+    <strong>Total: {{ store.total() | currency }}</strong>
+  `,
+  imports: [CurrencyPipe]
+})
+export class OrderListComponent implements OnInit {
+  store = inject(OrderStore);
+  ngOnInit() { this.store.load(); }
+}
+```
+```text
+Loaded:         Ann - $120.50, Bob - $75.00      Total: $195.50
+Delete Ann OK:  Bob - $75.00                     Total: $75.00
+Delete fails:   row returns, message "Delete failed. The order was restored."
+```
+**Why it matters:** `total` is a `computed`, so it always matches the list, with no manual recalculation.
+
+### Example 5 — Host the built Angular app inside ASP.NET Core
+For production you can serve the Angular files from the same .NET app, so there is no CORS and only one deployment. Deep links such as `/orders/5` must return `index.html`, or a browser refresh gives a 404.
+```json
+// angular.json (build options: write the output into the API's wwwroot)
+"outputPath": {
+  "base": "../MyApi/wwwroot",
+  "browser": ""
+}
+```
+```csharp
+// Program.cs
+var app = builder.Build();
+
+app.UseDefaultFiles();     // serves index.html for "/"
+app.UseStaticFiles();      // js, css, assets from wwwroot
+
+app.MapGroup("/api/orders").MapGet("/", () => new[] { "demo" });
+
+app.MapFallback("/api/{**path}", () => Results.NotFound());   // unknown API URLs stay 404
+app.MapFallbackToFile("index.html");                          // everything else -> Angular router
+
+app.Run();
+```
+```bash
+ng build --configuration production
+dotnet publish ../MyApi -c Release
+```
+```text
+GET /                 -> index.html (Angular starts)
+GET /orders/5         -> index.html (Angular router shows order 5, also after F5)
+GET /api/orders       -> JSON from the API
+GET /api/unknown      -> 404, not index.html
+```
+**Why it matters:** the specific `/api/{**path}` fallback wins over the general one, so a mistyped API URL is not answered with HTML.
+
+### Example 6 — `@defer` triggers for heavy parts of a page
+The guide lists `@defer`. This shows the common triggers: load when scrolled into view, prefetch when the browser is idle, or load only after a condition becomes true.
+```html
+<h2>Sales dashboard</h2>
+
+@defer (on viewport; prefetch on idle) {
+  <app-sales-chart [data]="sales()" />
+} @placeholder (minimum 200ms) {
+  <div class="chart-placeholder">Chart will appear here</div>
+} @loading (after 100ms; minimum 500ms) {
+  <div class="spinner">Loading chart...</div>
+} @error {
+  <p>The chart could not be loaded.</p>
+}
+
+<!-- load an admin-only panel only when the flag becomes true -->
+@defer (when isAdmin()) {
+  <app-audit-panel />
+}
+```
+```text
+Page opens            -> placeholder shown, chart code is prefetched when idle
+User scrolls to it    -> chart code already downloaded, renders at once
+Non-admin user        -> audit-panel code is never downloaded
+```
+**Why it matters:** the deferred component must be standalone and must not be used outside the `@defer` block in the same template, otherwise it stays in the main bundle. `on viewport` needs a `@placeholder` so there is an element to watch.
+
+### Practice
+1. The API returns `401` for every call after the token expires. Which Angular piece should react to this globally, and what should it do?
+   **Answer:** An HTTP interceptor with `catchError`. On status 401 it calls `auth.logout()` and navigates to `/login`.
+2. Why does a refresh on `/orders/5` give a 404 when Angular is hosted by ASP.NET Core, and how do you fix it?
+   **Answer:** The server has no file or endpoint for `/orders/5`. Add `app.MapFallbackToFile("index.html");` so the Angular router handles the URL.
+3. Write a `computed` signal named `overdueCount` that counts orders where `isOverdue` is true, from `orders = signal<Order[]>([])`.
+   **Answer:** `overdueCount = computed(() => this.orders().filter(o => o.isOverdue).length);`
+<!-- examples:end -->

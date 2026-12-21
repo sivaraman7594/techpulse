@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular set 25
+<!-- part: Interview Question Banks -->
+# Angular Interview Set 25 — DOM, Routing, Directives & Performance by Level
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->
@@ -229,3 +229,265 @@ export class MapComponent implements AfterViewInit {
   }
 }
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples bring the note's snippets up to current Angular: a full class and style binding sheet, a click-outside directive with `output()`, a functional resolver, dynamic components without the removed factory resolver, a tree that uses `skipSelf`, and an animation loop outside the zone.
+
+### Example 1 — Class and style binding cheat sheet, plus a template reference variable
+The note shows one class and one style binding. These are the other forms you meet in real templates.
+```html
+<!-- one class -->
+<button [class.active]="isSelected">Click Me</button>
+
+<!-- several classes from an object (replaces most uses of ngClass) -->
+<div [class]="{ card: true, selected: isSelected, 'has-error': hasError }">...</div>
+
+<!-- style with a unit -->
+<div [style.width.px]="panelWidth" [style.opacity]="visible ? 1 : 0.3">Panel</div>
+
+<!-- set a CSS variable -->
+<div class="theme-box" [style.--accent]="accentColor">Themed</div>
+
+<!-- template reference variable used with an event -->
+<input #search type="text" placeholder="Search" (keyup.enter)="find(search.value); search.select()" />
+<button (click)="find(search.value)">Go</button>
+```
+```ts
+export class SearchComponent {
+  isSelected = true;
+  hasError = false;
+  panelWidth = 320;
+  visible = true;
+  accentColor = '#3498db';
+
+  find(term: string) { console.log('Searching for', term); }
+}
+```
+```text
+<div class="card selected" style="width: 320px; opacity: 1;">
+Pressing Enter in the input logs: Searching for angular
+```
+**Why it matters:** `[class.x]` and `[style.x.px]` change only that one class or property, so they do not remove other classes and are faster than `ngClass` and `ngStyle`.
+
+### Example 2 — Click-outside directive with `output()`, tested in a dropdown
+The note's directive uses `@Output` and a document listener for all instances. This version uses the `output()` function, `host` metadata and a cleaner check.
+```ts
+import { Directive, ElementRef, inject, output } from '@angular/core';
+
+@Directive({
+  selector: '[appClickOutside]',
+  standalone: true,
+  host: { '(document:click)': 'onDocumentClick($event)' },
+})
+export class ClickOutsideDirective {
+  private host = inject<ElementRef<HTMLElement>>(ElementRef);
+  clickOutside = output<void>();
+
+  onDocumentClick(event: MouseEvent) {
+    if (!this.host.nativeElement.contains(event.target as Node)) {
+      this.clickOutside.emit();
+    }
+  }
+}
+
+@Component({
+  selector: 'app-menu',
+  standalone: true,
+  imports: [ClickOutsideDirective],
+  template: `
+    <div class="menu" (appClickOutside)="open.set(false)">
+      <button (click)="open.update(o => !o); $event.stopPropagation()">Menu</button>
+      @if (open()) {
+        <ul><li>Profile</li><li>Sign out</li></ul>
+      }
+    </div>
+  `,
+})
+export class MenuComponent {
+  open = signal(false);
+}
+```
+```text
+Click "Menu"            -> list appears
+Click inside the list   -> stays open
+Click on the page body  -> list closes
+```
+> [!TIP]
+> `$event.stopPropagation()` on the toggle button stops that same click from reaching the document listener and closing the menu right after opening it.
+
+**Why it matters:** one small reusable directive replaces custom document listeners in every dropdown, and `output()` works in templates exactly like `@Output`.
+
+### Example 3 — Functional resolver with redirect on error and route input binding
+The note uses the class-based `Resolve`, which is deprecated. Use `ResolveFn`, handle a missing user, and receive the result as an input.
+```ts
+// user.resolver.ts
+import { inject } from '@angular/core';
+import { ResolveFn, Router } from '@angular/router';
+import { catchError, of, EMPTY } from 'rxjs';
+
+export const userResolver: ResolveFn<User> = (route) => {
+  const router = inject(Router);
+  const id = Number(route.paramMap.get('id'));
+
+  return inject(UserService).getUser(id).pipe(
+    catchError(() => {
+      router.navigate(['/not-found']);
+      return EMPTY;                       // cancels the navigation
+    }),
+  );
+};
+
+// app.routes.ts
+{ path: 'user/:id', component: UserComponent, resolve: { user: userResolver } }
+
+// app.config.ts
+provideRouter(routes, withComponentInputBinding())
+
+// user.component.ts - resolved data arrives as an input named "user"
+export class UserComponent {
+  user = input.required<User>();
+}
+```
+```text
+/user/5    -> UserComponent renders immediately with data
+/user/999  -> API returns 404 -> redirected to /not-found
+```
+**Why it matters:** the page never flashes an empty state, and the component does not need `ActivatedRoute` at all.
+
+> [!WARNING]
+> Resolvers delay the whole navigation. For slow calls prefer showing the page and a skeleton instead.
+
+### Example 4 — Dynamic widgets without `ComponentFactoryResolver`
+`ComponentFactoryResolver` is no longer needed (and is deprecated). `createComponent` takes the class directly, and `setInput` sets inputs safely.
+```ts
+import { Component, ComponentRef, Type, ViewContainerRef, inject, input, viewChild } from '@angular/core';
+import { NgComponentOutlet } from '@angular/common';
+
+@Component({ selector: 'app-chart', standalone: true, template: `<p>Chart: {{ title() }}</p>` })
+export class ChartComponent { title = input('Chart'); }
+
+@Component({ selector: 'app-table', standalone: true, template: `<p>Table: {{ title() }}</p>` })
+export class TableComponent { title = input('Table'); }
+
+const WIDGETS: Record<string, Type<unknown>> = { chart: ChartComponent, table: TableComponent };
+
+@Component({
+  selector: 'app-dashboard',
+  standalone: true,
+  imports: [NgComponentOutlet],
+  template: `
+    <button (click)="add('chart', 'Sales')">Add chart</button>
+    <button (click)="add('table', 'Orders')">Add table</button>
+    <ng-container #host />
+
+    <!-- Declarative alternative -->
+    <ng-container *ngComponentOutlet="WIDGETS['chart']; inputs: { title: 'Revenue' }" />
+  `,
+})
+export class DashboardComponent {
+  readonly WIDGETS = WIDGETS;
+  host = viewChild.required('host', { read: ViewContainerRef });
+  private refs: ComponentRef<unknown>[] = [];
+
+  add(kind: string, title: string) {
+    const ref = this.host().createComponent(WIDGETS[kind]);
+    ref.setInput('title', title);
+    this.refs.push(ref);
+  }
+
+  removeLast() { this.refs.pop()?.destroy(); }
+}
+```
+```text
+Add chart, Add table ->
+Chart: Sales
+Table: Orders
+```
+**Why it matters:** a registry object lets you create widgets from saved layout data (`{ kind: 'chart', title: 'Sales' }`) without a hard-coded template.
+
+### Example 5 — `skipSelf` and `optional` in a recursive tree
+The note's tab example is hard to run. A tree node is a clear case: each node provides its own service and asks the parent node's instance for its depth.
+```ts
+import { Component, Injectable, inject, input } from '@angular/core';
+
+@Injectable()
+export class NodeContext {
+  // look in the PARENT injector only; null for the root node
+  private parent = inject(NodeContext, { optional: true, skipSelf: true });
+  readonly depth: number = this.parent ? this.parent.depth + 1 : 0;
+}
+
+@Component({
+  selector: 'app-tree-node',
+  standalone: true,
+  providers: [NodeContext],               // every node gets its own instance
+  template: `
+    <div [style.padding-left.px]="ctx.depth * 16">{{ node().name }} (depth {{ ctx.depth }})</div>
+    @for (child of node().children ?? []; track child.name) {
+      <app-tree-node [node]="child" />
+    }
+  `,
+})
+export class TreeNodeComponent {
+  node = input.required<{ name: string; children?: any[] }>();
+  ctx = inject(NodeContext);
+}
+```
+```text
+src (depth 0)
+  app (depth 1)
+    main.ts (depth 2)
+```
+> [!IMPORTANT]
+> Without `skipSelf`, `inject(NodeContext)` would find the instance that the node itself provides, and the code would read its own field while it is being created.
+
+**Why it matters:** `optional` makes the root case safe, and `skipSelf` gives the "parent chain" behaviour without passing inputs down.
+
+### Example 6 — Canvas animation outside the zone
+The note uses `mousemove`. A `requestAnimationFrame` loop is the classic 60 frames per second case.
+```ts
+import { AfterViewInit, Component, ElementRef, NgZone, OnDestroy, inject, signal, viewChild } from '@angular/core';
+
+@Component({
+  selector: 'app-game',
+  standalone: true,
+  template: `<canvas #cv width="400" height="200"></canvas><p>Score: {{ score() }}</p>`,
+})
+export class GameComponent implements AfterViewInit, OnDestroy {
+  private zone = inject(NgZone);
+  canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('cv');
+  score = signal(0);
+  private raf = 0;
+  private x = 0;
+
+  ngAfterViewInit() {
+    const ctx = this.canvas().nativeElement.getContext('2d')!;
+    this.zone.runOutsideAngular(() => {
+      const frame = () => {
+        ctx.clearRect(0, 0, 400, 200);
+        ctx.fillRect((this.x = (this.x + 2) % 400), 90, 20, 20);   // 60 times per second
+        if (this.x === 0) this.zone.run(() => this.score.update(s => s + 1));
+        this.raf = requestAnimationFrame(frame);
+      };
+      frame();
+    });
+  }
+
+  ngOnDestroy() { cancelAnimationFrame(this.raf); }
+}
+```
+```text
+Animation runs at 60 fps, change detection runs once per lap (every 200 frames).
+```
+**Why it matters:** `requestAnimationFrame` is patched by Zone.js, so inside the zone it would trigger change detection 60 times a second.
+
+### Practice
+1. Write the bindings so a `<p>` has class `error` when `hasError` is true and font size 18px.
+   **Answer:** `<p [class.error]="hasError" [style.font-size.px]="18">...</p>`
+2. How do you read the resolved value `user` in a component that does not use input binding?
+   **Answer:** `inject(ActivatedRoute).data` is an observable: `this.route.data.subscribe(d => d['user'])`, or `this.route.snapshot.data['user']`.
+3. Which `inject` options correspond to `@Self`, `@SkipSelf`, `@Optional` and `@Host`?
+   **Answer:** `inject(Token, { self: true, skipSelf: true, optional: true, host: true })`.
+<!-- examples:end -->

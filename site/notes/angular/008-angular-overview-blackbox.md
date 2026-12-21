@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Angular Overview (blackbox)
+<!-- part: Fundamentals & Complete Guides -->
+# Angular Overview — Core Concepts to Advanced Topics, 2024 Edition (blackbox)
 > From your notes · Angular · blackbox · updated 25 Mar 2026
 
 <!-- visual:start -->
@@ -104,10 +104,10 @@ export class CounterComponent implements OnInit, OnDestroy {
 
 ### Setup & Installation
 ```bash
-# Install Angular CLI
+# Angular Overview — Core Concepts to Advanced Topics, 2024 Edition (blackbox)
 npm install -g @angular/cli
 
-# Create new project
+# Angular Overview — Core Concepts to Advanced Topics, 2024 Edition (blackbox)
 ng new my-app
 cd my-app
 ng serve
@@ -1097,3 +1097,283 @@ export class LazyLoadDirective {
 This covers everything you need for production-ready Angular apps! 🚀
 
 **Need deeper dive into any topic?** Let me know! 👇
+
+<!-- examples:start -->
+## More examples & practice
+
+The overview lists many features quickly. These examples give working, modern versions of five areas where the original snippets are incomplete or have problems: lifecycle order, pipes and list filtering, a loading indicator, simple state, and a complete NgRx feature.
+
+### Example 1 — Seeing the lifecycle hook order in the console (Section 12)
+The note lists the order of the hooks. This component logs every hook, so you can watch the order yourself.
+```ts
+import {
+  AfterContentChecked, AfterContentInit, AfterViewChecked, AfterViewInit, Component,
+  DoCheck, Input, OnChanges, OnDestroy, OnInit, SimpleChanges
+} from '@angular/core';
+
+@Component({
+  selector: 'app-lifecycle-demo',
+  standalone: true,
+  template: `<p>{{ label }}</p>`
+})
+export class LifecycleDemoComponent implements OnChanges, OnInit, DoCheck, AfterContentInit,
+  AfterContentChecked, AfterViewInit, AfterViewChecked, OnDestroy {
+  @Input() label = '';
+
+  constructor() { console.log('constructor'); }
+  ngOnChanges(c: SimpleChanges) { console.log('ngOnChanges ->', c['label'].currentValue); }
+  ngOnInit() { console.log('ngOnInit'); }
+  ngDoCheck() { console.log('ngDoCheck'); }
+  ngAfterContentInit() { console.log('ngAfterContentInit'); }
+  ngAfterContentChecked() { console.log('ngAfterContentChecked'); }
+  ngAfterViewInit() { console.log('ngAfterViewInit'); }
+  ngAfterViewChecked() { console.log('ngAfterViewChecked'); }
+  ngOnDestroy() { console.log('ngOnDestroy'); }
+}
+
+@Component({
+  selector: 'app-lifecycle-host',
+  standalone: true,
+  imports: [LifecycleDemoComponent],
+  template: `
+    <button (click)="show = !show">Toggle</button>
+    <button (click)="label = label + '!'">Change label</button>
+    @if (show) { <app-lifecycle-demo [label]="label" /> }
+  `
+})
+export class LifecycleHostComponent {
+  show = true;
+  label = 'Hi';
+}
+```
+When the page first renders:
+```text
+constructor
+ngOnChanges -> Hi
+ngOnInit
+ngDoCheck
+ngAfterContentInit
+ngAfterContentChecked
+ngAfterViewInit
+ngAfterViewChecked
+```
+After "Change label" (the input changed, so `ngOnChanges` runs again, but the `Init` hooks do not):
+```text
+ngOnChanges -> Hi!
+ngDoCheck
+ngAfterContentChecked
+ngAfterViewChecked
+```
+After "Toggle" (the component is removed): `ngOnDestroy`.
+
+**Why it matters:** `ngDoCheck` and the `...Checked` hooks run on every change detection cycle, so never put heavy work in them.
+
+### Example 2 — Pure pipes done right, and filtering with a computed signal (Section 10, Section 5.5)
+The note's `SearchPipe` is impure (runs on every cycle), and its `SortPipe` calls `items.sort()`, which changes the original array in place. Here are safer versions.
+```ts
+// Pure pipe that does NOT change its input: it sorts a copy
+@Pipe({ name: 'sortBy', standalone: true })   // pure by default
+export class SortByPipe implements PipeTransform {
+  transform<T>(items: readonly T[] | null, field: keyof T): T[] {
+    return [...(items ?? [])].sort((a, b) =>
+      String(a[field]).localeCompare(String(b[field]), undefined, { numeric: true }));
+  }
+}
+```
+For search, a `computed` signal replaces the impure pipe. It re-runs only when the list or the term changes.
+```ts
+interface User { id: number; name: string; }
+
+@Component({
+  selector: 'app-user-search',
+  standalone: true,
+  imports: [SortByPipe],
+  template: `
+    <input #search placeholder="Search users..." (input)="term.set(search.value)">
+    <ul>
+      @for (user of filtered() | sortBy:'name'; track user.id) { <li>{{ user.name }}</li> }
+      @empty { <li>No users found</li> }
+    </ul>
+  `
+})
+export class UserSearchComponent {
+  users = signal<User[]>([{ id: 1, name: 'John' }, { id: 2, name: 'Jane' }, { id: 3, name: 'Adam' }]);
+  term = signal('');
+
+  filtered = computed(() => {
+    const t = this.term().toLowerCase();
+    return this.users().filter(u => u.name.toLowerCase().includes(t));
+  });
+}
+```
+With an empty box the list is `Adam, Jane, John`. Typing `ja` shows only `Jane`. Typing `zzz` shows `No users found`.
+
+**Why it matters:** the original array in `users()` is never reordered, so other parts of the app that read it are not affected.
+
+### Example 3 — A loading indicator that works with parallel requests (Section 5.5)
+The note's `LoadingInterceptor` calls `setLoading(false)` when any request finishes. If two requests run together, the spinner disappears when the first one ends. Count the requests instead, using the functional interceptor style.
+```ts
+import { Injectable, computed, signal } from '@angular/core';
+import { HttpInterceptorFn } from '@angular/common/http';
+import { finalize } from 'rxjs';
+
+@Injectable({ providedIn: 'root' })
+export class LoadingService {
+  private pending = signal(0);
+  readonly isLoading = computed(() => this.pending() > 0);
+
+  start() { this.pending.update(n => n + 1); }
+  stop()  { this.pending.update(n => Math.max(0, n - 1)); }
+}
+
+export const loadingInterceptor: HttpInterceptorFn = (req, next) => {
+  const loading = inject(LoadingService);
+  loading.start();
+  return next(req).pipe(finalize(() => loading.stop()));   // runs on success, error and cancel
+};
+
+// app.config.ts
+provideHttpClient(withInterceptors([loadingInterceptor]))
+
+// app.component.ts
+@Component({
+  selector: 'app-root',
+  standalone: true,
+  imports: [RouterOutlet],
+  template: `
+    @if (loading.isLoading()) { <div class="spinner">Loading...</div> }
+    <router-outlet />
+  `
+})
+export class AppComponent {
+  loading = inject(LoadingService);
+}
+```
+Two requests start: the count goes `0 -> 1 -> 2`. The first one finishes: `2 -> 1`, the spinner stays. The second finishes: `1 -> 0`, the spinner disappears.
+
+> [!TIP]
+> If you still have class-based interceptors (`implements HttpInterceptor`, like the `AuthInterceptor` in the note), keep them working with `provideHttpClient(withInterceptorsFromDi())` and register them under the `HTTP_INTERCEPTORS` token.
+
+### Example 4 — A todo store with signals, fixing the duplicate name in the note (Section 2, State Management)
+The note's `TodoService` declares `todos$` twice (the private subject and the public stream share one name), so it does not compile. Here is the same service with signals, plus a template that uses it.
+```ts
+export interface Todo { id: string; title: string; done: boolean; }
+
+@Injectable({ providedIn: 'root' })
+export class TodoStore {
+  private readonly _todos = signal<Todo[]>([]);
+  readonly todos = this._todos.asReadonly();                       // outside code cannot call set()
+  readonly remaining = computed(() => this._todos().filter(t => !t.done).length);
+
+  add(title: string) {
+    this._todos.update(list => [...list, { id: crypto.randomUUID(), title, done: false }]);
+  }
+  update(id: string, changes: Partial<Todo>) {
+    this._todos.update(list => list.map(t => (t.id === id ? { ...t, ...changes } : t)));
+  }
+  remove(id: string) {
+    this._todos.update(list => list.filter(t => t.id !== id));
+  }
+}
+
+@Component({
+  selector: 'app-todos',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <input #title (keyup.enter)="store.add(title.value); title.value = ''" placeholder="New todo">
+    <p>{{ store.remaining() }} left</p>
+    <ul>
+      @for (t of store.todos(); track t.id) {
+        <li>
+          <input type="checkbox" [checked]="t.done" (change)="store.update(t.id, { done: !t.done })">
+          {{ t.title }}
+          <button (click)="store.remove(t.id)">x</button>
+        </li>
+      }
+    </ul>
+  `
+})
+export class TodosComponent {
+  store = inject(TodoStore);
+}
+```
+Add "Buy milk" and "Write notes": the page shows `2 left`. Tick "Buy milk": `1 left`. Because every change creates a new array, `OnPush` updates the view correctly.
+
+If you prefer RxJS, the corrected names are `private readonly _todos$ = new BehaviorSubject<Todo[]>([]);` and `readonly todos$ = this._todos$.asObservable();`.
+
+### Example 5 — A complete NgRx feature that compiles (Section 2, NgRx)
+The note's NgRx snippet mixes `todoActions` and `TodoActions`, and the reducer is missing a closing bracket. This is a full minimal feature with `createFeature` and a functional effect (NgRx 17+).
+```ts
+// todo.actions.ts
+export const TodoActions = createActionGroup({
+  source: 'Todo',
+  events: {
+    'Load Todos': emptyProps(),
+    'Load Todos Success': props<{ todos: Todo[] }>(),
+    'Load Todos Failure': props<{ error: string }>()
+  }
+});
+
+// todo.feature.ts  (reducer + selectors in one place)
+interface TodoState { todos: Todo[]; loading: boolean; error: string | null; }
+const initialState: TodoState = { todos: [], loading: false, error: null };
+
+export const todoFeature = createFeature({
+  name: 'todos',
+  reducer: createReducer(
+    initialState,
+    on(TodoActions.loadTodos, state => ({ ...state, loading: true, error: null })),
+    on(TodoActions.loadTodosSuccess, (state, { todos }) => ({ ...state, todos, loading: false })),
+    on(TodoActions.loadTodosFailure, (state, { error }) => ({ ...state, loading: false, error }))
+  )
+});
+// createFeature gives you todoFeature.selectTodos, selectLoading and selectError for free
+
+// todo.effects.ts
+export const loadTodos = createEffect(
+  (actions$ = inject(Actions), api = inject(TodoApi)) =>
+    actions$.pipe(
+      ofType(TodoActions.loadTodos),
+      exhaustMap(() =>
+        api.getTodos().pipe(
+          map(todos => TodoActions.loadTodosSuccess({ todos })),
+          catchError(err => of(TodoActions.loadTodosFailure({ error: String(err.message ?? err) })))
+        )
+      )
+    ),
+  { functional: true }
+);
+
+// app.config.ts
+providers: [provideStore(), provideState(todoFeature), provideEffects({ loadTodos }), provideHttpClient()]
+
+// component
+@Component({
+  selector: 'app-todo-list',
+  standalone: true,
+  template: `
+    @if (loading()) { <p>Loading...</p> }
+    @for (t of todos(); track t.id) { <li>{{ t.title }}</li> }
+  `
+})
+export class TodoListComponent implements OnInit {
+  private store = inject(Store);
+  todos = this.store.selectSignal(todoFeature.selectTodos);
+  loading = this.store.selectSignal(todoFeature.selectLoading);
+
+  ngOnInit() { this.store.dispatch(TodoActions.loadTodos()); }
+}
+```
+The flow in Redux DevTools is: `[Todo] Load Todos` (loading becomes true), then `[Todo] Load Todos Success` (todos set, loading false), or `Load Todos Failure` if the API fails.
+
+**Why it matters:** the whole state change is described by plain actions, which is what makes time-travel debugging possible.
+
+### Practice
+1. In which hook can you safely use a `@ViewChild` element, and why not in `ngOnInit`?
+   **Answer:** `ngAfterViewInit`. In `ngOnInit` the component's view has not been created yet, so the reference is still `undefined`.
+2. Replace `*ngFor="let item of items; trackBy: trackByFn"` with the new syntax.
+   **Answer:** `@for (item of items; track item.id) { {{ item.name }} }`, and the `trackByFn` method is no longer needed.
+3. Why is a pipe that calls `items.sort(...)` on its input a bug waiting to happen?
+   **Answer:** `Array.prototype.sort` changes the array in place. The input array belongs to the parent, so its order changes without the parent knowing. Always copy first: `[...items].sort(...)`.
+<!-- examples:end -->

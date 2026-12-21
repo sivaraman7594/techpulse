@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# DOTNET SEt 2
+<!-- part: Interview Q&A — Differences Series -->
+# .NET Differences Interview Set 2 — Deep C#, Advanced ASP.NET Core & Design Patterns
 > From your notes · differences · updated 10 Mar 2026
 
 <!-- visual:start -->
@@ -314,3 +314,301 @@ public class LoggingEmailSender : IEmailSender
 **Real-Time Example:**
 *   **REST:** Mobile app needs User Name. API returns: Name, Address, OrderHistory, Logs. (Bandwidth waste).
 *   **GraphQL:** Mobile app sends query `{ user { name } }`. API returns only `{ "name": "Bob" }`. Efficient for mobile networks.
+
+<!-- examples:start -->
+## More examples & practice
+
+The note names patterns and mechanics in words, and some have only a small snippet. These examples run six of them: a decorator chain, an abstract factory, the Dispose/finalizer safety net, 301 vs 302 responses, `ActionResult<T>` outcomes, and the `const` versioning trap.
+
+### Example 1 — Decorator chain: logging and retry around an email sender
+The note shows one decorator. Real code stacks several, and the order matters. Here retry sits inside logging, so logging records the whole operation once.
+```csharp
+public interface IEmailSender { Task SendAsync(string to); }
+
+public sealed class FlakySender : IEmailSender          // fails twice, then works
+{
+    private int _calls;
+    public Task SendAsync(string to)
+    {
+        if (++_calls < 3) throw new InvalidOperationException("transient error");
+        Console.WriteLine($"[sender] sent to {to}");
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class RetryEmailSender(IEmailSender inner, int maxAttempts = 3) : IEmailSender
+{
+    public async Task SendAsync(string to)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { await inner.SendAsync(to); return; }
+            catch (InvalidOperationException e) when (attempt < maxAttempts)
+            {
+                Console.WriteLine($"[retry] attempt {attempt} failed: {e.Message}");
+                await Task.Delay(100 * attempt);
+            }
+        }
+    }
+}
+
+public sealed class LoggingEmailSender(IEmailSender inner) : IEmailSender
+{
+    public async Task SendAsync(string to)
+    {
+        Console.WriteLine($"[log] sending to {to}");
+        await inner.SendAsync(to);
+        Console.WriteLine("[log] done");
+    }
+}
+
+public static class Program
+{
+    public static async Task Main()
+    {
+        // Compose: Logging( Retry( Flaky ) )
+        IEmailSender sender = new LoggingEmailSender(new RetryEmailSender(new FlakySender()));
+        await sender.SendAsync("bob@x.com");
+    }
+}
+```
+```text
+[log] sending to bob@x.com
+[retry] attempt 1 failed: transient error
+[retry] attempt 2 failed: transient error
+[sender] sent to bob@x.com
+[log] done
+```
+In ASP.NET Core you register the same chain with a factory lambda:
+```csharp
+builder.Services.AddScoped<SmtpEmailSender>();
+builder.Services.AddScoped<IEmailSender>(sp =>
+    new LoggingEmailSender(new RetryEmailSender(sp.GetRequiredService<SmtpEmailSender>())));
+```
+**Why it matters:** The caller only knows `IEmailSender`. A decorator adds behaviour with the same interface. A proxy also has the same interface, but its job is to control access (lazy creation, caching, permissions) instead.
+
+### Example 2 — Abstract Factory: products that always match
+The note's furniture example in code. The client asks one factory for a chair and a table, so it can never mix styles.
+```csharp
+public interface IChair { string Describe(); }
+public interface ITable { string Describe(); }
+
+public interface IFurnitureFactory
+{
+    IChair CreateChair();
+    ITable CreateTable();
+}
+
+public sealed class ModernChair : IChair { public string Describe() => "Modern chair: steel and glass"; }
+public sealed class ModernTable : ITable { public string Describe() => "Modern table: steel and glass"; }
+public sealed class VictorianChair : IChair { public string Describe() => "Victorian chair: carved oak"; }
+public sealed class VictorianTable : ITable { public string Describe() => "Victorian table: carved oak"; }
+
+public sealed class ModernFactory : IFurnitureFactory
+{
+    public IChair CreateChair() => new ModernChair();
+    public ITable CreateTable() => new ModernTable();
+}
+
+public sealed class VictorianFactory : IFurnitureFactory
+{
+    public IChair CreateChair() => new VictorianChair();
+    public ITable CreateTable() => new VictorianTable();
+}
+
+// Client code
+public static class Program
+{
+    static void Furnish(IFurnitureFactory factory)
+    {
+        Console.WriteLine(factory.CreateChair().Describe());
+        Console.WriteLine(factory.CreateTable().Describe());
+    }
+
+    public static void Main()
+    {
+        foreach (var style in new[] { "modern", "victorian" })
+        {
+            IFurnitureFactory factory = style switch
+            {
+                "modern" => new ModernFactory(),
+                "victorian" => new VictorianFactory(),
+                _ => throw new ArgumentException($"Unknown style {style}")
+            };
+            Furnish(factory);
+        }
+    }
+}
+```
+```text
+Modern chair: steel and glass
+Modern table: steel and glass
+Victorian chair: carved oak
+Victorian table: carved oak
+```
+**Why it matters:** A plain Factory Method would be one method such as `Create(string kind)` returning a single product type. The Abstract Factory returns a whole family, and adding a new style means adding one factory class and no change to the client.
+
+### Example 3 — Dispose and the finalizer safety net, observed
+The note says the finalizer only runs if you forget Dispose. This program proves it by forcing a GC.
+```csharp
+using System.Runtime.CompilerServices;
+
+public class Resource(string name) : IDisposable
+{
+    private bool _disposed;
+
+    ~Resource()
+    {
+        Console.WriteLine($"Finalizer ran for {name}  (you forgot Dispose)");
+        Dispose(false);
+    }
+
+    public void Dispose()
+    {
+        Dispose(true);
+        GC.SuppressFinalize(this);          // cleanup done, so the GC can skip the finalizer
+    }
+
+    protected virtual void Dispose(bool disposing)
+    {
+        if (_disposed) return;
+        if (disposing) Console.WriteLine($"Disposed {name}");   // managed cleanup only when called explicitly
+        // release unmanaged handles here
+        _disposed = true;
+    }
+}
+
+static class Program
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void UseCorrectly() { using var r = new Resource("tidy"); }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Forget() { var r = new Resource("forgotten"); }
+
+    static void Main()
+    {
+        UseCorrectly();
+        Forget();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        Console.WriteLine("done");
+    }
+}
+```
+```text
+Disposed tidy
+Finalizer ran for forgotten  (you forgot Dispose)
+done
+```
+> [!WARNING]
+> Do not rely on this. In real programs you cannot know when the GC runs, so a forgotten file handle stays locked until some later time. Also, never touch other managed objects inside the finalizer path (`disposing == false`), because they may already be finalized.
+
+### Example 4 — Redirect (302) vs RedirectPermanent (301) on the wire
+The note explains the SEO effect. This shows the exact responses and the 307/308 variants that keep the HTTP method.
+```csharp
+// Minimal API
+app.MapGet("/account",     () => Results.Redirect("/login"));                          // 302
+app.MapGet("/old-product", () => Results.Redirect("/new-product", permanent: true));   // 301
+app.MapPost("/old-order",  () => Results.Redirect("/orders", permanent: true, preserveMethod: true)); // 308
+
+// Controller equivalents
+public class LegacyController : Controller
+{
+    public IActionResult Account()    => Redirect("/login");                         // 302
+    public IActionResult OldProduct() => RedirectPermanent("/new-product");          // 301
+    public IActionResult OldOrder()   => RedirectPermanentPreserveMethod("/orders"); // 308
+    public IActionResult Home()       => RedirectToAction("Index", "Home");          // 302 to an action
+}
+```
+```text
+GET /old-product
+HTTP/1.1 301 Moved Permanently
+Location: /new-product
+
+GET /account
+HTTP/1.1 302 Found
+Location: /login
+```
+| Code | Meaning | Method kept on follow-up |
+|---|---|---|
+| 301 | Moved permanently | Browsers may change POST to GET |
+| 302 | Found (temporary) | Browsers may change POST to GET |
+| 307 | Temporary | Yes |
+| 308 | Permanent | Yes |
+
+**Why it matters:** Browsers cache a 301 aggressively. If you send a 301 by mistake, users keep being redirected even after you fix the server, so use 302 while you are still testing.
+
+### Example 5 — ActionResult<T>: one signature, several outcomes
+The note says `ActionResult<T>` helps Swagger. Here is the full action and the three responses it can produce.
+```csharp
+[ApiController]
+[Route("api/[controller]")]
+public class UsersController(AppDb db) : ControllerBase
+{
+    [HttpGet("{id:int}")]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<UserDto>> GetUser(int id)
+    {
+        if (id <= 0) return BadRequest("Id must be positive");
+
+        var user = await db.Users.AsNoTracking()
+            .Where(u => u.Id == id)
+            .Select(u => new UserDto(u.Id, u.Name))
+            .FirstOrDefaultAsync();
+
+        if (user is null) return NotFound();
+        return user;                       // implicit conversion to 200 OK with a JSON body
+    }
+}
+
+public record UserDto(int Id, string Name);
+```
+```text
+GET /api/users/1   -> 200 OK           {"id":1,"name":"John"}
+GET /api/users/99  -> 404 Not Found
+GET /api/users/0   -> 400 Bad Request  "Id must be positive"
+```
+**Why it matters:** The compiler checks that `user` is a `UserDto`, and OpenAPI shows `UserDto` as the 200 response without any attribute. With `IActionResult` you must add `[ProducesResponseType<UserDto>(200)]` yourself.
+
+### Example 6 — const vs readonly: the stale constant trap
+The note says `const` is compile-time. The practical consequence shows up when a library and an app are built separately.
+```csharp
+// ---- Library v1 ----
+public static class Limits
+{
+    public const int MaxRetries = 3;                 // value is copied into every caller at compile time
+    public static readonly int TimeoutSeconds = 30;  // read from the library at runtime
+}
+
+// ---- App (compiled against v1) ----
+Console.WriteLine($"MaxRetries: {Limits.MaxRetries}");
+Console.WriteLine($"Timeout:    {Limits.TimeoutSeconds}");
+
+// ---- Library v2 changes both values (MaxRetries = 5, TimeoutSeconds = 60) ----
+// You deploy only the new library DLL and do NOT recompile the app.
+```
+```text
+MaxRetries: 3
+Timeout:    60
+```
+The app still uses the old `3`, because the compiler wrote the literal into the app's own IL.
+```csharp
+// readonly is also the right choice when the value is only known at runtime
+public sealed class ApiClient(IConfiguration config)
+{
+    private readonly string _baseUrl = config["Api:BaseUrl"]
+        ?? throw new InvalidOperationException("Api:BaseUrl is missing");
+}
+```
+> [!TIP]
+> Use `const` only for values that can never change, such as `Math.PI`, days in a week or a fixed format string. For anything that might change between releases, use `static readonly`.
+
+### Practice
+1. In the decorator chain, what changes in the log if you swap the order to `Retry(Logging(Flaky))`?
+   **Answer:** "[log] sending" and "[log] done" appear for every attempt, not once, because logging is now inside the retry loop.
+2. Add a third style "Art Deco" to the abstract factory. How many existing classes must you edit?
+   **Answer:** None for the factories and products. Add `ArtDecoChair`, `ArtDecoTable` and `ArtDecoFactory`, then add one case to the `switch` that picks the factory.
+3. Which status code should a moved page use if the old URL receives POST requests that must stay POST?
+   **Answer:** 308 Permanent Redirect (`RedirectPermanentPreserveMethod`), or 307 if the move is temporary.
+<!-- examples:end -->

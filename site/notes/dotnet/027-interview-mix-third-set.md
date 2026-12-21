@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Interview mix: third set
+<!-- part: Interview Q&A — Mixed Full-Stack Sets -->
+# Full-Stack Interview Mix 3 — 50 Questions on ASP.NET Core, React, EF Core & SQL
 > From your notes · Welcome! · updated 3 Feb 2026
 
 <!-- visual:start -->
@@ -268,3 +268,239 @@ I've kept them concise, practical, and with code snippets where useful. Topics a
     ```
 
 Feel free to ask for explanations on any specific question, code expansions, or another set (e.g., more advanced microservices, Azure, testing, etc.). Best of luck with your preparation, Sivaraman — you've got this! 🚀
+
+<!-- examples:start -->
+## More examples & practice
+
+The fifty answers in this set are short. These examples give six of them a full, code-backed answer: window functions, CROSS APPLY, global exception handling, the Options family, rate limiting and `useDeferredValue`.
+
+### Example 1 — ROW_NUMBER vs RANK vs DENSE_RANK (question 48)
+Ties are where the three functions differ. Sample data:
+
+`Departments`: (1, Engineering), (2, Sales), (3, HR). `Employees` (only the columns used):
+
+| EmpId | Name | DeptId | Salary |
+|---|---|---|---|
+| 1 | Asha | 1 | 9000 |
+| 2 | Ben | 1 | 9000 |
+| 3 | Chitra | 1 | 7000 |
+| 4 | Dev | 2 | 6000 |
+| 5 | Esha | 2 | 8000 |
+
+```sql
+SELECT DeptId, Name, Salary,
+       ROW_NUMBER() OVER (PARTITION BY DeptId ORDER BY Salary DESC, EmpId) AS RowNum,
+       RANK()       OVER (PARTITION BY DeptId ORDER BY Salary DESC)        AS Rnk,
+       DENSE_RANK() OVER (PARTITION BY DeptId ORDER BY Salary DESC)        AS DenseRnk
+FROM Employees
+ORDER BY DeptId, Salary DESC, EmpId;
+```
+| DeptId | Name | Salary | RowNum | Rnk | DenseRnk |
+|---|---|---|---|---|---|
+| 1 | Asha | 9000 | 1 | 1 | 1 |
+| 1 | Ben | 9000 | 2 | 1 | 1 |
+| 1 | Chitra | 7000 | 3 | 3 | 2 |
+| 2 | Esha | 8000 | 1 | 1 | 1 |
+| 2 | Dev | 6000 | 2 | 2 | 2 |
+
+**Why it matters:** Asha and Ben tie, so RANK jumps from 1 to 3 while DENSE_RANK goes to 2. For "second highest salary per department" use `DENSE_RANK() = 2`. ROW_NUMBER needs an extra tie-breaker (here `EmpId`) to be repeatable.
+
+### Example 2 — CROSS APPLY vs OUTER APPLY: top 2 earners per department (question 49)
+APPLY runs a correlated table expression once per row on the left. It is the classic way to get "top N per group".
+```sql
+-- CROSS APPLY: departments without employees disappear
+SELECT d.DeptName, t.Name, t.Salary
+FROM Departments d
+CROSS APPLY (
+    SELECT TOP (2) e.Name, e.Salary
+    FROM Employees e
+    WHERE e.DeptId = d.DeptId
+    ORDER BY e.Salary DESC, e.EmpId
+) AS t
+ORDER BY d.DeptId, t.Salary DESC, t.Name;
+
+-- OUTER APPLY: same, but keeps HR with NULLs
+SELECT d.DeptName, t.Name, t.Salary
+FROM Departments d
+OUTER APPLY (
+    SELECT TOP (2) e.Name, e.Salary
+    FROM Employees e
+    WHERE e.DeptId = d.DeptId
+    ORDER BY e.Salary DESC, e.EmpId
+) AS t
+ORDER BY d.DeptId, t.Salary DESC, t.Name;
+```
+CROSS APPLY result:
+
+| DeptName | Name | Salary |
+|---|---|---|
+| Engineering | Asha | 9000 |
+| Engineering | Ben | 9000 |
+| Sales | Esha | 8000 |
+| Sales | Dev | 6000 |
+
+OUTER APPLY returns the same four rows plus `HR | NULL | NULL`.
+
+**Why it matters:** CROSS APPLY behaves like INNER JOIN and OUTER APPLY like LEFT JOIN, but the right side can reference columns of the left side.
+
+### Example 3 — Global exception handling in .NET 8 (question 6)
+The note names `UseExceptionHandler`. In .NET 8 the modern way is an `IExceptionHandler` that returns a ProblemDetails-style body.
+```csharp
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger) : IExceptionHandler
+{
+    public async ValueTask<bool> TryHandleAsync(
+        HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
+    {
+        logger.LogError(exception, "Unhandled exception on {Path}", httpContext.Request.Path);
+
+        var problem = new ProblemDetails
+        {
+            Status = StatusCodes.Status500InternalServerError,
+            Title = "An unexpected error occurred"
+        };
+        httpContext.Response.StatusCode = problem.Status.Value;
+        await httpContext.Response.WriteAsJsonAsync(problem, cancellationToken);
+        return true; // handled, do not try other handlers
+    }
+}
+
+// Program.cs
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddProblemDetails();
+
+var app = builder.Build();
+app.UseExceptionHandler();                  // must be early in the pipeline
+app.MapGet("/boom", () => { throw new InvalidOperationException("db down"); });
+```
+```json
+HTTP/1.1 500 Internal Server Error
+{
+  "title": "An unexpected error occurred",
+  "status": 500
+}
+```
+**Why it matters:** callers get a clean JSON body and the stack trace stays in your logs, not in the response. Returning `false` from a handler passes the exception to the next registered handler.
+
+### Example 4 — IOptions vs IOptionsSnapshot vs IOptionsMonitor in action (question 9)
+Same setting read three ways. Change the value in `appsettings.json` while the app is running and call the endpoint again.
+```json
+{ "Feature": { "MaxItems": 10 } }
+```
+```csharp
+public sealed class FeatureOptions
+{
+    public int MaxItems { get; set; } = 5;
+}
+
+builder.Services.Configure<FeatureOptions>(builder.Configuration.GetSection("Feature"));
+
+app.MapGet("/options", (
+    IOptions<FeatureOptions> fixedAtStartup,
+    IOptionsSnapshot<FeatureOptions> perRequest,
+    IOptionsMonitor<FeatureOptions> live) => new
+{
+    startup = fixedAtStartup.Value.MaxItems,
+    request = perRequest.Value.MaxItems,
+    monitor = live.CurrentValue.MaxItems
+});
+```
+Edit the file so `MaxItems` is 50, then call `/options` again:
+```json
+{ "startup": 10, "request": 50, "monitor": 50 }
+```
+> [!WARNING]
+> `IOptionsSnapshot` is Scoped, so you cannot inject it into a Singleton. Use `IOptionsMonitor<T>` there.
+
+**Why it matters:** pick `IOptions` for values that never change, `IOptionsSnapshot` for per-request consistency, and `IOptionsMonitor` for Singletons or when you need `OnChange`.
+
+### Example 5 — Rate limiting a search endpoint (question 8)
+The note shows only `AddRateLimiter(...)`. Here is a complete fixed-window policy that returns 429 with a `Retry-After` header.
+```csharp
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    options.AddFixedWindowLimiter("search", o =>
+    {
+        o.PermitLimit = 5;                      // 5 requests ...
+        o.Window = TimeSpan.FromSeconds(10);    // ... per 10 seconds
+        o.QueueLimit = 0;                       // reject, do not queue
+    });
+
+    options.OnRejected = async (context, ct) =>
+    {
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+        {
+            context.HttpContext.Response.Headers.RetryAfter =
+                ((int)retryAfter.TotalSeconds).ToString();
+        }
+        await context.HttpContext.Response.WriteAsync("Too many requests. Try again later.", ct);
+    };
+});
+
+var app = builder.Build();
+app.UseRateLimiter();
+app.MapGet("/search", (string q) => Results.Ok(new { q })).RequireRateLimiting("search");
+```
+```text
+GET /search?q=a  (calls 1-5)  -> 200 OK
+GET /search?q=a  (call 6)     -> 429 Too Many Requests
+                                 Retry-After: 7
+                                 Too many requests. Try again later.
+```
+**Why it matters:** a single fixed window is global. For a per-user or per-IP limit use `PartitionedRateLimiter` with `RateLimitPartition.GetFixedWindowLimiter(...)` keyed on the client.
+
+### Example 6 — useDeferredValue keeps typing smooth (question 24)
+Filtering 20,000 rows on every keystroke makes the input lag. `useDeferredValue` lets React update the input first and the heavy list later.
+```tsx
+import { memo, useDeferredValue, useState } from "react";
+
+const names = Array.from({ length: 20000 }, (_, i) => `Customer ${i}`);
+
+// memo is required: the list must skip re-rendering while the deferred value is unchanged
+const ResultList = memo(function ResultList({ query }: { query: string }) {
+  const q = query.toLowerCase();
+  const matches = names.filter(n => n.toLowerCase().includes(q)).slice(0, 200);
+  return (
+    <ul>
+      {matches.map(n => <li key={n}>{n}</li>)}
+    </ul>
+  );
+});
+
+export function CustomerSearch() {
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
+  const isStale = query !== deferredQuery;
+
+  return (
+    <>
+      <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search customers" />
+      <div style={{ opacity: isStale ? 0.5 : 1 }}>
+        <ResultList query={deferredQuery} />
+      </div>
+    </>
+  );
+}
+```
+**Why it matters:** the input always updates immediately (urgent render), and the slow list renders in the background and can be interrupted by the next keystroke. No manual debounce is needed.
+
+### Practice
+1. Insert a customer and get the new identity value safely, even if a trigger inserts into another table (question 44).
+   **Answer:**
+   ```sql
+   INSERT INTO Customers (Name, City) VALUES (N'Ravi', N'Pune');
+   SELECT SCOPE_IDENTITY() AS NewCustomerId;
+   ```
+   `@@IDENTITY` could return the identity created by the trigger instead.
+2. Write an index that covers `SELECT OrderDate, Amount FROM Orders WHERE CustomerId = @id` (question 42).
+   **Answer:** `CREATE NONCLUSTERED INDEX IX_Orders_CustomerId ON Orders (CustomerId) INCLUDE (OrderDate, Amount);` The seek on CustomerId finds the rows and the included columns avoid a key lookup.
+3. A Singleton `PriceService` needs a setting that can change at runtime. Which options interface do you inject?
+   **Answer:** `IOptionsMonitor<PriceOptions>`. Read `CurrentValue` each time you need it.
+<!-- examples:end -->

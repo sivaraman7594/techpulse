@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# set 2 - Advanced EF Core, Performance, Architecture Patterns, and Azure Integrations.
+<!-- part: Real-Time Scenarios & Challenges -->
+# Scenario Set 2 — Validation, Advanced EF Core, Performance, Key Vault & Architecture
 > From your notes · .net core scenarios · updated 18 Mar 2026
 
 <!-- visual:start -->
@@ -573,3 +573,357 @@ public class CachedProductService : IProductService
     // Implement logic: Check cache -> return OR call _inner -> cache result -> return
 }
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples fix or complete the scenarios in this set: FluentValidation with real dependency injection, soft delete through an interceptor, the N+1 query problem, a working Channel queue, a caching decorator, and Key Vault access without secrets in code.
+
+### Example 1 — FluentValidation with a database rule, wired through DI (Scenario 31)
+**Problem:** in the note the validator uses `_context`, which does not exist in the class, and the controller calls `new ProductValidator()`, so DI never runs. Inject the DbContext in the constructor and ask the container for the validator.
+```csharp
+using FluentValidation;
+using Microsoft.EntityFrameworkCore;
+
+public record CreateProductDto(string Name, decimal Price, int CategoryId);
+
+public class CreateProductValidator : AbstractValidator<CreateProductDto>
+{
+    public CreateProductValidator(AppDbContext db)
+    {
+        RuleFor(p => p.Name).NotEmpty().WithMessage("Name is required")
+                            .MaximumLength(100);
+        RuleFor(p => p.Price).GreaterThan(0).WithMessage("Price must be positive");
+        RuleFor(p => p.CategoryId)
+            .MustAsync((id, ct) => db.Categories.AnyAsync(c => c.Id == id, ct))
+            .WithMessage("Category does not exist");
+    }
+}
+
+// Program.cs (package: FluentValidation.DependencyInjectionExtensions)
+builder.Services.AddValidatorsFromAssemblyContaining<CreateProductValidator>();
+
+app.MapPost("/products", async (CreateProductDto dto, IValidator<CreateProductDto> validator, AppDbContext db) =>
+{
+    var result = await validator.ValidateAsync(dto);
+    if (!result.IsValid)
+        return Results.ValidationProblem(result.ToDictionary());
+
+    var product = new Product { Name = dto.Name, Price = dto.Price, CategoryId = dto.CategoryId };
+    db.Products.Add(product);
+    await db.SaveChangesAsync();
+    return Results.Created($"/products/{product.Id}", product);
+});
+```
+Request `{"name":"","price":0,"categoryId":99}`:
+```json
+{
+  "title": "One or more validation errors occurred.",
+  "status": 400,
+  "errors": {
+    "Name": ["Name is required"],
+    "Price": ["Price must be positive"],
+    "CategoryId": ["Category does not exist"]
+  }
+}
+```
+**Why it matters:** validators are Scoped by default, so a Scoped DbContext can be injected safely. Keep the database foreign key as well, because the check above is not safe against two requests racing each other.
+
+### Example 2 — Soft delete that survives `Remove()` (Scenario 36)
+**Problem:** the note overrides only the sync `SaveChanges()`, so `SaveChangesAsync()` would still hard-delete. A `SaveChangesInterceptor` covers both, and the query filter hides deleted rows.
+```csharp
+public interface ISoftDeletable
+{
+    bool IsDeleted { get; set; }
+    DateTime? DeletedAt { get; set; }
+}
+
+public class Product : ISoftDeletable
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public bool IsDeleted { get; set; }
+    public DateTime? DeletedAt { get; set; }
+}
+
+public class SoftDeleteInterceptor : SaveChangesInterceptor
+{
+    public override InterceptionResult<int> SavingChanges(DbContextEventData e, InterceptionResult<int> result)
+    {
+        Convert(e.Context);
+        return base.SavingChanges(e, result);
+    }
+
+    public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+        DbContextEventData e, InterceptionResult<int> result, CancellationToken ct = default)
+    {
+        Convert(e.Context);
+        return base.SavingChangesAsync(e, result, ct);
+    }
+
+    private static void Convert(DbContext? context)
+    {
+        if (context is null) return;
+        foreach (var entry in context.ChangeTracker.Entries<ISoftDeletable>()
+                                     .Where(x => x.State == EntityState.Deleted))
+        {
+            entry.State = EntityState.Modified;     // becomes an UPDATE
+            entry.Entity.IsDeleted = true;
+            entry.Entity.DeletedAt = DateTime.UtcNow;
+        }
+    }
+}
+
+// Registration and filter
+builder.Services.AddDbContext<AppDbContext>(o =>
+    o.UseSqlServer(cs).AddInterceptors(new SoftDeleteInterceptor()));
+// OnModelCreating: modelBuilder.Entity<Product>().HasQueryFilter(p => !p.IsDeleted);
+
+// Usage
+var p = await db.Products.FirstAsync(x => x.Id == 2);
+db.Products.Remove(p);
+await db.SaveChangesAsync();                                   // UPDATE Products SET IsDeleted = 1 ...
+
+var visible = await db.Products.ToListAsync();                 // filter applied
+var all = await db.Products.IgnoreQueryFilters().ToListAsync();// admin view
+```
+Table contents after the delete:
+
+| Id | Name | IsDeleted | DeletedAt |
+|---|---|---|---|
+| 1 | Keyboard | 0 | NULL |
+| 2 | Mouse | 1 | 2026-12-20 10:15 |
+
+`visible` returns only Keyboard. `all` returns both rows.
+
+**Why it matters:** callers keep using `Remove()` as usual, and the "never lose data" rule is enforced in one place.
+
+### Example 3 — The N+1 query problem and its fix (Section 9)
+**Problem:** a report loops over customers and runs one query per customer. With 1,000 customers that is 1,001 database round trips.
+```csharp
+public class Customer
+{
+    public int CustomerId { get; set; }
+    public string Name { get; set; } = "";
+    public string City { get; set; } = "";
+    public List<Order> Orders { get; set; } = [];
+}
+public class Order
+{
+    public int OrderId { get; set; }
+    public int CustomerId { get; set; }
+    public DateTime OrderDate { get; set; }
+    public decimal Amount { get; set; }
+}
+public record CustomerSummary(string Name, int OrderCount, decimal Total);
+
+// BAD: 1 query for customers + 1 query per customer
+var customers = await db.Customers.ToListAsync();
+var slow = new List<CustomerSummary>();
+foreach (var c in customers)
+{
+    var orders = await db.Orders.Where(o => o.CustomerId == c.CustomerId).ToListAsync();
+    slow.Add(new CustomerSummary(c.Name, orders.Count, orders.Sum(o => o.Amount)));
+}
+
+// GOOD: one query, only the needed columns, no change tracking
+var fast = await db.Customers
+    .AsNoTracking()
+    .Select(c => new CustomerSummary(c.Name, c.Orders.Count, c.Orders.Sum(o => o.Amount)))
+    .ToListAsync();
+```
+SQL sent by the good version (roughly):
+```sql
+SELECT [c].[Name],
+       (SELECT COUNT(*) FROM [Orders] AS [o] WHERE [c].[CustomerId] = [o].[CustomerId]) AS [OrderCount],
+       COALESCE((SELECT SUM([o0].[Amount]) FROM [Orders] AS [o0] WHERE [c].[CustomerId] = [o0].[CustomerId]), 0.0) AS [Total]
+FROM [Customers] AS [c]
+```
+| Name | OrderCount | Total |
+|---|---|---|
+| Ravi | 2 | 250.00 |
+| Meena | 1 | 80.00 |
+| Kiran | 0 | 0.00 |
+
+> [!TIP]
+> Turn on `optionsBuilder.LogTo(Console.WriteLine, LogLevel.Information)` in development to count the SQL statements per request. Use `Include` when you need the full entities, and a `Select` projection when you only need a few columns.
+
+**Why it matters:** the number of round trips, not the SQL itself, is usually the real cost.
+
+### Example 4 — A working background queue with `Channel<T>` (Scenario 53)
+**Problem:** the note's snippet never creates the channel and has no way to add work. Here is a complete queue: the endpoint returns 202 at once, and a worker runs the job.
+```csharp
+using System.Threading.Channels;
+
+public interface IBackgroundTaskQueue
+{
+    ValueTask QueueAsync(Func<CancellationToken, ValueTask> workItem);
+    ValueTask<Func<CancellationToken, ValueTask>> DequeueAsync(CancellationToken ct);
+}
+
+public class BackgroundTaskQueue : IBackgroundTaskQueue
+{
+    private readonly Channel<Func<CancellationToken, ValueTask>> _channel =
+        Channel.CreateBounded<Func<CancellationToken, ValueTask>>(
+            new BoundedChannelOptions(100) { FullMode = BoundedChannelFullMode.Wait });
+
+    public ValueTask QueueAsync(Func<CancellationToken, ValueTask> workItem)
+    {
+        ArgumentNullException.ThrowIfNull(workItem);
+        return _channel.Writer.WriteAsync(workItem);   // waits if 100 items are already queued
+    }
+
+    public ValueTask<Func<CancellationToken, ValueTask>> DequeueAsync(CancellationToken ct) =>
+        _channel.Reader.ReadAsync(ct);
+}
+
+public class QueuedWorker(IBackgroundTaskQueue queue, ILogger<QueuedWorker> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                var work = await queue.DequeueAsync(stoppingToken);
+                await work(stoppingToken);
+            }
+            catch (OperationCanceledException) { break; }          // app is shutting down
+            catch (Exception ex) { logger.LogError(ex, "Work item failed"); }  // keep the worker alive
+        }
+    }
+}
+
+// Program.cs
+builder.Services.AddSingleton<IBackgroundTaskQueue, BackgroundTaskQueue>();
+builder.Services.AddHostedService<QueuedWorker>();
+
+app.MapPost("/reports", async (IBackgroundTaskQueue queue, ILogger<Program> logger) =>
+{
+    var id = Guid.NewGuid();
+    await queue.QueueAsync(async ct =>
+    {
+        logger.LogInformation("Report {Id} started", id);
+        await Task.Delay(TimeSpan.FromSeconds(2), ct);    // pretend to build a report
+        logger.LogInformation("Report {Id} finished", id);
+    });
+    return Results.Accepted($"/reports/{id}", new { id });
+});
+```
+```text
+POST /reports -> 202 Accepted {"id":"5b0d..."}   (returned immediately)
+[Information] Report 5b0d... started
+[Information] Report 5b0d... finished            (2 seconds later)
+```
+> [!WARNING]
+> Do not capture a Scoped service such as DbContext inside the work item. Inject `IServiceScopeFactory` and create a scope inside the delegate instead. Queued work is lost if the process restarts; use Service Bus for jobs that must not be lost.
+
+**Why it matters:** the bounded channel gives back-pressure, so a flood of requests cannot fill memory without limit.
+
+### Example 5 — Caching decorator, with and without Scrutor (Scenario 55)
+**Problem:** add caching to `IProductService` without touching `ProductService`. `Decorate` is not part of ASP.NET Core; it comes from the Scrutor package.
+```csharp
+using System.Text.Json;
+using Microsoft.Extensions.Caching.Distributed;
+
+public interface IProductService
+{
+    Task<Product?> GetAsync(int id, CancellationToken ct = default);
+}
+
+public class ProductService(AppDbContext db) : IProductService
+{
+    public Task<Product?> GetAsync(int id, CancellationToken ct = default) =>
+        db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, ct);
+}
+
+public class CachedProductService(
+    IProductService inner, IDistributedCache cache, ILogger<CachedProductService> logger) : IProductService
+{
+    public async Task<Product?> GetAsync(int id, CancellationToken ct = default)
+    {
+        var key = $"product:{id}";
+        var json = await cache.GetStringAsync(key, ct);
+        if (json is not null)
+        {
+            logger.LogInformation("Cache hit {Key}", key);
+            return JsonSerializer.Deserialize<Product>(json);
+        }
+
+        var product = await inner.GetAsync(id, ct);
+        if (product is not null)
+        {
+            await cache.SetStringAsync(key, JsonSerializer.Serialize(product),
+                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10) }, ct);
+        }
+        return product;
+    }
+}
+
+// Program.cs, option A: Scrutor
+builder.Services.AddDistributedMemoryCache();
+builder.Services.AddScoped<IProductService, ProductService>();
+builder.Services.Decorate<IProductService, CachedProductService>();
+
+// Option B: no extra package
+// builder.Services.AddScoped<ProductService>();
+// builder.Services.AddScoped<IProductService>(sp =>
+//     ActivatorUtilities.CreateInstance<CachedProductService>(sp, sp.GetRequiredService<ProductService>()));
+```
+```text
+GET /products/7  -> loads from SQL, stores in cache
+GET /products/7  -> [Information] Cache hit product:7
+```
+**Why it matters:** controllers still depend only on `IProductService`. You can remove the cache by deleting one registration line, and each class has one job.
+
+### Example 6 — Key Vault secrets without any secret in code (Scenario 46)
+**Problem:** the app needs a connection string, but it must not live in `appsettings.json` or in the pipeline. Use a managed identity, an RBAC role on the vault, and a Key Vault reference in the App Service setting. The app code does not change.
+```bash
+RG=rg-demo; KV=kv-demo-1234; APP=my-webapp
+
+az keyvault create -g $RG -n $KV --enable-rbac-authorization true
+az keyvault secret set --vault-name $KV --name DatabaseConnectionString --value "<connection-string>"
+
+# Give the web app an identity and let it read secrets
+PRINCIPAL_ID=$(az webapp identity assign -g $RG -n $APP --query principalId -o tsv)
+KV_ID=$(az keyvault show -n $KV --query id -o tsv)
+az role assignment create --assignee-object-id $PRINCIPAL_ID --assignee-principal-type ServicePrincipal \
+  --role "Key Vault Secrets User" --scope $KV_ID
+
+# App setting that points at the secret; "__" maps to ":" in configuration
+az webapp config appsettings set -g $RG -n $APP --settings \
+  "ConnectionStrings__Default=@Microsoft.KeyVault(SecretUri=https://$KV.vault.azure.net/secrets/DatabaseConnectionString/)"
+```
+```csharp
+// In the app: reads the resolved secret like any normal setting
+var cs = builder.Configuration.GetConnectionString("Default");
+builder.Services.AddDbContext<AppDbContext>(o => o.UseSqlServer(cs));
+```
+**Why it matters:** secrets can be rotated in the vault without a redeploy, and nobody (including the pipeline) ever sees the value. If the reference cannot be resolved, check the role assignment first: the identity needs "Key Vault Secrets User".
+
+### Practice
+1. Return the second page of 20 orders using keyset pagination (not `Skip`), where the client sends the last `OrderId` it saw.
+   **Answer:**
+   ```csharp
+   var page = await db.Orders.AsNoTracking()
+       .Where(o => o.OrderId > lastSeenId)
+       .OrderBy(o => o.OrderId)
+       .Take(20)
+       .ToListAsync();
+   ```
+   This uses the index directly and does not slow down on deep pages like `Skip(n)` does.
+2. An admin screen must show soft-deleted products too. What do you add to the query?
+   **Answer:** `db.Products.IgnoreQueryFilters()`.
+3. You enabled `EnableRetryOnFailure` and now `BeginTransactionAsync` throws "The configured execution strategy does not support user-initiated transactions". How do you fix it?
+   **Answer:** Run the whole transaction inside the execution strategy so it can be retried as a unit:
+   ```csharp
+   var strategy = db.Database.CreateExecutionStrategy();
+   await strategy.ExecuteAsync(async () =>
+   {
+       await using var tx = await db.Database.BeginTransactionAsync();
+       // ... changes ...
+       await db.SaveChangesAsync();
+       await tx.CommitAsync();
+   });
+   ```
+<!-- examples:end -->

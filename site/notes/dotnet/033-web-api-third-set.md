@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Web api third set
+<!-- part: Interview Q&A — Web API Series -->
+# Web API Production Topics Set 3 — Repository, CQRS, Refresh Tokens & Problem Details
 > From your notes · WebApi · updated 23 Jan 2026
 
 <!-- visual:start -->
@@ -431,3 +431,268 @@ public class TodoApiTests : IClassFixture<WebApplicationFactory<Program>>
 | Output Caching           | Built-in                  | High                |
 
 If you'd like full code for **CQRS branch**, **IdentityServer integration**, **Dockerfile + CI/CD**, **GraphQL instead of REST**, or **Blazor + API combo**, just specify which one next! 😊
+
+<!-- examples:start -->
+## More examples & practice
+
+These examples show the ideas in this set working together: a Unit of Work that commits two repositories atomically, CQRS without extra packages, customized ProblemDetails responses, integration tests that skip JWT, and a Native AOT build.
+
+### Example 1 — Unit of Work: two repositories, one atomic commit
+**Problem:** creating a todo must also write an audit row. If the audit insert fails, the todo must not be saved either.
+```csharp
+public class AuditEntry
+{
+    public long Id { get; set; }
+    public string Action { get; set; } = "";   // configured with HasMaxLength(200)
+    public DateTime At { get; set; }
+}
+
+public interface IUnitOfWork
+{
+    ITodoRepository Todos { get; }
+    IAuditRepository Audits { get; }
+    Task<int> SaveChangesAsync(CancellationToken ct = default);
+}
+
+public class TodoService(IUnitOfWork uow)
+{
+    public async Task<TodoItem> CreateAsync(string name, CancellationToken ct)
+    {
+        var item = new TodoItem { Name = name, CreatedAt = DateTime.UtcNow };
+
+        await uow.Todos.AddAsync(item);
+        await uow.Audits.AddAsync(new AuditEntry { Action = $"Created todo '{name}'", At = DateTime.UtcNow });
+
+        await uow.SaveChangesAsync(ct);   // one SaveChanges = one database transaction
+        return item;
+    }
+}
+```
+```text
+CreateAsync("Buy milk")
+  -> INSERT TodoItems ... ; INSERT AuditEntries ... ; COMMIT      -> 1 todo row, 1 audit row
+
+CreateAsync(<name that makes Action longer than 200 characters>)
+  -> INSERT AuditEntries fails (string truncation) -> ROLLBACK     -> 0 todo rows, 0 audit rows
+```
+> [!TIP]
+> Both repositories use the same scoped `DbContext`, so `SaveChangesAsync` on the context is the commit. That is also why the DbContext alone already is a Unit of Work. Do not call `_context.Dispose()` inside your `UnitOfWork`: the DI container owns and disposes the scoped context.
+
+**Why it matters:** the pattern earns its place only when several repositories must commit together. If you have a single repository, injecting `DbContext` directly is simpler.
+
+### Example 2 — CQRS basics with plain handlers (no MediatR needed)
+**Problem:** the "list" screen needs light, read-only DTOs, while "create" needs tracked entities. Separate handlers make that natural, and ordinary DI is enough.
+```csharp
+public interface ICommandHandler<in TCommand, TResult>
+{
+    Task<TResult> HandleAsync(TCommand command, CancellationToken ct);
+}
+public interface IQueryHandler<in TQuery, TResult>
+{
+    Task<TResult> HandleAsync(TQuery query, CancellationToken ct);
+}
+
+public record CreateTodoCommand(string Name);
+public record GetTodosQuery(int Page, int Size);
+public record TodoItemDto(long Id, string Name, bool IsComplete);
+
+public class CreateTodoHandler(TodoContext db) : ICommandHandler<CreateTodoCommand, long>
+{
+    public async Task<long> HandleAsync(CreateTodoCommand command, CancellationToken ct)
+    {
+        var item = new TodoItem { Name = command.Name, CreatedAt = DateTime.UtcNow };
+        db.TodoItems.Add(item);
+        await db.SaveChangesAsync(ct);
+        return item.Id;
+    }
+}
+
+public class GetTodosHandler(TodoContext db) : IQueryHandler<GetTodosQuery, List<TodoItemDto>>
+{
+    public Task<List<TodoItemDto>> HandleAsync(GetTodosQuery q, CancellationToken ct) =>
+        db.TodoItems.AsNoTracking()
+            .OrderBy(t => t.CreatedAt)
+            .Skip((q.Page - 1) * q.Size).Take(q.Size)
+            .Select(t => new TodoItemDto(t.Id, t.Name, t.IsComplete))   // only the needed columns
+            .ToListAsync(ct);
+}
+
+// Program.cs
+builder.Services.AddScoped<ICommandHandler<CreateTodoCommand, long>, CreateTodoHandler>();
+builder.Services.AddScoped<IQueryHandler<GetTodosQuery, List<TodoItemDto>>, GetTodosHandler>();
+
+app.MapPost("/todos", async (CreateTodoCommand cmd, ICommandHandler<CreateTodoCommand, long> handler, CancellationToken ct) =>
+{
+    var id = await handler.HandleAsync(cmd, ct);
+    return Results.Created($"/todos/{id}", new { id });
+});
+
+app.MapGet("/todos", async (int? page, int? size,
+    IQueryHandler<GetTodosQuery, List<TodoItemDto>> handler, CancellationToken ct) =>
+    Results.Ok(await handler.HandleAsync(new GetTodosQuery(page ?? 1, size ?? 10), ct)));
+```
+```text
+POST /todos {"name":"Buy milk"}  -> 201 Created  Location: /todos/1  {"id":1}
+GET  /todos?page=1&size=10       -> 200 OK       [{"id":1,"name":"Buy milk","isComplete":false}]
+```
+**Why it matters:** the query side needs no tracking and no AutoMapper, and later it could read from a replica or a view without touching command code. MediatR is one way to dispatch handlers, but CQRS itself is only the separation.
+
+### Example 3 — Consistent ProblemDetails with a trace id
+**Problem:** clients should get the same JSON error shape for a 404 and for a crash, with a `traceId` they can quote to support.
+```csharp
+builder.Services.AddProblemDetails(options =>
+{
+    options.CustomizeProblemDetails = ctx =>
+    {
+        ctx.ProblemDetails.Instance = ctx.HttpContext.Request.Path;
+        ctx.ProblemDetails.Extensions["traceId"] = ctx.HttpContext.TraceIdentifier;
+    };
+});
+
+var app = builder.Build();
+app.UseExceptionHandler();      // unhandled exceptions -> ProblemDetails (500)
+app.UseStatusCodePages();       // empty 404/401/403 responses -> ProblemDetails
+
+app.MapGet("/todos/{id:long}", async (long id, TodoContext db) =>
+    await db.TodoItems.FindAsync(id) is { } todo ? Results.Ok(todo) : Results.NotFound());
+
+app.MapGet("/crash", () => { throw new InvalidOperationException("boom"); });
+```
+`GET /todos/5` (the `type` field is left out here for brevity):
+```json
+{
+  "title": "Not Found",
+  "status": 404,
+  "instance": "/todos/5",
+  "traceId": "0HNG1A2B3C4D5:00000001"
+}
+```
+`GET /crash`:
+```json
+{
+  "title": "An error occurred while processing your request.",
+  "status": 500,
+  "instance": "/crash",
+  "traceId": "0HNG1A2B3C4D5:00000002"
+}
+```
+**Why it matters:** the stack trace and the message "boom" never leave the server, and the trace id lets you find the exact log entry.
+
+### Example 4 — Integration tests that bypass JWT with a test authentication scheme
+**Problem:** the note's test calls a public endpoint. Once endpoints use `[Authorize]`, tests need a signed-in user without building real tokens.
+```csharp
+using System.Net;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Xunit;
+
+public class TestAuthHandler(
+    IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+    : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+{
+    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    {
+        var identity = new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, "test-user"), new Claim(ClaimTypes.Role, "Admin")], "Test");
+        var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), "Test");
+        return Task.FromResult(AuthenticateResult.Success(ticket));
+    }
+}
+
+public class TodoApiAuthTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+{
+    [Fact]
+    public async Task Anonymous_request_gets_401()
+    {
+        var client = factory.CreateClient();
+        var response = await client.GetAsync("/api/todoitems");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Signed_in_request_gets_200()
+    {
+        var client = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddAuthentication(o =>
+                {
+                    o.DefaultAuthenticateScheme = "Test";
+                    o.DefaultChallengeScheme = "Test";
+                }).AddScheme<AuthenticationSchemeOptions, TestAuthHandler>("Test", _ => { });
+            })).CreateClient();
+
+        var response = await client.GetAsync("/api/todoitems");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+}
+```
+```text
+Passed Anonymous_request_gets_401
+Passed Signed_in_request_gets_200
+```
+**Why it matters:** the test still runs the real routing, authorization policies and filters. Only the way the user is identified is replaced.
+
+### Example 5 — Native AOT: a small API that publishes as one native file
+**Problem:** the note's publish command (`--self-contained true`) does not enable AOT. You also need source-generated JSON, because AOT cannot use reflection-based serialization.
+```xml
+<!-- MyApi.csproj -->
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+</Project>
+```
+```csharp
+using System.Text.Json.Serialization;
+
+var builder = WebApplication.CreateSlimBuilder(args);
+builder.Services.ConfigureHttpJsonOptions(o =>
+    o.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default));
+
+var app = builder.Build();
+
+Todo[] todos = [new(1, "Learn AOT", false), new(2, "Ship it", false)];
+var group = app.MapGroup("/todos");
+group.MapGet("/", () => todos);
+group.MapGet("/{id:int}", (int id) =>
+    todos.FirstOrDefault(t => t.Id == id) is { } todo ? Results.Ok(todo) : Results.NotFound());
+
+app.Run();
+
+public record Todo(int Id, string Title, bool Done);
+
+[JsonSerializable(typeof(Todo[]))]
+[JsonSerializable(typeof(Todo))]
+internal partial class AppJsonContext : JsonSerializerContext { }
+```
+```bash
+dotnet publish -c Release -r linux-x64
+./bin/Release/net8.0/linux-x64/publish/MyApi
+```
+```text
+GET /todos/1 -> 200 {"id":1,"title":"Learn AOT","done":false}
+Startup: a few milliseconds. The published folder holds one native executable (typically about 10 MB).
+```
+> [!WARNING]
+> EF Core does not fully support Native AOT yet, so AOT fits small APIs and microservices that use no ORM or a lightweight data library. Warnings during publish (IL2026, IL3050) show code that is not AOT-safe.
+
+**Why it matters:** fast startup and low memory make a big difference in containers that scale to zero or restart often.
+
+### Practice
+1. Where must `app.UseExceptionHandler()` be placed in the pipeline, and why?
+   **Answer:** Very early (before routing, auth and endpoints), so it wraps everything after it and can catch exceptions thrown by any later middleware or endpoint.
+2. Add an `X-Total-Count` header to a paged endpoint without loading all rows.
+   **Answer:** `Response.Headers["X-Total-Count"] = (await _context.TodoItems.CountAsync()).ToString();` `CountAsync` runs `SELECT COUNT(*)` in the database.
+3. In an AOT app, `JsonSerializer.Serialize(todo)` produces warning IL3050. What is the fix?
+   **Answer:** Use the generated context: `JsonSerializer.Serialize(todo, AppJsonContext.Default.Todo)`. It uses compile-time metadata instead of reflection.
+<!-- examples:end -->

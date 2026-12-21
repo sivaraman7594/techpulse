@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# JWT vs Cookies in-depth
+<!-- part: Authentication, Tokens, JWT & OAuth -->
+# JWT vs Cookie Authentication — Stateful vs Stateless Deep Dive
 > From your notes · Token · updated 10 Mar 2026
 
 <!-- visual:start -->
@@ -298,3 +298,198 @@ options.Events = new JwtBearerEvents
     }
 };
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note compares cookies and JWTs and says "revocation is easy with cookies, hard with JWT". These examples show how to do that revocation in code, how one app can accept both, how to make cookies behave for APIs, and how to prove that a JWT payload is readable.
+
+### Example 1 — Cookie auth: kicking a user out instantly
+The note's HR portal scenario says you can revoke access immediately when someone is fired. With plain cookie auth the cookie stays valid until it expires, so you check the user on each request with `OnValidatePrincipal`.
+```csharp
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.LoginPath = "/Account/Login";
+        options.Events = new CookieAuthenticationEvents
+        {
+            OnValidatePrincipal = async context =>
+            {
+                var db = context.HttpContext.RequestServices.GetRequiredService<AppDb>();
+                var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                var stamp  = context.Principal?.FindFirstValue("security_stamp");
+
+                var user = userId is null
+                    ? null
+                    : await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == int.Parse(userId));
+
+                // Disabled, deleted, or password changed since the cookie was issued
+                if (user is null || !user.IsActive || user.SecurityStamp != stamp)
+                {
+                    context.RejectPrincipal();
+                    await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                }
+            }
+        };
+    });
+
+// At login, put the stamp in the cookie
+var claims = new List<Claim>
+{
+    new(ClaimTypes.NameIdentifier, user.Id.ToString()),
+    new(ClaimTypes.Name, user.UserName),
+    new("security_stamp", user.SecurityStamp)
+};
+```
+Timeline:
+```text
+09:00  Asha signs in                      -> cookie issued (valid 7 days)
+10:30  Admin sets IsActive = false
+10:31  Asha clicks a page                 -> OnValidatePrincipal rejects, she is redirected to /Account/Login
+```
+**Why it matters:** this is the "stateful" advantage of cookies, made explicit. The price is one lookup per request, so cache the user for a minute if traffic is high.
+
+### Example 2 — JWT: revocation with a `jti` deny list
+JWT revocation is "hard" because nothing is stored. The usual answer is a small deny list of revoked token ids that only has to live until each token would expire anyway.
+```csharp
+// Program.cs: add a distributed cache (Redis in production)
+builder.Services.AddDistributedMemoryCache();
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        // ...TokenValidationParameters as in the note...
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var cache = context.HttpContext.RequestServices.GetRequiredService<IDistributedCache>();
+                var jti = context.Principal?.FindFirstValue("jti");
+                if (jti is not null && await cache.GetStringAsync($"revoked:{jti}") is not null)
+                    context.Fail("Token has been revoked");
+            }
+        };
+    });
+
+// Logout: revoke the current token until its natural expiry
+app.MapPost("/logout", async (ClaimsPrincipal user, IDistributedCache cache) =>
+{
+    var jti = user.FindFirstValue("jti");
+    var exp = DateTimeOffset.FromUnixTimeSeconds(long.Parse(user.FindFirstValue("exp")!));
+
+    if (jti is not null)
+        await cache.SetStringAsync($"revoked:{jti}", "1",
+            new DistributedCacheEntryOptions { AbsoluteExpiration = exp });
+
+    return Results.NoContent();
+}).RequireAuthorization();
+```
+```text
+POST /logout            (token T)  -> 204
+GET  /api/secure-data   (token T)  -> 401 Unauthorized   (revoked)
+GET  /api/secure-data   (token U)  -> 200 OK             (a different login)
+```
+**Why it matters:** the API is "stateless" again except for one cheap cache check, and the deny list stays small because entries disappear when the token would have expired.
+
+> [!TIP]
+> The note's `GenerateToken` already adds a `Jti` claim. That is exactly what makes this approach possible.
+
+### Example 3 — One API that accepts both cookies and JWT
+The note describes "cookie for web, JWT for mobile". Many apps need both at once: an MVC site with a cookie and a mobile app that sends a Bearer token. A policy scheme picks the right handler per request.
+```csharp
+builder.Services.AddAuthentication(options =>
+{
+    options.DefaultScheme = "Smart";
+    options.DefaultChallengeScheme = "Smart";
+})
+.AddPolicyScheme("Smart", "Cookie or JWT", options =>
+{
+    options.ForwardDefaultSelector = context =>
+    {
+        var auth = context.Request.Headers.Authorization.ToString();
+        return auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            ? JwtBearerDefaults.AuthenticationScheme
+            : CookieAuthenticationDefaults.AuthenticationScheme;
+    };
+})
+.AddCookie(o => o.LoginPath = "/Account/Login")
+.AddJwtBearer(o => o.TokenValidationParameters = /* as in the note */ new TokenValidationParameters());
+
+app.MapGet("/api/profile", (ClaimsPrincipal user) => user.Identity?.Name)
+   .RequireAuthorization();
+```
+```text
+Browser (cookie)         GET /api/profile  Cookie: MyAppCookie=...      -> 200 "admin"
+Mobile app (JWT)         GET /api/profile  Authorization: Bearer eyJ... -> 200 "admin"
+No credentials           GET /api/profile                              -> 302 to /Account/Login
+```
+**Why it matters:** the endpoint code does not care how the user proved who they are. Both paths produce the same `ClaimsPrincipal`.
+
+### Example 4 — Cookie auth for APIs: return 401 and 403, not redirects
+By default the cookie handler answers an unauthenticated request with a 302 redirect to the login page. For `fetch` calls from JavaScript that is useless, so API paths should receive real status codes.
+```csharp
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+        options.Cookie.SameSite = SameSiteMode.Lax;       // sent on normal link navigation, not on cross-site POST
+        options.SlidingExpiration = true;
+
+        options.Events.OnRedirectToLogin = context =>
+        {
+            if (context.Request.Path.StartsWithSegments("/api"))
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            else
+                context.Response.Redirect(context.RedirectUri);
+            return Task.CompletedTask;
+        };
+
+        options.Events.OnRedirectToAccessDenied = context =>
+        {
+            if (context.Request.Path.StartsWithSegments("/api"))
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            else
+                context.Response.Redirect(context.RedirectUri);
+            return Task.CompletedTask;
+        };
+    });
+```
+```text
+GET /Dashboard (anonymous)    -> 302 Location: /Account/Login?ReturnUrl=%2FDashboard
+GET /api/orders (anonymous)   -> 401 Unauthorized
+GET /api/admin  (normal user) -> 403 Forbidden
+```
+**Why it matters:** the browser page keeps its friendly redirect, while the SPA gets a status code it can act on. `SameSite=Lax` also removes most CSRF cases, though state-changing requests should still use anti-forgery tokens as the note says.
+
+### Example 5 — Proving that a JWT payload is readable (encoded, not encrypted)
+The note warns "anyone can read it". This tiny snippet decodes a token without any key, which is a good way to show why you must never put secrets in claims.
+```csharp
+static string DecodePayload(string jwt)
+{
+    var payload = jwt.Split('.')[1];                              // header.PAYLOAD.signature
+    payload = payload.Replace('-', '+').Replace('_', '/');        // base64url -> base64
+    payload = payload.PadRight(payload.Length + (4 - payload.Length % 4) % 4, '=');
+    return Encoding.UTF8.GetString(Convert.FromBase64String(payload));
+}
+
+Console.WriteLine(DecodePayload(GenerateToken("admin")));
+```
+```json
+{"unique_name":"admin","jti":"a3f1c2de-5b6a-4c0e-8f11-2d7e9b4c6a10","exp":1766230800,"iss":"MyApp","aud":"MyAppUsers"}
+```
+Changing one letter of this payload and sending the token again fails, because the signature no longer matches:
+```text
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer error="invalid_token", error_description="The signature is invalid"
+```
+**Why it matters:** a JWT is protected against tampering, not against reading. Put only ids and roles in it, never passwords, card numbers or personal data.
+
+### Practice
+1. Which is easier to log a user out of on the server immediately: cookie or JWT, and why?
+   **Answer:** the cookie (when the session or user state is checked on the server), because the server owns the state and can reject it at once. A JWT is valid until `exp` unless you add a deny list.
+2. In the hybrid approach, the JWT is stored in an HttpOnly cookie. Which attack becomes possible again, and which cookie setting reduces it?
+   **Answer:** CSRF, because the browser sends the cookie automatically. Use `SameSite=Strict` (or `Lax`) and anti-forgery tokens for state-changing requests.
+3. The note's `GenerateToken` uses `DateTime.Now.AddHours(1)`. What should it be?
+   **Answer:** `DateTime.UtcNow.AddHours(1)`. JWT `exp` is a UTC timestamp, and server time zones or daylight saving could otherwise shift the lifetime.
+<!-- examples:end -->

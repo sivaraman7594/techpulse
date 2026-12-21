@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular set 11
+<!-- part: Modern Angular, State & Architecture -->
+# Angular Interview Set 11 — Unit Testing, PWA, Drag & Drop, TransferState & a11y
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->

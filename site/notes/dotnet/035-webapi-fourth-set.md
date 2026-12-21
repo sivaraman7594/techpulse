@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Webapi fourth set
+<!-- part: Interview Q&A — Web API Series -->
+# Web API Production Topics Set 4 — Clean Architecture, Minimal APIs & Docker
 > From your notes · WebApi · updated 23 Jan 2026
 
 <!-- visual:start -->
@@ -54,7 +54,7 @@ WORKDIR /app
 COPY --from=build /app .
 USER app
 ENTRYPOINT ["dotnet", "MyApi.dll"]
-# Result: small runtime image, non-root user
+# Web API Production Topics Set 4 — Clean Architecture, Minimal APIs & Docker
 ```
 
 > [!TIP]
@@ -375,7 +375,7 @@ docker init
 
 2. Typical **Production Dockerfile** (multi-stage + non-root)
 ```dockerfile
-# Stage 1: Build
+# Web API Production Topics Set 4 — Clean Architecture, Minimal APIs & Docker
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY ["src/WebApi/WebApi.csproj", "src/WebApi/"]
@@ -387,7 +387,7 @@ RUN dotnet publish "WebApi.csproj" -c Release -o /app/publish \
     -r linux-x64 --self-contained true \
     /p:PublishTrimmed=true /p:TrimMode=full
 
-# Stage 2: Runtime (chiseled / non-root)
+# Web API Production Topics Set 4 — Clean Architecture, Minimal APIs & Docker
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-chiseled AS final
 WORKDIR /app
 COPY --from=build /app/publish .

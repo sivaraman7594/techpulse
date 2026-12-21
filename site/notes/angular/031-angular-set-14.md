@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Angular Set 14
+<!-- part: Components, Templates & Communication -->
+# Angular Interview Set 14 — ngOnChanges, BehaviorSubject, ngClass & trackBy
 > From your notes · Angular · updated 12 Mar 2026
 
 <!-- visual:start -->

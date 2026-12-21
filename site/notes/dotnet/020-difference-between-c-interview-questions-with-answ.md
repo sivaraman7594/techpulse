@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# difference between” C# interview questions with answer (Qwen)
+<!-- part: Interview Q&A — Differences Series -->
+# C# Difference-Between Interview Questions — LINQ, Collections & Types (Qwen)
 > From your notes · differences · Qwen · updated 7 Aug 2026
 
 <!-- visual:start -->
@@ -61,7 +61,7 @@ Sure — here are common **“difference between” C# interview questions with 
 
 ---
 
-# 1. LINQ Differences in C#
+# C# Difference-Between Interview Questions — LINQ, Collections & Types (Qwen)
 
 ## 1. `First` vs `FirstOrDefault` vs `Single` vs `SingleOrDefault`
 
@@ -469,7 +469,7 @@ Immediate execution  // query runs now, for example ToList(), ToArray(), Count()
 
 ---
 
-# 2. C# Language Differences
+# C# Difference-Between Interview Questions — LINQ, Collections & Types (Qwen)
 
 ---
 
@@ -880,7 +880,7 @@ new       // hides base member
 
 ---
 
-# 3. Collection Differences
+# C# Difference-Between Interview Questions — LINQ, Collections & Types (Qwen)
 
 ---
 
@@ -1030,7 +1030,7 @@ List<T>    // ordered list, allows duplicates
 
 ---
 
-# 4. Async and Threading Differences
+# C# Difference-Between Interview Questions — LINQ, Collections & Types (Qwen)
 
 ---
 
@@ -1137,7 +1137,7 @@ ValueTask  // performance optimization, advanced scenarios
 
 ---
 
-# 5. Resource Management Differences
+# C# Difference-Between Interview Questions — LINQ, Collections & Types (Qwen)
 
 ---
 
@@ -1184,7 +1184,7 @@ Finalizer    // non-deterministic cleanup
 
 ---
 
-# 6. Common Short Interview Answers
+# C# Difference-Between Interview Questions — LINQ, Collections & Types (Qwen)
 
 ---
 
@@ -1283,7 +1283,7 @@ throw ex; // loses original stack trace
 
 ---
 
-# Most Important C# Difference Questions
+# C# Difference-Between Interview Questions — LINQ, Collections & Types (Qwen)
 
 If you want the most commonly asked ones, focus on these:
 
@@ -1299,3 +1299,246 @@ If you want the most commonly asked ones, focus on these:
 9. async void vs async Task
 10. Dispose vs Finalizer
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note gives a short example for each pair. These examples go deeper on six that are easy to explain badly: SelectMany on nested data, what `AsEnumerable` really does, ToDictionary with duplicate keys, async void, Dispose in practice, and ValueTask.
+
+### Example 1 — SelectMany on a real object graph
+The note flattens strings. In practice you usually flatten child collections, for example all items from many orders, and sometimes keep the parent.
+```csharp
+var orders = new List<Order>
+{
+    new("A1", ["pen", "book"]),
+    new("A2", ["lamp"]),
+    new("A3", [])                       // an order with no items
+};
+
+var nested = orders.Select(o => o.Items);          // IEnumerable<List<string>>: 3 inner lists
+var flat   = orders.SelectMany(o => o.Items);      // IEnumerable<string>: one sequence
+var pairs  = orders.SelectMany(o => o.Items, (o, item) => $"{o.Id}:{item}");
+
+Console.WriteLine(nested.Count());
+Console.WriteLine(string.Join(", ", flat));
+Console.WriteLine(string.Join(", ", pairs));
+
+record Order(string Id, List<string> Items);
+```
+```text
+3
+pen, book, lamp
+A1:pen, A1:book, A2:lamp
+```
+**Why it matters:** `A3` disappears from the `SelectMany` result because it has no items. That is the same behaviour as an INNER JOIN in SQL, and a good point to mention in an interview.
+
+### Example 2 — AsEnumerable is not ToList: watch the query run
+`AsEnumerable()` only changes the compile-time type. A custom iterator that prints a line shows exactly when work happens.
+```csharp
+static IEnumerable<int> Numbers()
+{
+    for (int i = 1; i <= 3; i++)
+    {
+        Console.WriteLine($"  produce {i}");
+        yield return i;
+    }
+}
+
+var query = Numbers().AsEnumerable().Where(n => n > 1);   // nothing runs yet
+Console.WriteLine("query defined");
+
+Console.WriteLine($"first count: {query.Count()}");        // runs the whole pipeline
+Console.WriteLine($"second count: {query.Count()}");       // runs it again
+
+var list = query.ToList();                                 // runs it once more and stores the result
+Console.WriteLine($"list count: {list.Count}");            // no work: reads the stored list
+```
+```text
+query defined
+  produce 1
+  produce 2
+  produce 3
+first count: 2
+  produce 1
+  produce 2
+  produce 3
+second count: 2
+  produce 1
+  produce 2
+  produce 3
+list count: 2
+```
+> [!TIP]
+> With EF Core, every enumeration of an un-materialized query sends the SQL again. Call `ToListAsync()` once if you need to loop over the result several times.
+
+### Example 3 — ToDictionary with duplicate keys
+`ToDictionary` throws when two items produce the same key. The usual fixes are `GroupBy` or `ToLookup`.
+```csharp
+var people = new[] { (Name: "Ali", City: "Pune"), (Name: "Sara", City: "Delhi"), (Name: "Raj", City: "Pune") };
+
+try
+{
+    var byCity = people.ToDictionary(p => p.City, p => p.Name);
+}
+catch (ArgumentException e)
+{
+    Console.WriteLine(e.Message);
+}
+
+// Fix 1: group, then build the dictionary with a list per key
+var grouped = people.GroupBy(p => p.City)
+                    .ToDictionary(g => g.Key, g => g.Select(p => p.Name).ToList());
+foreach (var (city, names) in grouped)
+    Console.WriteLine($"{city}: {string.Join(", ", names)}");
+
+// Fix 2: ToLookup never throws and returns an empty sequence for a missing key
+var lookup = people.ToLookup(p => p.City, p => p.Name);
+Console.WriteLine(string.Join(", ", lookup["Pune"]));
+Console.WriteLine(lookup["Mumbai"].Count());
+```
+```text
+An item with the same key has already been added. Key: Pune
+Pune: Ali, Raj
+Delhi: Sara
+Ali, Raj
+0
+```
+**Why it matters:** `Dictionary` requires unique keys, while a `Lookup` is a read-only "one key, many values" collection.
+
+### Example 4 — async void vs async Task: who can catch the exception
+The note says `async void` cannot be awaited. The real danger is that its exceptions cannot be caught by the caller.
+```csharp
+static async Task FailTaskAsync()
+{
+    await Task.Delay(10);
+    throw new InvalidOperationException("task failed");
+}
+
+static async void FailVoid()
+{
+    await Task.Delay(10);
+    throw new InvalidOperationException("void failed");
+}
+
+try
+{
+    await FailTaskAsync();                       // the exception is stored in the Task and rethrown here
+}
+catch (InvalidOperationException e)
+{
+    Console.WriteLine($"caught: {e.Message}");
+}
+
+try
+{
+    FailVoid();                                  // returns immediately, nothing to await
+    Console.WriteLine("FailVoid returned without an exception");
+    await Task.Delay(200);
+}
+catch (InvalidOperationException e)
+{
+    Console.WriteLine($"never printed: {e.Message}");
+}
+```
+```text
+caught: task failed
+FailVoid returned without an exception
+Unhandled exception. System.InvalidOperationException: void failed
+   at Program.<<Main>$>g__FailVoid|0_1()
+```
+The process then crashes. Fix it by returning `Task`, and keep `async void` only for UI event handlers (where the framework is the caller).
+> [!WARNING]
+> The same crash happens with `Task.Run(async () => ...)` that you never await, if you call `async void` code inside it. Prefer `async Task` everywhere and handle errors where you await.
+
+### Example 5 — Dispose with `using`: when cleanup really happens
+The note shows a class with both Dispose and a finalizer. This version shows a realistic IDisposable (a temp file) and the order of output with the two `using` forms.
+```csharp
+using (var a = new TempFile("A"))
+{
+    a.Write("hello");
+    Console.WriteLine("inside block A");
+}                                                  // Dispose runs here
+Console.WriteLine("after block A");
+
+{
+    using var b = new TempFile("B");               // using declaration: disposed at the end of the scope
+    b.Write("world");
+    Console.WriteLine("inside scope B");
+}
+Console.WriteLine("after scope B");
+
+var c = new TempFile("C");
+c.Dispose();
+c.Dispose();                                       // safe to call twice
+try { c.Write("x"); }
+catch (ObjectDisposedException) { Console.WriteLine("C is disposed, cannot write"); }
+
+sealed class TempFile(string name) : IDisposable
+{
+    private readonly string _path = Path.GetTempFileName();
+    private bool _disposed;
+
+    public void Write(string text)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        File.WriteAllText(_path, text);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        File.Delete(_path);
+        _disposed = true;
+        Console.WriteLine($"{name}: temp file deleted");
+    }
+}
+```
+```text
+inside block A
+A: temp file deleted
+after block A
+inside scope B
+B: temp file deleted
+after scope B
+C: temp file deleted
+C is disposed, cannot write
+```
+**Why it matters:** The class has no finalizer on purpose. Add one only if the class directly owns an unmanaged handle, and even then prefer wrapping it in a `SafeHandle`.
+
+### Example 6 — ValueTask: when a cache hit should not allocate
+`Task<T>` allocates an object on each call. If most calls finish synchronously (a cache hit), `ValueTask<T>` avoids that.
+```csharp
+public sealed class PriceService(HttpClient http)
+{
+    private readonly ConcurrentDictionary<string, decimal> _cache = new();
+
+    public ValueTask<decimal> GetPriceAsync(string sku)
+    {
+        if (_cache.TryGetValue(sku, out var price))
+            return ValueTask.FromResult(price);               // synchronous path: no Task allocation
+
+        return new ValueTask<decimal>(LoadAsync(sku));        // slow path: wrap a real Task
+    }
+
+    private async Task<decimal> LoadAsync(string sku)
+    {
+        var price = await http.GetFromJsonAsync<decimal>($"prices/{sku}");
+        _cache[sku] = price;
+        return price;
+    }
+}
+
+// Caller: the same await syntax as a Task
+decimal p = await priceService.GetPriceAsync("SKU-1");
+```
+> [!WARNING]
+> A `ValueTask` must be awaited only once, and you must not call `.Result` on it before it completes. If you need to await it twice or combine it with `Task.WhenAll`, call `.AsTask()` first.
+
+### Practice
+1. What does `new object[] { 1L, 2L }.Cast<int>().ToList()` do, and what does `OfType<int>()` return instead?
+   **Answer:** `Cast<int>` throws `InvalidCastException` because the boxed values are `long`, not `int`. `OfType<int>()` returns an empty sequence.
+2. Given `Base b = new DerivedNew();` (where `DerivedNew` hides `Print` with `new`), how do you call the derived version?
+   **Answer:** Cast first: `((DerivedNew)b).Print();`. A plain `b.Print()` calls the base version because `new` does not override.
+3. Rewrite `var q = numbers.Where(x => x > 1);` so that adding `4` to `numbers` afterwards does not change the result.
+   **Answer:** Materialize it: `var q = numbers.Where(x => x > 1).ToList();`. Now the filter has already run.
+<!-- examples:end -->

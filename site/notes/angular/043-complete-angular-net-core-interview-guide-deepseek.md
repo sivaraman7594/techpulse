@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Complete Angular + .NET Core Interview Guide (Deepseek)
+<!-- part: Interview Question Banks -->
+# Complete Angular + .NET Core Interview Guide — Full-Stack Questions (Deepseek)
 > From your notes · Deepseek · updated 13 Aug 2026
 
 <!-- visual:start -->
@@ -625,3 +625,254 @@ Signals are Angular's new reactive primitive for managing state with fine-graine
 ---
 
 *This comprehensive guide covers everything you need to prepare for full-stack .NET Core + Angular interviews, from fundamentals to advanced architecture patterns.*
+
+<!-- examples:start -->
+## More examples & practice
+
+Many answers in this guide are explained in words only. These examples give code-backed answers for six of them: CORS and the dev proxy, the JWT interceptor with 401 handling, role-based route guards, the Outbox pattern, SPA hosting on .NET, and a multi-stage Dockerfile.
+
+### Example 1 — Q29: CORS in ASP.NET Core and the Angular dev proxy
+Two ways to stop the browser error "blocked by CORS policy": allow the Angular origin on the server, or avoid cross-origin calls in development with a proxy.
+```csharp
+// Program.cs (.NET 8)
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowAngular", policy => policy
+        .WithOrigins("http://localhost:4200", "https://app.contoso.com")
+        .WithMethods("GET", "POST", "PUT", "DELETE")
+        .WithHeaders("Authorization", "Content-Type"));
+        // add .AllowCredentials() only when using cookies; it cannot be used with AllowAnyOrigin
+});
+
+var app = builder.Build();
+app.UseRouting();
+app.UseCors("AllowAngular");      // after UseRouting, before UseAuthentication
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapControllers();
+```
+```json
+// proxy.conf.json - requests to /api from ng serve are forwarded, so no CORS in dev
+{
+  "/api": {
+    "target": "https://localhost:5001",
+    "secure": false,
+    "changeOrigin": true
+  }
+}
+```
+```bash
+ng serve --proxy-config proxy.conf.json
+# the Angular code calls the relative URL: this.http.get('/api/orders')
+```
+**Why it matters:** CORS is enforced by the browser, not by the API, so Postman works while the browser fails. The proxy makes the browser see one origin.
+
+> [!WARNING]
+> `AllowAnyOrigin()` together with `AllowCredentials()` is rejected by ASP.NET Core. List the exact origins instead.
+
+### Example 2 — Q30 and Q31: Auth interceptor that adds the token and handles 401
+The answer says "use an interceptor". Here is a complete functional one that only sends the token to your own API, refreshes once on 401, and logs out if that fails.
+```ts
+import { HttpErrorResponse, HttpInterceptorFn, HttpRequest } from '@angular/common/http';
+import { inject } from '@angular/core';
+import { Router } from '@angular/router';
+import { catchError, switchMap, throwError } from 'rxjs';
+
+const withToken = (req: HttpRequest<unknown>, token: string | null) =>
+  token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
+
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+
+  if (!req.url.startsWith('/api') || req.url.startsWith('/api/auth')) {
+    return next(req);                         // do not add the token elsewhere
+  }
+
+  return next(withToken(req, auth.accessToken())).pipe(
+    catchError((err: HttpErrorResponse) => {
+      if (err.status === 401) {
+        return auth.refresh().pipe(          // calls POST /api/auth/refresh
+          switchMap(token => next(withToken(req, token))),
+          catchError(e => {
+            auth.logout();
+            router.navigate(['/login']);
+            return throwError(() => e);
+          }),
+        );
+      }
+      if (err.status === 403) router.navigate(['/forbidden']);
+      return throwError(() => err);
+    }),
+  );
+};
+```
+```text
+GET /api/orders -> 401 (token expired)
+POST /api/auth/refresh -> 200 { accessToken }
+GET /api/orders (retry with new token) -> 200
+```
+**Why it matters:** the check on the URL stops your token from leaking to third-party APIs, and one central place handles all 401s.
+
+### Example 3 — Q35: Role-based route guard from JWT claims (both sides)
+The guide says "decode the token and use `CanActivateFn`". Here is the matching server rule and the Angular guard.
+```csharp
+// Server: role in the token, role checked on the endpoint
+var claims = new[] { new Claim(ClaimTypes.Role, user.Role) };
+
+app.MapDelete("/api/orders/{id:int}", (int id) => Results.NoContent())
+   .RequireAuthorization(p => p.RequireRole("Admin"));
+```
+```ts
+// auth.service.ts
+roles = computed<string[]>(() => {
+  const token = this.accessToken();
+  if (!token) return [];
+  const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+  // ASP.NET Core writes the role under the long claim name unless mapping is changed
+  const raw = payload['role'] ?? payload['http://schemas.microsoft.com/ws/2008/06/identity/claims/role'];
+  return raw ? ([] as string[]).concat(raw) : [];
+});
+
+// role.guard.ts
+export const hasRole = (...allowed: string[]): CanActivateFn => () => {
+  const auth = inject(AuthService);
+  return allowed.some(r => auth.roles().includes(r)) || inject(Router).createUrlTree(['/forbidden']);
+};
+
+// routes
+{ path: 'admin', canActivate: [hasRole('Admin')], loadComponent: () => import('./admin.component').then(m => m.AdminComponent) }
+```
+> [!IMPORTANT]
+> The guard only improves the user experience. The token can be read and the browser code changed by anyone, so the API check (`RequireRole`) is the real security.
+
+**Why it matters:** `hasRole('Admin', 'Manager')` is a guard factory, so one function covers every route.
+
+### Example 4 — Q39: Outbox pattern with EF Core and a background publisher
+The answer describes the idea. This code saves the entity and the message in one transaction, and a worker publishes later.
+```csharp
+public class OutboxMessage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Type { get; set; } = default!;
+    public string Payload { get; set; } = default!;
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? ProcessedUtc { get; set; }
+}
+
+// 1) Same SaveChanges: either both rows are saved or none
+public async Task PlaceOrderAsync(Order order, CancellationToken ct)
+{
+    db.Orders.Add(order);
+    db.OutboxMessages.Add(new OutboxMessage
+    {
+        Type = nameof(OrderPlaced),
+        Payload = JsonSerializer.Serialize(new OrderPlaced(order.Id, order.Total))
+    });
+    await db.SaveChangesAsync(ct);
+}
+
+// 2) Background worker publishes pending messages
+public class OutboxPublisher(IServiceScopeFactory scopes, IMessageBus bus) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+            var batch = await db.OutboxMessages
+                .Where(m => m.ProcessedUtc == null)
+                .OrderBy(m => m.CreatedUtc).Take(20).ToListAsync(stop);
+
+            foreach (var m in batch)
+            {
+                await bus.PublishAsync(m.Type, m.Payload, messageId: m.Id, stop); // at-least-once
+                m.ProcessedUtc = DateTime.UtcNow;
+            }
+            await db.SaveChangesAsync(stop);
+            await Task.Delay(TimeSpan.FromSeconds(2), stop);
+        }
+    }
+}
+```
+**Why it matters:** publishing can fail and retry, so a message may arrive twice. The consumer must use the message `Id` as an inbox check (Q32) to stay idempotent.
+
+### Example 5 — Q42: Serve the Angular build from ASP.NET Core with deep-link fallback
+On Linux App Service there is no IIS rewrite, so refreshing `/orders/5` returns 404 unless the API serves `index.html` for unknown paths.
+```csharp
+// Program.cs
+var app = builder.Build();
+
+app.UseDefaultFiles();        // serves wwwroot/index.html for "/"
+app.UseStaticFiles();         // js, css, assets
+app.UseRouting();
+app.MapControllers();          // /api/... endpoints
+
+// Anything that is not an API route or a real file goes to Angular's router
+app.MapFallbackToFile("index.html");
+app.Run();
+```
+```text
+GET /api/orders      -> JSON from the controller
+GET /main-4F2A.js    -> static file
+GET /orders/5        -> index.html (Angular router shows the page)
+```
+```bash
+# Angular 17+ writes the browser build to dist/<project>/browser
+ng build --configuration production
+cp -r dist/my-app/browser/* ../Api/wwwroot/
+```
+> [!TIP]
+> `MapFallbackToFile` skips URLs that look like files (they contain a dot), so a missing `main.js` correctly returns 404 instead of HTML.
+
+**Why it matters:** the same fix works in Docker and on Linux. Without it, only the home page works after a browser refresh.
+
+### Example 6 — Q40: Multi-stage Dockerfile for Angular plus .NET 8
+Build the Angular app and the API in separate stages, then copy only the results into the small runtime image.
+```dockerfile
+# ---- Stage 1: Angular build
+FROM node:20-alpine AS web
+WORKDIR /web
+COPY client/package*.json ./
+RUN npm ci
+COPY client/ ./
+RUN npm run build -- --configuration production
+
+# ---- Stage 2: .NET build
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+COPY Api/*.csproj Api/
+RUN dotnet restore Api/Api.csproj
+COPY Api/ Api/
+RUN dotnet publish Api/Api.csproj -c Release -o /app/publish --no-restore
+
+# ---- Stage 3: runtime image (no SDK, no Node)
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
+WORKDIR /app
+COPY --from=build /app/publish .
+COPY --from=web /web/dist/my-app/browser ./wwwroot
+ENV ASPNETCORE_HTTP_PORTS=8080
+EXPOSE 8080
+USER app
+ENTRYPOINT ["dotnet", "Api.dll"]
+```
+```bash
+docker build -t orders-app .
+docker run -p 8080:8080 orders-app
+```
+**Why it matters:** the final image is a few hundred MB smaller because the SDK and `node_modules` are left in earlier stages. Copying the `.csproj` and `package.json` first lets Docker cache the restore layers.
+
+### Practice
+1. Write the RxJS line that makes a search box cancel the previous request (Q23).
+   **Answer:** `term$.pipe(debounceTime(300), distinctUntilChanged(), switchMap(t => this.http.get('/api/search', { params: { q: t } })))`
+2. Show the difference between `Subject` and `BehaviorSubject` (Q22) with output.
+   **Answer:**
+   ```ts
+   const s = new Subject<number>(); s.next(1); s.subscribe(v => console.log('S', v));        // prints nothing
+   const b = new BehaviorSubject<number>(1); b.subscribe(v => console.log('B', v));          // prints B 1 immediately
+   ```
+3. Which DI lifetime must the `OutboxPublisher` use for `AppDbContext`, and why does it create a scope?
+   **Answer:** `AppDbContext` is Scoped and `BackgroundService` is Singleton. The worker creates a scope for each loop with `IServiceScopeFactory`, so it never keeps one context for the whole app life.
+<!-- examples:end -->

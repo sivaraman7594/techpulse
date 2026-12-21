@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# .net- All other differences in dotnet (Claude)
+<!-- part: Interview Q&A — Differences Series -->
+# .NET A-to-Z Differences — C#, OOP, Collections, LINQ, Async, ASP.NET & EF (Claude)
 > From your notes · Claude · updated 4 Aug 2026
 
 <!-- visual:start -->
@@ -51,7 +51,7 @@ This is a master reference covering C# language, OOP, Collections, LINQ, Async/T
 
 ---
 
-# SECTION 1: C# LANGUAGE FUNDAMENTALS
+# .NET A-to-Z Differences — C#, OOP, Collections, LINQ, Async, ASP.NET & EF (Claude)
 
 ## 1.1 var vs dynamic vs object
 
@@ -262,7 +262,7 @@ public class Team
 
 ---
 
-# SECTION 2: OOP CONCEPTS
+# .NET A-to-Z Differences — C#, OOP, Collections, LINQ, Async, ASP.NET & EF (Claude)
 
 ## 2.1 The Four Pillars of OOP
 
@@ -294,7 +294,7 @@ public class Team
 
 ---
 
-# SECTION 3: COLLECTIONS & LINQ
+# .NET A-to-Z Differences — C#, OOP, Collections, LINQ, Async, ASP.NET & EF (Claude)
 
 ## 3.1 Array vs List vs Dictionary vs HashSet
 
@@ -368,7 +368,7 @@ var list = query.ToList();                             // executed now
 
 ---
 
-# SECTION 4: ASYNC, THREADING & MEMORY
+# .NET A-to-Z Differences — C#, OOP, Collections, LINQ, Async, ASP.NET & EF (Claude)
 
 ## 4.1 Thread vs Task vs Task<T>
 
@@ -440,7 +440,7 @@ using (var conn = new SqlConnection(connStr))
 
 ---
 
-# SECTION 5: ASP.NET CORE / WEB
+# .NET A-to-Z Differences — C#, OOP, Collections, LINQ, Async, ASP.NET & EF (Claude)
 
 ## 5.1 ASP.NET Web Forms vs MVC vs Web API vs Core MVC
 
@@ -518,7 +518,7 @@ services.AddCors(options =>
 
 ---
 
-# SECTION 6: ENTITY FRAMEWORK / DATA ACCESS
+# .NET A-to-Z Differences — C#, OOP, Collections, LINQ, Async, ASP.NET & EF (Claude)
 
 ## 6.1 EF Core vs ADO.NET vs Dapper
 
@@ -560,7 +560,7 @@ Functionally identical, but the async version doesn't block the calling thread �
 
 ---
 
-# SECTION 7: SECURITY
+# .NET A-to-Z Differences — C#, OOP, Collections, LINQ, Async, ASP.NET & EF (Claude)
 
 ## 7.1 Authentication vs Authorization (recap)
 See earlier — "who you are" vs "what you can access."
@@ -588,7 +588,7 @@ HTTPS encrypts data in transit using TLS/SSL, protecting against man-in-the-midd
 
 ---
 
-# SECTION 8: ARCHITECTURE & DESIGN
+# .NET A-to-Z Differences — C#, OOP, Collections, LINQ, Async, ASP.NET & EF (Claude)
 
 ## 8.1 Monolithic vs Microservices Architecture
 
@@ -638,7 +638,7 @@ Standard layering: **Presentation (UI)** → **Business Logic Layer (services)**
 
 ---
 
-# SECTION 9: TESTING
+# .NET A-to-Z Differences — C#, OOP, Collections, LINQ, Async, ASP.NET & EF (Claude)
 
 ## 9.1 Unit Testing vs Integration Testing
 
@@ -671,7 +671,7 @@ mockService.Setup(s => s.Send(It.IsAny<string>())).Returns(true);
 
 ---
 
-# SECTION 10: MISCELLANEOUS QUICK-FIRE DIFFERENCES
+# .NET A-to-Z Differences — C#, OOP, Collections, LINQ, Async, ASP.NET & EF (Claude)
 
 | Term A | Term B | Key Difference |
 |---|---|---|
@@ -694,3 +694,232 @@ mockService.Setup(s => s.Send(It.IsAny<string>())).Returns(true);
 2. Interviewers often follow up with **"why would you choose X over Y in a real project?"** — always be ready with a practical scenario.
 3. Practice explaining **async/await, EF Core loading strategies, and DI lifetimes** out loud — these are asked in almost every mid-to-senior .NET interview.
 4. Know at least one **real bug/scenario** you solved using each concept (e.g., "I used AsNoTracking to fix a slow reporting API").
+
+<!-- examples:start -->
+## More examples & practice
+
+This master list gives many differences as tables or one-liners. These examples turn six of the most asked ones into working code with output: middleware vs filters, EF Core loading, First vs Single, lock vs SemaphoreSlim, hashing vs encryption, and HttpClient reuse.
+
+### Example 1 — Middleware vs filters: who runs when
+Middleware wraps every request. An MVC filter wraps only controller actions. Logging in both shows the order and the difference.
+```csharp
+// Program.cs
+builder.Services.AddControllers(o => o.Filters.Add<TimingFilter>());
+var app = builder.Build();
+
+app.Use(async (ctx, next) =>
+{
+    Console.WriteLine($"[middleware] before {ctx.Request.Path}");
+    await next();
+    Console.WriteLine($"[middleware] after  {ctx.Response.StatusCode}");
+});
+
+app.MapGet("/ping", () => "pong");   // minimal endpoint: no MVC filters here
+app.MapControllers();
+app.Run();
+
+public sealed class TimingFilter : IActionFilter
+{
+    public void OnActionExecuting(ActionExecutingContext context) =>
+        Console.WriteLine($"[filter]     before action {context.ActionDescriptor.DisplayName}");
+
+    public void OnActionExecuted(ActionExecutedContext context) =>
+        Console.WriteLine("[filter]     after action");
+}
+
+[ApiController, Route("api/[controller]")]
+public class OrdersController : ControllerBase
+{
+    [HttpGet] public IActionResult Get() { Console.WriteLine("[action]     running"); return Ok(); }
+}
+```
+```text
+GET /ping
+[middleware] before /ping
+[middleware] after  200
+
+GET /api/orders
+[middleware] before /api/orders
+[filter]     before action MyApp.OrdersController.Get (MyApp)
+[action]     running
+[filter]     after action
+[middleware] after  200
+```
+**Why it matters:** Use middleware for cross-cutting concerns that apply to everything (logging, CORS, exception handling). Use filters when you need MVC context such as the action arguments or `ModelState`.
+
+### Example 2 — Eager, explicit and lazy loading, and the N+1 problem
+Same question ("orders with their customer") answered three ways. Schema: `Orders(OrderId, CustomerId, OrderDate, Amount)`, `Customers(CustomerId, Name, City)`.
+```csharp
+// Eager: one query with a JOIN
+var eager = await db.Orders.Include(o => o.Customer).AsNoTracking().ToListAsync();
+
+// Explicit: you decide when to load, one extra query per call
+var order = await db.Orders.FirstAsync();
+await db.Entry(order).Reference(o => o.Customer).LoadAsync();
+
+// Lazy (needs Microsoft.EntityFrameworkCore.Proxies, UseLazyLoadingProxies(), and virtual navigations)
+var orders = await db.Orders.ToListAsync();
+foreach (var o in orders)
+    Console.WriteLine(o.Customer.Name);     // each access sends another query: N+1
+```
+```sql
+-- Eager loading: 1 query
+SELECT [o].[OrderId], [o].[Amount], [o].[CustomerId], [o].[OrderDate],
+       [c].[CustomerId], [c].[City], [c].[Name]
+FROM [Orders] AS [o]
+INNER JOIN [Customers] AS [c] ON [o].[CustomerId] = [c].[CustomerId]
+
+-- Lazy loading with 100 orders: 1 + 100 queries
+SELECT ... FROM [Orders] AS [o]
+SELECT ... FROM [Customers] AS [c] WHERE [c].[CustomerId] = @p0   -- repeated per order
+```
+> [!WARNING]
+> Lazy loading hides database calls inside property getters. In web APIs, prefer `Include` or a `Select` projection and keep lazy loading off.
+
+### Example 3 — First, FirstOrDefault, Single and SingleOrDefault in action
+The table lists the behaviour. This code runs each case and prints the result or the exception message.
+```csharp
+int[] nums = [1, 2, 3, 4];
+
+static string Try(Func<object?> f)
+{
+    try { return f()?.ToString() ?? "null"; }
+    catch (Exception e) { return $"{e.GetType().Name}: {e.Message}"; }
+}
+
+Console.WriteLine(Try(() => nums.First(n => n > 1)));
+Console.WriteLine(Try(() => nums.First(n => n > 10)));
+Console.WriteLine(Try(() => nums.FirstOrDefault(n => n > 10)));
+Console.WriteLine(Try(() => nums.FirstOrDefault(n => n > 10, -1)));   // .NET 6+: custom default
+Console.WriteLine(Try(() => nums.Single(n => n > 1)));
+Console.WriteLine(Try(() => nums.SingleOrDefault(n => n == 3)));
+Console.WriteLine(Try(() => nums.SingleOrDefault(n => n > 1)));
+```
+```text
+2
+InvalidOperationException: Sequence contains no matching element
+0
+-1
+InvalidOperationException: Sequence contains more than one matching element
+3
+InvalidOperationException: Sequence contains more than one matching element
+```
+**Why it matters:** Use `Single` when more than one match means a data bug (for example, a unique email). `FirstOrDefault` on a number type returns `0`, which can be confused with a real value, so use the `-1` overload or check for `Any()`.
+
+### Example 4 — lock vs SemaphoreSlim in async code
+`lock` is fine for short synchronous work, but you cannot `await` inside it. `SemaphoreSlim` can be awaited, and it can also limit concurrency to more than one.
+```csharp
+// Does not compile: error CS1996 "Cannot await in the body of a lock statement"
+// lock (_gate) { await SaveAsync(); }
+
+public sealed class Importer
+{
+    private readonly SemaphoreSlim _one = new(1, 1);        // mutual exclusion
+    private readonly SemaphoreSlim _three = new(3, 3);      // at most 3 at a time
+
+    public async Task SaveSafelyAsync(Func<Task> save)
+    {
+        await _one.WaitAsync();
+        try { await save(); }
+        finally { _one.Release(); }                          // always release
+    }
+
+    public async Task<string> DownloadAsync(HttpClient http, string url)
+    {
+        await _three.WaitAsync();
+        try { return await http.GetStringAsync(url); }
+        finally { _three.Release(); }
+    }
+}
+```
+**Why it matters:** `Monitor`/`lock` ties the lock to a thread, but after an `await` the code may continue on another thread. `SemaphoreSlim` is not tied to a thread, so it is the right tool in async code.
+
+### Example 5 — Hashing a password vs encrypting data
+Passwords are hashed (one-way, with a salt). Data you must read back is encrypted (two-way, with a key).
+```csharp
+using System.Security.Cryptography;
+using System.Text;
+
+static string HashPassword(string password)
+{
+    const int iterations = 600_000;
+    var salt = RandomNumberGenerator.GetBytes(16);
+    var key = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, 32);
+    return $"{iterations}.{Convert.ToBase64String(salt)}.{Convert.ToBase64String(key)}";
+}
+
+static bool VerifyPassword(string password, string stored)
+{
+    var parts = stored.Split('.');
+    var iterations = int.Parse(parts[0]);
+    var salt = Convert.FromBase64String(parts[1]);
+    var expected = Convert.FromBase64String(parts[2]);
+    var actual = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, expected.Length);
+    return CryptographicOperations.FixedTimeEquals(actual, expected);   // constant-time compare
+}
+
+var h1 = HashPassword("P@ssw0rd");
+var h2 = HashPassword("P@ssw0rd");
+Console.WriteLine(h1 == h2);                          // False: different random salt
+Console.WriteLine(VerifyPassword("P@ssw0rd", h1));    // True
+Console.WriteLine(VerifyPassword("wrong", h1));       // False
+
+// Encryption: reversible with the key (AES-GCM)
+var key = RandomNumberGenerator.GetBytes(32);
+var nonce = RandomNumberGenerator.GetBytes(AesGcm.NonceByteSizes.MaxSize);   // 12 bytes
+var plain = Encoding.UTF8.GetBytes("card 4111-1111");
+var cipher = new byte[plain.Length];
+var tag = new byte[AesGcm.TagByteSizes.MaxSize];                              // 16 bytes
+
+using var aes = new AesGcm(key, tag.Length);
+aes.Encrypt(nonce, plain, cipher, tag);
+
+var decrypted = new byte[cipher.Length];
+aes.Decrypt(nonce, cipher, tag, decrypted);
+Console.WriteLine(Encoding.UTF8.GetString(decrypted));
+```
+```text
+False
+True
+False
+card 4111-1111
+```
+> [!TIP]
+> In a real ASP.NET Core app use `PasswordHasher<TUser>` from Identity instead of writing your own. The code above only shows the idea.
+
+### Example 6 — HttpClient: one per request vs IHttpClientFactory
+The quick-fire table says to reuse `HttpClient`. The factory does this for you and also handles DNS changes.
+```csharp
+// Bad: each call opens new sockets that stay in TIME_WAIT, so under load you get SocketException
+public async Task<string> GetBadAsync(string url)
+{
+    using var client = new HttpClient();
+    return await client.GetStringAsync(url);
+}
+
+// Good: a typed client registered once
+builder.Services.AddHttpClient<GitHubClient>(c =>
+{
+    c.BaseAddress = new Uri("https://api.github.com/");
+    c.DefaultRequestHeaders.UserAgent.ParseAdd("my-app");
+    c.Timeout = TimeSpan.FromSeconds(10);
+});
+
+public sealed class GitHubClient(HttpClient http)
+{
+    public Task<string> GetRepoAsync(string owner, string repo) =>
+        http.GetStringAsync($"repos/{owner}/{repo}");
+}
+
+app.MapGet("/repo/{owner}/{name}", (string owner, string name, GitHubClient gh) => gh.GetRepoAsync(owner, name));
+```
+**Why it matters:** The factory pools and recycles the underlying handlers, which avoids socket exhaustion and stale DNS. It is also where you add retry policies later.
+
+### Practice
+1. Which of `Where`, `ToList`, `Select`, `Count` run immediately?
+   **Answer:** `ToList` and `Count` run immediately. `Where` and `Select` are deferred until you enumerate the result.
+2. You need to guarantee that only one request at a time refreshes a cache, and the refresh calls `await httpClient.GetAsync(...)`. Which primitive do you use?
+   **Answer:** `SemaphoreSlim(1, 1)` with `await WaitAsync()` and `Release()` in a `finally` block. `lock` does not allow `await`.
+3. Why do two hashes of the same password differ, and how can login still work?
+   **Answer:** Each hash uses a new random salt. The salt is stored next to the hash, so at login you re-hash the typed password with the stored salt and compare the results.
+<!-- examples:end -->

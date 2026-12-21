@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Angular complete guide material (Claude)
+<!-- part: Fundamentals & Complete Guides -->
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 > From your notes · Claude · updated 28 Jul 2026
 
 <!-- visual:start -->
@@ -56,7 +56,7 @@ export class EmployeeService {
 
 ---
 
-# 1. Angular Fundamentals
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ## 1.1 What is Angular?
 A TypeScript-based front-end framework by Google for building single-page applications (SPAs) with a component-based architecture, built-in routing, forms, HTTP client, and dependency injection.
@@ -94,7 +94,7 @@ tsconfig.json
 
 ---
 
-# 2. Components — The Building Block
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ```typescript
 // employee.component.ts
@@ -145,7 +145,7 @@ export class EmployeeComponent { }
 
 ---
 
-# 3. Data Binding (All 4 Types)
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ```html
 <!-- 1. Interpolation (component -> view, one-way) -->
@@ -172,7 +172,7 @@ export class EmployeeComponent { }
 
 ---
 
-# 4. Directives
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ## 4.1 Structural Directives (change DOM structure)
 
@@ -249,7 +249,7 @@ export class HighlightDirective {
 
 ---
 
-# 5. Pipes (Transform Data in Templates)
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ```html
 <p>{{ birthDate | date:'dd-MM-yyyy' }}</p>
@@ -286,7 +286,7 @@ export class TruncatePipe implements PipeTransform {
 
 ---
 
-# 6. Component Communication
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ## 6.1 @Input() — Parent to Child
 
@@ -340,7 +340,7 @@ export class DataSharingService {
 
 ---
 
-# 7. Lifecycle Hooks
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ```typescript
 export class DemoComponent implements OnInit, OnChanges, OnDestroy, AfterViewInit {
@@ -364,7 +364,7 @@ export class DemoComponent implements OnInit, OnChanges, OnDestroy, AfterViewIni
 
 ---
 
-# 8. Services & Dependency Injection
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ```typescript
 @Injectable({ providedIn: 'root' })   // singleton, tree-shakable, available app-wide
@@ -400,7 +400,7 @@ export class EmployeeListComponent {
 
 ---
 
-# 9. Routing
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ```typescript
 // app.routes.ts
@@ -475,7 +475,7 @@ export const authGuard: CanActivateFn = (route, state) => {
 
 ---
 
-# 10. Forms
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ## 10.1 Template-Driven Forms
 
@@ -555,7 +555,7 @@ export function noSpecialCharsValidator(control: AbstractControl): ValidationErr
 
 ---
 
-# 11. HTTP Client & Interceptors
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ```typescript
 // main.ts
@@ -610,7 +610,7 @@ this.http.get<Employee[]>('/api/employees').pipe(
 
 ---
 
-# 12. RxJS & Observables
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ## 12.1 Observable Basics
 
@@ -702,7 +702,7 @@ ngOnDestroy() {
 
 ---
 
-# 13. Signals (Angular 16+, the modern reactivity model)
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ```typescript
 export class CounterComponent {
@@ -738,7 +738,7 @@ export class CounterComponent {
 
 ---
 
-# 14. Change Detection
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ## 14.1 Default vs OnPush Strategy
 
@@ -761,7 +761,7 @@ export class EmployeeComponent { }
 
 ---
 
-# 15. Modules (NgModule — legacy but still widely used)
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ```typescript
 @NgModule({
@@ -783,7 +783,7 @@ export class AppModule { }
 
 ---
 
-# 16. Lazy Loading
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ```typescript
 // admin.routes.ts
@@ -804,7 +804,7 @@ export const ADMIN_ROUTES: Routes = [
 
 ---
 
-# 17. State Management
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ## 17.1 Simple State (Service + Signals/BehaviorSubject) — good for small/medium apps
 
@@ -851,7 +851,7 @@ addEmployee(emp: Employee) { this.store.dispatch(addEmployee({ employee: emp }))
 
 ---
 
-# 18. Content Projection (ng-content)
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ```typescript
 // card.component.ts
@@ -877,7 +877,7 @@ export class CardComponent { }
 
 ---
 
-# 19. Testing
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ## 19.1 Unit Testing a Component (Jasmine + Karma)
 
@@ -945,7 +945,7 @@ describe('EmployeeService', () => {
 
 ---
 
-# 20. Performance Optimization
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 | Technique | Description |
 |---|---|
@@ -972,7 +972,7 @@ describe('EmployeeService', () => {
 
 ---
 
-# 21. Angular CLI Commands Cheat Sheet
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 ```bash
 ng new my-app                          # create new project
@@ -988,7 +988,7 @@ ng update                              # update Angular packages
 
 ---
 
-# 22. Angular Version Evolution (Quick Context)
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 | Version | Notable Feature |
 |---|---|
@@ -1001,7 +1001,7 @@ ng update                              # update Angular packages
 
 ---
 
-# 23. Quick-Fire Angular Differences Table
+# Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)
 
 | Term A | Term B | Key Difference |
 |---|---|---|
@@ -1026,3 +1026,243 @@ ng update                              # update Angular packages
 3. Know **switchMap vs mergeMap vs concatMap vs exhaustMap** with a one-line real-world example each — asked constantly.
 4. Be able to build a **Reactive Form with custom validation** live — a very common practical/whiteboard task.
 5. Understand **why standalone components are now preferred** over NgModules for new projects.
+
+<!-- examples:start -->
+## More examples & practice
+
+This reference gives tables for the RxJS operators, Subjects, guards and NgModules, but little code to run. These examples show the four flattening operators side by side, Subjects with output, an async validator, `CanDeactivate` plus `Resolve`, a signal-based search, and the classic NgModule setup.
+
+### Example 1 — switchMap vs mergeMap vs concatMap vs exhaustMap, side by side (Section 12.2)
+The same three clicks and the same slow request, run through each operator. Each request takes 250 ms and the clicks arrive at 100, 200 and 300 ms.
+```ts
+import { interval, map, take, timer, switchMap, mergeMap, concatMap, exhaustMap } from 'rxjs';
+
+const clicks$ = interval(100).pipe(take(3), map(i => i + 1));        // 1 at 100ms, 2 at 200ms, 3 at 300ms
+const request = (id: number) => timer(250).pipe(map(() => `response ${id}`));
+
+clicks$.pipe(switchMap(request)).subscribe(v => console.log('switchMap:', v));
+clicks$.pipe(mergeMap(request)).subscribe(v => console.log('mergeMap:', v));
+clicks$.pipe(concatMap(request)).subscribe(v => console.log('concatMap:', v));
+clicks$.pipe(exhaustMap(request)).subscribe(v => console.log('exhaustMap:', v));
+```
+| Operator | Responses you receive | Finishes at | Real-world use |
+|---|---|---|---|
+| switchMap | only `response 3` (1 and 2 were cancelled) | about 550 ms | search as you type |
+| mergeMap | `response 1`, `2`, `3` (in the order they finish) | about 550 ms | independent uploads |
+| concatMap | `response 1`, `2`, `3` one after another | about 850 ms | saving changes in order |
+| exhaustMap | only `response 1` (clicks 2 and 3 were ignored) | about 350 ms | login or submit button |
+
+**Why it matters:** the question is always "what should happen to the old request when a new event arrives": cancel it, run both, queue it, or ignore the new one.
+
+### Example 2 — Subject, BehaviorSubject and ReplaySubject for a late subscriber (Section 12.3)
+The note lists the three types in comments. This code shows what a subscriber that arrives late actually receives.
+```ts
+import { Subject, BehaviorSubject, ReplaySubject } from 'rxjs';
+
+const subject = new Subject<number>();
+subject.next(1);
+subject.subscribe(v => console.log('Subject', v));        // joins after 1 was sent
+subject.next(2);
+
+const behavior = new BehaviorSubject<number>(0);
+behavior.next(1);
+behavior.subscribe(v => console.log('BehaviorSubject', v)); // gets the current value at once
+behavior.next(2);
+
+const replay = new ReplaySubject<number>(2);              // remember the last 2 values
+replay.next(1); replay.next(2); replay.next(3);
+replay.subscribe(v => console.log('ReplaySubject', v));
+replay.next(4);
+```
+```text
+Subject 2
+BehaviorSubject 1
+BehaviorSubject 2
+ReplaySubject 2
+ReplaySubject 3
+ReplaySubject 4
+```
+**Why it matters:** use `BehaviorSubject` for "current state" (logged-in user, selected item) because a new component always gets a value straight away.
+
+### Example 3 — Async validator: is this email already taken? (Section 10.2)
+The note only shows a synchronous custom validator. A check against the server needs an async validator, which returns an Observable.
+```ts
+import { AbstractControl, AsyncValidatorFn, ValidationErrors } from '@angular/forms';
+import { Observable, catchError, map, of, switchMap, timer } from 'rxjs';
+
+@Injectable({ providedIn: 'root' })
+export class EmployeeApi {
+  private http = inject(HttpClient);
+  emailExists(email: string): Observable<boolean> {
+    return this.http.get<boolean>('/api/employees/email-exists', { params: { email } });
+  }
+}
+
+export function uniqueEmailValidator(api: EmployeeApi): AsyncValidatorFn {
+  return (control: AbstractControl): Observable<ValidationErrors | null> => {
+    if (!control.value) return of(null);
+    return timer(400).pipe(                          // simple debounce: a new keystroke cancels this one
+      switchMap(() => api.emailExists(control.value)),
+      map(exists => (exists ? { emailTaken: true } : null)),
+      catchError(() => of(null))                     // do not block the form if the server fails
+    );
+  };
+}
+
+// In the component
+private api = inject(EmployeeApi);
+email = new FormControl('', {
+  nonNullable: true,
+  validators: [Validators.required, Validators.email],
+  asyncValidators: [uniqueEmailValidator(this.api)]
+});
+```
+```html
+<input [formControl]="email" placeholder="Email">
+@if (email.pending) { <small>Checking...</small> }
+@if (email.hasError('emailTaken')) { <small>This email is already used</small> }
+```
+While the request runs, `email.status` is `PENDING`. If the API returns `true`, the status becomes `INVALID` with `{ emailTaken: true }`.
+
+> [!TIP]
+> Async validators only run after all sync validators pass, so the server is not called for an empty or badly formatted email.
+
+### Example 4 — Unsaved changes warning with CanDeactivate and a Resolve (Section 9.1)
+The guard table lists `CanDeactivate` and `Resolve` but does not show them. Here they protect an edit page.
+```ts
+// guards and resolver
+export interface HasUnsavedChanges { hasUnsavedChanges(): boolean; }
+
+export const unsavedChangesGuard: CanDeactivateFn<HasUnsavedChanges> = component =>
+  !component.hasUnsavedChanges() || confirm('You have unsaved changes. Leave anyway?');
+
+export const employeeResolver: ResolveFn<Employee> = route =>
+  inject(EmployeeService).getById(Number(route.paramMap.get('id')));
+
+// routes
+{
+  path: 'employees/:id/edit',
+  component: EmployeeEditComponent,
+  canDeactivate: [unsavedChangesGuard],
+  resolve: { employee: employeeResolver }       // data is loaded BEFORE the page opens
+}
+
+// component
+@Component({
+  selector: 'app-employee-edit',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `<input [formControl]="name"> <button (click)="save()">Save</button>`
+})
+export class EmployeeEditComponent implements HasUnsavedChanges {
+  private employee: Employee = inject(ActivatedRoute).snapshot.data['employee'];
+  name = new FormControl(this.employee.name, { nonNullable: true });
+
+  hasUnsavedChanges() { return this.name.dirty; }
+  save() { /* call API, then */ this.name.markAsPristine(); }
+}
+```
+If the user types a new name and clicks another link, a confirm box appears. After Save, `markAsPristine()` lets navigation continue silently.
+
+**Why it matters:** with the resolver the component always starts with data, so there is no half-empty page and no loading flags.
+
+### Example 5 — Search box with RxJS inside and signals outside (Section 13 interop)
+Signals are good for state in the template. RxJS is good for timing. `toSignal()` joins them and unsubscribes automatically.
+```ts
+import { Component, computed, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { debounceTime, distinctUntilChanged, startWith, switchMap } from 'rxjs';
+
+@Component({
+  selector: 'app-employee-search',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    <input [formControl]="search" placeholder="Search employees">
+    <p>{{ count() }} result(s)</p>
+    <ul>
+      @for (e of results(); track e.id) { <li>{{ e.name }}</li> } @empty { <li>No matches</li> }
+    </ul>
+  `
+})
+export class EmployeeSearchComponent {
+  private api = inject(EmployeeService);          // has search(term): Observable<Employee[]>
+  search = new FormControl('', { nonNullable: true });
+
+  results = toSignal(
+    this.search.valueChanges.pipe(
+      startWith(''),
+      debounceTime(300),
+      distinctUntilChanged(),
+      switchMap(term => this.api.search(term))
+    ),
+    { initialValue: [] as Employee[] }
+  );
+  count = computed(() => this.results().length);
+}
+```
+Typing "ra" quickly sends one request for `ra` after 300 ms of silence. The list and the count update together. There is no `subscribe` and no `ngOnDestroy`.
+
+### Example 6 — The classic NgModule app with a lazy feature module (Section 15)
+The note shows only `AppModule`. This is the full NgModule way, in case you work on an older code base.
+```ts
+// main.ts
+platformBrowserDynamic().bootstrapModule(AppModule).catch(err => console.error(err));
+
+// app.module.ts
+@NgModule({
+  declarations: [AppComponent, HomeComponent],
+  imports: [BrowserModule, AppRoutingModule],
+  providers: [provideHttpClient(withInterceptorsFromDi())],   // replaces HttpClientModule (deprecated in v18)
+  bootstrap: [AppComponent]
+})
+export class AppModule {}
+
+// app-routing.module.ts
+const routes: Routes = [
+  { path: '', component: HomeComponent },
+  { path: 'employees', loadChildren: () => import('./employees/employees.module').then(m => m.EmployeesModule) }
+];
+@NgModule({ imports: [RouterModule.forRoot(routes)], exports: [RouterModule] })
+export class AppRoutingModule {}
+
+// employees/employees.module.ts  (lazy feature module)
+@NgModule({
+  declarations: [EmployeeListComponent, EmployeeDetailComponent],
+  imports: [CommonModule, ReactiveFormsModule, EmployeesRoutingModule]
+})
+export class EmployeesModule {}
+
+// employees/employees-routing.module.ts
+const routes: Routes = [
+  { path: '', component: EmployeeListComponent },
+  { path: ':id', component: EmployeeDetailComponent }
+];
+@NgModule({ imports: [RouterModule.forChild(routes)], exports: [RouterModule] })
+export class EmployeesRoutingModule {}
+```
+> [!WARNING]
+> In Angular 19 and later, components are standalone by default. A component that is listed in `declarations` of an NgModule must be written with `standalone: false`.
+
+**Why it matters:** compare the number of files with the standalone version (`loadChildren` pointing to a routes array). That difference is why standalone is the new default.
+
+### Practice
+1. A "Pay" button must not send two payments if the user double-clicks. Which operator, and how?
+   **Answer:** `exhaustMap`:
+   ```ts
+   fromEvent(button, 'click').pipe(exhaustMap(() => this.api.pay(order))).subscribe();
+   ```
+2. A new component must always get the last selected department, even if it is created after the selection. Which Subject type?
+   **Answer:** `BehaviorSubject<Department | null>(null)` (current value), or `ReplaySubject<Department>(1)` if there is no sensible initial value.
+3. Write a pure pipe `initials` that turns `"Raj Kumar"` into `"RK"`.
+   **Answer:**
+   ```ts
+   @Pipe({ name: 'initials', standalone: true })
+   export class InitialsPipe implements PipeTransform {
+     transform(value: string): string {
+       return value.split(' ').filter(Boolean).map(w => w[0].toUpperCase()).join('');
+     }
+   }
+   ```
+<!-- examples:end -->

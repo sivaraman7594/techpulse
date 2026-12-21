@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# Multiple Inheritance, Abstract Classes, Challenges
+<!-- part: .NET Fundamentals, OOP & SOLID -->
+# Multiple Inheritance & Abstract Classes — Printer Scenario and Design Challenges
 > From your notes · OOPS · updated 5 Mar 2026
 
 <!-- visual:start -->
@@ -292,3 +292,166 @@ public class ModernPrinter : Device, IPrinter
 1.  **Favor Composition over Inheritance:** Do not try to build a giant hierarchy of classes to share code (`Vehicle` -> `Car` -> `SportsCar` -> `RaceCar`). It becomes brittle. Use Interfaces for capabilities and inject shared logic via services.
 2.  **Use Abstract Classes for "Template Method" Pattern:** Define the skeleton of an algorithm in the abstract base class (e.g., `ProcessOrder()` -> `Validate()` -> `Save()` -> `Notify()`), and force the child classes to override only specific steps (`Validate` and `Save`).
 3.  **Use Interfaces for Decoupling:** If your class depends on `SqlDatabase`, you are stuck. If it depends on `IDataRepository`, you can swap it for `MockDatabase` or `OracleDatabase` easily. This is the core of Test-Driven Development (TDD).
+
+<!-- examples:start -->
+## More examples & practice
+
+The note explains the diamond problem, composition and the Template Method pattern in words. These examples add runnable code for each: a diamond with interfaces, the Template Method, and swapping a print engine through DI.
+
+### Example 1 — The diamond problem can come back with default interface methods
+Since C# 8 an interface can have a default method body. If two interfaces override the same default method, a class that implements both must pick a winner, or the code does not compile.
+```csharp
+public interface IWriter
+{
+    void Write(string message) => Console.WriteLine($"[base] {message}");
+}
+public interface IFileWriter : IWriter
+{
+    void IWriter.Write(string message) => Console.WriteLine($"[file] {message}");
+}
+public interface IConsoleWriter : IWriter
+{
+    void IWriter.Write(string message) => Console.WriteLine($"[console] {message}");
+}
+
+// Without the explicit member below this is error CS8705:
+// "Interface member 'IWriter.Write(string)' does not have a most specific implementation"
+public class AppWriter : IFileWriter, IConsoleWriter
+{
+    void IWriter.Write(string message)
+    {
+        Console.WriteLine($"[file] {message}");
+        Console.WriteLine($"[console] {message}");
+    }
+}
+
+IWriter writer = new AppWriter();
+writer.Write("started");
+```
+```text
+[file] started
+[console] started
+```
+**Why it matters:** interfaces have no state, so the ambiguity is only about behavior, and the compiler forces you to resolve it. The two-copies-of-a-field problem from C++ cannot happen.
+
+### Example 2 — Template Method in an abstract base class
+The advice says to put the skeleton of `ProcessOrder()` in an abstract class and let children override only some steps. Here it is in code.
+```csharp
+public record Order(int Id, decimal Amount);
+
+public abstract class OrderProcessor
+{
+    // The skeleton. Not virtual, so children cannot change the order of the steps.
+    public void ProcessOrder(Order order)
+    {
+        Validate(order);
+        Save(order);
+        Notify(order);
+    }
+
+    protected abstract void Validate(Order order);   // children MUST provide
+    protected abstract void Save(Order order);       // children MUST provide
+    protected virtual void Notify(Order order)       // children MAY change
+        => Console.WriteLine($"Email sent for order {order.Id}");
+}
+
+public class OnlineOrderProcessor : OrderProcessor
+{
+    protected override void Validate(Order order)
+    {
+        if (order.Amount <= 0) throw new ArgumentException("Amount must be positive");
+    }
+    protected override void Save(Order order) => Console.WriteLine($"Saved order {order.Id} to SQL");
+}
+
+public class StoreOrderProcessor : OrderProcessor
+{
+    protected override void Validate(Order order) { /* cashier already checked */ }
+    protected override void Save(Order order) => Console.WriteLine($"Saved order {order.Id} to local file");
+    protected override void Notify(Order order) => Console.WriteLine("Printed paper receipt");
+}
+
+new OnlineOrderProcessor().ProcessOrder(new Order(1, 99m));
+new StoreOrderProcessor().ProcessOrder(new Order(2, 15m));
+```
+```text
+Saved order 1 to SQL
+Email sent for order 1
+Saved order 2 to local file
+Printed paper receipt
+```
+**Why it matters:** the workflow lives in one place, and each child only fills in the steps that differ.
+
+### Example 3 — Composition with an interface: swap the print engine
+The note's `ModernPrinter` creates `new LaserPrintEngine()` inside itself. That is composition, but it is still hard to replace or test. Depend on an interface and inject it.
+```csharp
+public interface IPrintEngine
+{
+    void Print(string content);
+}
+
+public class LaserPrintEngine : IPrintEngine
+{
+    public void Print(string content) => Console.WriteLine("Laser Printing: " + content);
+}
+
+public class ModernPrinter(IPrintEngine engine) : IPrinter
+{
+    public void Print(string content) => engine.Print(content);   // delegate
+}
+
+// Registration (any host / ASP.NET Core)
+services.AddSingleton<IPrintEngine, LaserPrintEngine>();
+services.AddTransient<IPrinter, ModernPrinter>();
+
+// Unit test with a hand-written fake, no real printer needed
+public class FakePrintEngine : IPrintEngine
+{
+    public List<string> Printed { get; } = new();
+    public void Print(string content) => Printed.Add(content);
+}
+
+[Fact]
+public void Printer_delegates_to_engine()
+{
+    var fake = new FakePrintEngine();
+    IPrinter printer = new ModernPrinter(fake);
+
+    printer.Print("Invoice 42");
+
+    Assert.Equal(new[] { "Invoice 42" }, fake.Printed);
+}
+```
+**Why it matters:** five different machines can share one engine, and a future InkjetEngine is a one-line change in the registration.
+
+### Example 4 — Two abstract classes cannot be combined
+This is the compiler error behind the diamond problem for classes.
+```csharp
+public abstract class Camera : Device { }
+public abstract class Phone : Device { }
+
+// error CS1721: Class 'SmartPhone' cannot have multiple base classes: 'Camera' and 'Phone'
+public class SmartPhone : Camera, Phone { }
+
+// The C# way: one base class, capabilities as interfaces, shared work by composition
+public interface ICamera { byte[] TakePhoto(); }
+public interface IPhone  { void Call(string number); }
+
+public class SmartPhone : Device, ICamera, IPhone
+{
+    public override void Initialize() => Console.WriteLine("Booting phone");
+    public byte[] TakePhoto() => new byte[] { 0xFF, 0xD8 };
+    public void Call(string number) => Console.WriteLine($"Calling {number}");
+}
+```
+> [!TIP]
+> In an interview, show both: the line that does not compile, and the version with one base class plus interfaces.
+
+### Practice
+1. In Example 1, how do you call the `IFileWriter` version only, from outside the class?
+   **Answer:** you cannot choose it, because `AppWriter` replaced it. If a class does not implement `IWriter.Write` itself and only one interface overrides it, that override is used. With two competing overrides the class must supply its own.
+2. Make `OrderProcessor.ProcessOrder` impossible to override, even if someone later makes it `virtual` in a derived class chain.
+   **Answer:** it is already non-virtual, so it cannot be overridden. If a child overrides `Notify` and you want to stop further overrides, write `protected sealed override void Notify(Order order)`.
+3. A class implements `IPrinter.Print` explicitly: `void IPrinter.Print(string c) { }`. Can you add `public` to it?
+   **Answer:** no. Explicit interface members have no access modifier, and they can only be called through a variable of the interface type.
+<!-- examples:end -->

@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Set 1 - Authentication, JWT & Token Management, Web API Core & Architecture, Azure Functions (Serverless),…
+<!-- part: Real-Time Scenarios & Challenges -->
+# Scenario Set 1 — Authentication, JWT, Web API Core, Azure Functions & Blob Storage
 > From your notes · .net core scenarios · updated 18 Mar 2026
 
 <!-- visual:start -->
@@ -740,3 +740,327 @@ app.MapGet("/api/products/{id}", async (int id, AppDbContext db) =>
 50. **Azure Service Bus Queue:** Sending/Receiving messages from Queues.
 
 *(Due to length constraints, the code for scenarios 31-50 was summarized, but they follow the same implementation patterns as the first 30.)*
+
+<!-- examples:start -->
+## More examples & practice
+
+The scenarios in this set show the basic version of each idea. These examples go one step further on real problems: rotating refresh tokens, debugging expired tokens, an EF Core audit trail, running behind a proxy, a modern Azure Functions blob trigger and Service Bus messaging.
+
+### Example 1 — Refresh token rotation with reuse detection (Scenario 6)
+**Problem:** the basic refresh endpoint compares a plain-text token and never replaces it, so a stolen refresh token works until it expires.
+**Fix:** store only a hash, issue a new refresh token on every use, and treat a reused (already revoked) token as theft.
+```csharp
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+
+public class RefreshToken
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public User User { get; set; } = null!;
+    public string TokenHash { get; set; } = "";
+    public DateTime ExpiresAt { get; set; }
+    public DateTime? RevokedAt { get; set; }
+    public string? ReplacedByHash { get; set; }
+}
+
+public record RefreshRequest(string RefreshToken);
+
+public static class TokenHelper
+{
+    public static string NewToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
+    public static string Hash(string token) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+}
+
+// ITokenService.CreateAccessToken(user) is the GenerateToken method from Scenario 1
+app.MapPost("/auth/refresh", async (RefreshRequest req, AppDbContext db, ITokenService tokens) =>
+{
+    var hash = TokenHelper.Hash(req.RefreshToken);
+    var stored = await db.RefreshTokens.Include(t => t.User)
+                         .SingleOrDefaultAsync(t => t.TokenHash == hash);
+    if (stored is null) return Results.Unauthorized();
+
+    if (stored.RevokedAt is not null)
+    {
+        // An old token came back: someone copied it. Kill every active session of this user.
+        await db.RefreshTokens
+            .Where(t => t.UserId == stored.UserId && t.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, DateTime.UtcNow));
+        return Results.Unauthorized();
+    }
+    if (stored.ExpiresAt < DateTime.UtcNow) return Results.Unauthorized();
+
+    var newRefresh = TokenHelper.NewToken();
+    stored.RevokedAt = DateTime.UtcNow;
+    stored.ReplacedByHash = TokenHelper.Hash(newRefresh);
+    db.RefreshTokens.Add(new RefreshToken
+    {
+        UserId = stored.UserId,
+        TokenHash = stored.ReplacedByHash,
+        ExpiresAt = DateTime.UtcNow.AddDays(7)
+    });
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { accessToken = tokens.CreateAccessToken(stored.User), refreshToken = newRefresh });
+});
+```
+```text
+POST /auth/refresh {refreshToken: "A"} -> 200 {accessToken: "...", refreshToken: "B"}   (A is now revoked)
+POST /auth/refresh {refreshToken: "B"} -> 200 {accessToken: "...", refreshToken: "C"}
+POST /auth/refresh {refreshToken: "A"} -> 401, and B/C are revoked too: user must log in again
+```
+**Why it matters:** a database leak exposes only hashes, and a stolen token is detected the first time the real user or the thief uses an old one.
+
+### Example 2 — "My token is valid but I get 401": read the real reason
+**Problem:** clients get a bare 401 and cannot tell an expired token from a wrong audience. The server can say why, and the SPA can refresh only when the token expired.
+```csharp
+.AddJwtBearer(options =>
+{
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidateAudience = true,
+        ValidateLifetime = true,
+        ValidateIssuerSigningKey = true,
+        ValidIssuer = builder.Configuration["JwtSettings:Issuer"],
+        ValidAudience = builder.Configuration["JwtSettings:Audience"],
+        IssuerSigningKey = new SymmetricSecurityKey(
+            Encoding.UTF8.GetBytes(builder.Configuration["JwtSettings:SecretKey"]!)),
+        ClockSkew = TimeSpan.FromSeconds(30)      // default is 5 minutes!
+    };
+
+    options.Events = new JwtBearerEvents
+    {
+        OnAuthenticationFailed = context =>
+        {
+            var logger = context.HttpContext.RequestServices
+                .GetRequiredService<ILoggerFactory>().CreateLogger("JwtBearer");
+            logger.LogWarning("JWT rejected: {Message}", context.Exception.Message);
+
+            if (context.Exception is SecurityTokenExpiredException)
+                context.Response.Headers["Token-Expired"] = "true";
+
+            return Task.CompletedTask;
+        }
+    };
+});
+```
+```text
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer error="invalid_token", error_description="The token expired at '12/20/2026 10:00:00'"
+Token-Expired: true
+
+Log: JWT rejected: IDX10223: Lifetime validation failed. The token is expired.
+```
+**Why it matters:** by default JWT validation adds 5 minutes of clock skew, so a token with a 1-minute lifetime is still accepted for 6 minutes. Lower it if you issue very short tokens. Never send the exception message to clients in production; the header above is enough for the SPA to call the refresh endpoint.
+
+### Example 3 — Automatic audit columns by overriding SaveChangesAsync (item 39)
+**Problem:** every table needs "who created or changed this row and when", and nobody should have to remember to set it.
+```csharp
+public interface IAuditable
+{
+    DateTime CreatedAt { get; set; }
+    string? CreatedBy { get; set; }
+    DateTime? UpdatedAt { get; set; }
+    string? UpdatedBy { get; set; }
+}
+
+public class Product : IAuditable
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public decimal Price { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public string? CreatedBy { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+    public string? UpdatedBy { get; set; }
+}
+
+public class AppDbContext(DbContextOptions<AppDbContext> options, IHttpContextAccessor accessor)
+    : DbContext(options)
+{
+    public DbSet<Product> Products => Set<Product>();
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        var user = accessor.HttpContext?.User.Identity?.Name ?? "system";
+        var now = DateTime.UtcNow;
+
+        foreach (var entry in ChangeTracker.Entries<IAuditable>())
+        {
+            if (entry.State == EntityState.Added)
+            {
+                entry.Entity.CreatedAt = now;
+                entry.Entity.CreatedBy = user;
+            }
+            else if (entry.State == EntityState.Modified)
+            {
+                entry.Entity.UpdatedAt = now;
+                entry.Entity.UpdatedBy = user;
+            }
+        }
+        return base.SaveChangesAsync(cancellationToken);
+    }
+}
+
+// Program.cs
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddDbContext<AppDbContext>(o => o.UseSqlServer(cs));
+```
+After Asha creates a product and Ben changes its price:
+
+| Id | Name | Price | CreatedAt | CreatedBy | UpdatedAt | UpdatedBy |
+|---|---|---|---|---|---|---|
+| 1 | Keyboard | 54.99 | 2026-12-20 09:00 | asha@example.com | 2026-12-20 09:30 | ben@example.com |
+
+> [!TIP]
+> Also override the synchronous `SaveChanges()` (or call a shared private method from both), otherwise code that uses the sync version skips the audit.
+
+**Why it matters:** the rule lives in one place and also works for background jobs, where `HttpContext` is null and the user falls back to "system".
+
+### Example 4 — Running behind Azure Front Door or a load balancer (item 43)
+**Problem:** TLS ends at the proxy, so the app sees plain HTTP from a private IP. `UseHttpsRedirection` can loop, generated links use `http://`, and logs show the proxy IP instead of the client.
+```csharp
+using Microsoft.AspNetCore.HttpOverrides;
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor
+                             | ForwardedHeaders.XForwardedProto
+                             | ForwardedHeaders.XForwardedHost;
+    // Platforms such as App Service and Container Apps use changing internal proxy addresses.
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
+var app = builder.Build();
+app.UseForwardedHeaders();      // FIRST in the pipeline, before HTTPS redirection and auth
+
+app.MapGet("/whoami", (HttpContext c) => new
+{
+    scheme = c.Request.Scheme,
+    host = c.Request.Host.Value,
+    clientIp = c.Connection.RemoteIpAddress?.ToString()
+});
+```
+```text
+Without UseForwardedHeaders: {"scheme":"http","host":"myapp.internal","clientIp":"10.0.0.4"}
+With UseForwardedHeaders:    {"scheme":"https","host":"api.contoso.com","clientIp":"203.0.113.25"}
+```
+> [!WARNING]
+> Clearing `KnownNetworks` and `KnownProxies` trusts forwarded headers from anyone who can reach the app. Only do this when the app is reachable only through the proxy (for example, restricted by Front Door access rules).
+
+**Why it matters:** correct scheme and host are needed for redirects, absolute links, cookies marked Secure, and OAuth callback URLs.
+
+### Example 5 — Blob trigger with an output binding in the isolated worker model (Scenarios 14-16)
+**Problem:** the note uses `[FunctionName]`, which belongs to the older in-process model. New Functions on .NET 8 use the isolated worker with `[Function]`, normal `Program.cs` DI, and a blob output binding on the return value.
+```csharp
+// Program.cs
+using Microsoft.Extensions.Hosting;
+
+var host = new HostBuilder()
+    .ConfigureFunctionsWebApplication()
+    .ConfigureServices(services =>
+    {
+        services.AddApplicationInsightsTelemetryWorkerService();
+        services.ConfigureFunctionsApplicationInsights();
+    })
+    .Build();
+
+host.Run();
+```
+```csharp
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Extensions.Logging;
+
+public class ProcessPdf(ILogger<ProcessPdf> logger)
+{
+    [Function("ProcessPdf")]
+    [BlobOutput("pdf-processed/{name}.txt", Connection = "AzureWebJobsStorage")]
+    public string Run(
+        [BlobTrigger("pdf-container/{name}", Connection = "AzureWebJobsStorage")] byte[] content,
+        string name)
+    {
+        logger.LogInformation("Processing {Name} ({Size} bytes)", name, content.Length);
+        return $"Processed {name}: {content.Length} bytes";   // written to pdf-processed/{name}.txt
+    }
+}
+```
+```text
+Upload report.pdf (84213 bytes) to container pdf-container
+[Information] Processing report.pdf (84213 bytes)
+New blob created: pdf-processed/report.pdf.txt
+```
+**Why it matters:** the trigger reads the blob and the return value writes a new one, with no storage SDK code. Constructor injection works exactly like in a Web API.
+
+### Example 6 — Azure Service Bus: send from the API, process in a background worker (item 50)
+**Problem:** order creation must not wait for slow downstream work. The API puts a message on a queue and returns 202; a worker handles it later, with retries.
+```bash
+az servicebus namespace create --resource-group rg-demo --name mybus-demo --sku Standard
+az servicebus queue create --resource-group rg-demo --namespace-name mybus-demo --name orders
+# Give the app's managed identity the roles "Azure Service Bus Data Sender" / "Azure Service Bus Data Receiver"
+```
+```csharp
+using System.Text.Json;
+using Azure.Identity;
+using Azure.Messaging.ServiceBus;
+
+public record OrderDto(int OrderId, int CustomerId, decimal Amount);
+
+// Program.cs: no connection string, the identity is used (locally: your az login)
+builder.Services.AddSingleton(new ServiceBusClient("mybus-demo.servicebus.windows.net", new DefaultAzureCredential()));
+builder.Services.AddHostedService<OrderWorker>();
+
+app.MapPost("/orders", async (OrderDto dto, ServiceBusClient client) =>
+{
+    await using var sender = client.CreateSender("orders");
+    await sender.SendMessageAsync(new ServiceBusMessage(JsonSerializer.Serialize(dto))
+    {
+        ContentType = "application/json",
+        MessageId = dto.OrderId.ToString()
+    });
+    return Results.Accepted($"/orders/{dto.OrderId}");
+});
+
+public class OrderWorker(ServiceBusClient client, ILogger<OrderWorker> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await using var processor = client.CreateProcessor("orders",
+            new ServiceBusProcessorOptions { MaxConcurrentCalls = 4, AutoCompleteMessages = false });
+
+        processor.ProcessMessageAsync += async args =>
+        {
+            var order = args.Message.Body.ToObjectFromJson<OrderDto>();
+            logger.LogInformation("Processing order {OrderId} for {Amount}", order.OrderId, order.Amount);
+            await args.CompleteMessageAsync(args.CancellationToken);   // removes it from the queue
+        };
+        processor.ProcessErrorAsync += args =>
+        {
+            logger.LogError(args.Exception, "Service Bus error from {Source}", args.ErrorSource);
+            return Task.CompletedTask;
+        };
+
+        await processor.StartProcessingAsync(stoppingToken);
+        try { await Task.Delay(Timeout.Infinite, stoppingToken); }
+        catch (OperationCanceledException) { }
+        await processor.StopProcessingAsync();
+    }
+}
+```
+```text
+POST /orders {"orderId":101,"customerId":7,"amount":250.00} -> 202 Accepted
+Worker log: Processing order 101 for 250.00
+```
+**Why it matters:** if the handler throws, the message is not completed, so Service Bus redelivers it and after the max delivery count moves it to the dead-letter queue instead of losing it.
+
+### Practice
+1. Where should the JWT signing key live in production, and how do you generate a strong 256-bit key in PowerShell?
+   **Answer:** In Azure Key Vault (or another secret store), never in source control. Generate: `[Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`.
+2. What happens to every `[Authorize]` endpoint if you call `app.UseAuthorization()` before `app.UseAuthentication()`?
+   **Answer:** `HttpContext.User` is not populated when authorization runs, so every request is treated as anonymous and returns 401, even with a valid token.
+3. A user's refresh token is stolen and the thief uses it first. What does the real user see with the rotation in Example 1?
+   **Answer:** The user's next refresh sends an already revoked token, the server revokes all active tokens for that user and returns 401, so the user must sign in again and the thief's tokens stop working.
+<!-- examples:end -->

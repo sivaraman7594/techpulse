@@ -1,5 +1,5 @@
-<!-- part: Interview Q&A -->
-# Interview Q&A webapi
+<!-- part: Interview Q&A — Web API Series -->
+# ASP.NET Core Web API Interview Q&A — Routing, DI, Security, Caching & Deployment
 > From your notes · WebApi · updated 23 Jan 2026
 
 <!-- visual:start -->
@@ -907,3 +907,274 @@ Not mandatory — many teams still prefer plain Docker Compose + OpenTelemetry.
 These questions push into senior / lead territory — topics like observability, security hardening, cloud-native patterns, and architectural trade-offs are where many interviews differentiate candidates in 2025–2026.
 
 If you want **another 30–40 questions** focused on one specific area (security, performance, testing, microservices, migration from .NET Framework / .NET 6, Blazor + API, gRPC, SignalR, etc.), just tell me which direction you want to go deeper.
+
+<!-- examples:start -->
+## More examples & practice
+
+Many answers in this Web API bank are one line with no code. These six examples give full, code-backed answers for policy authorization, API versioning, idempotency, integration testing, resilient HTTP calls and output-cache invalidation.
+
+### Example 1 — Policy-based authorization with a custom requirement (Q17)
+The note mentions "age > 18" but does not show it. A requirement holds the rule data, and a handler decides whether the user passes.
+```csharp
+using System.Globalization;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+
+public class MinimumAgeRequirement(int minimumAge) : IAuthorizationRequirement
+{
+    public int MinimumAge { get; } = minimumAge;
+}
+
+public class MinimumAgeHandler : AuthorizationHandler<MinimumAgeRequirement>
+{
+    protected override Task HandleRequirementAsync(
+        AuthorizationHandlerContext context, MinimumAgeRequirement requirement)
+    {
+        var claim = context.User.FindFirst(ClaimTypes.DateOfBirth);
+        if (claim is null) return Task.CompletedTask;          // no claim: requirement not met
+
+        var birth = DateOnly.ParseExact(claim.Value, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var age = today.Year - birth.Year;
+        if (birth > today.AddYears(-age)) age--;                // birthday not reached yet
+
+        if (age >= requirement.MinimumAge) context.Succeed(requirement);
+        return Task.CompletedTask;
+    }
+}
+
+// Program.cs
+builder.Services.AddSingleton<IAuthorizationHandler, MinimumAgeHandler>();
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy("Adult", p => p.Requirements.Add(new MinimumAgeRequirement(18)));
+
+app.MapGet("/adult-content", () => "Welcome").RequireAuthorization("Adult");
+```
+```text
+No token                              -> 401 Unauthorized
+Valid token, dateOfBirth = 2012-05-01 -> 403 Forbidden
+Valid token, dateOfBirth = 1990-05-01 -> 200 OK  "Welcome"
+```
+**Why it matters:** this is the exact 401 vs 403 difference from the tip: 401 means "I do not know who you are", 403 means "I know you, but you are not allowed".
+
+### Example 2 — API versioning in the URL (Q25)
+Two versions of the same resource, selected by the URL segment. Uses the `Asp.Versioning.Mvc` package.
+```csharp
+using Asp.Versioning;
+
+// Program.cs
+builder.Services.AddControllers();
+builder.Services.AddApiVersioning(o =>
+{
+    o.DefaultApiVersion = new ApiVersion(1, 0);
+    o.ReportApiVersions = true;                       // adds api-supported-versions header
+    o.ApiVersionReader = new UrlSegmentApiVersionReader();
+}).AddMvc();
+
+// Controllers
+[ApiController, ApiVersion("1.0")]
+[Route("api/v{version:apiVersion}/todos")]
+public class TodosV1Controller : ControllerBase
+{
+    [HttpGet]
+    public IActionResult Get() => Ok(new[] { new { id = 1, title = "Learn DI" } });
+}
+
+[ApiController, ApiVersion("2.0")]
+[Route("api/v{version:apiVersion}/todos")]
+public class TodosV2Controller : ControllerBase
+{
+    [HttpGet]
+    public IActionResult Get() => Ok(new[] { new { id = 1, title = "Learn DI", isDone = false } });
+}
+```
+```text
+GET /api/v1/todos -> 200 [{"id":1,"title":"Learn DI"}]
+GET /api/v2/todos -> 200 [{"id":1,"title":"Learn DI","isDone":false}]
+                     api-supported-versions: 1.0, 2.0
+GET /api/v3/todos -> 400 Bad Request (UnsupportedApiVersion)
+```
+**Why it matters:** v1 clients keep working while v2 adds `isDone`. You can retire a version later with `[ApiVersion("1.0", Deprecated = true)]`.
+
+### Example 3 — Idempotency-Key for a POST (Q50)
+A client retries a payment after a timeout. The same key must not create a second order.
+```csharp
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Distributed;
+
+public record CreateOrderDto(int CustomerId, decimal Amount);
+
+builder.Services.AddDistributedMemoryCache();   // use Redis in production
+
+app.MapPost("/orders", async (
+    CreateOrderDto dto,
+    [FromHeader(Name = "Idempotency-Key")] string? key,
+    IDistributedCache cache,
+    AppDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(key))
+        return Results.BadRequest("Idempotency-Key header is required.");
+
+    var cacheKey = $"idem:{key}";
+    var existing = await cache.GetStringAsync(cacheKey);
+    if (existing is not null)
+        return Results.Ok(new { orderId = int.Parse(existing), duplicate = true });
+
+    var order = new Order { CustomerId = dto.CustomerId, Amount = dto.Amount, OrderDate = DateTime.UtcNow };
+    db.Orders.Add(order);
+    await db.SaveChangesAsync();
+
+    await cache.SetStringAsync(cacheKey, order.OrderId.ToString(),
+        new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(24) });
+
+    return Results.Created($"/orders/{order.OrderId}", new { orderId = order.OrderId });
+});
+```
+```text
+POST /orders  Idempotency-Key: 7f3c...  -> 201 Created  {"orderId":101}
+POST /orders  Idempotency-Key: 7f3c...  -> 200 OK       {"orderId":101,"duplicate":true}
+POST /orders  (no header)               -> 400 Bad Request
+```
+> [!WARNING]
+> Two identical requests that arrive at the same moment can both pass the "not found" check. For real payments, store the key in a table with a UNIQUE constraint and insert it in the same transaction as the order.
+
+**Why it matters:** retries are normal in distributed systems, so POST endpoints that move money or stock must be safe to repeat.
+
+### Example 4 — Integration test with WebApplicationFactory (Q30)
+Start the real app in memory and call it over HTTP, but swap the SQL Server database for an in-memory one. This assumes the Todo API from the note maps `POST /todos` and `GET /todos/{id}`.
+```csharp
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+// At the end of Program.cs (needed so the test project can see the entry point):
+// public partial class Program { }
+
+public class TodoApiFactory : WebApplicationFactory<Program>
+{
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.ConfigureServices(services =>
+        {
+            // EF Core 8: remove the real options, register an in-memory database
+            var descriptor = services.SingleOrDefault(
+                d => d.ServiceType == typeof(DbContextOptions<TodoContext>));
+            if (descriptor is not null) services.Remove(descriptor);
+
+            services.AddDbContext<TodoContext>(o => o.UseInMemoryDatabase("tests-" + Guid.NewGuid()));
+        });
+    }
+}
+
+public class TodoEndpointsTests(TodoApiFactory factory) : IClassFixture<TodoApiFactory>
+{
+    [Fact]
+    public async Task Post_then_get_returns_the_created_todo()
+    {
+        var client = factory.CreateClient();
+
+        var post = await client.PostAsJsonAsync("/todos", new { name = "Write tests", isComplete = false });
+        Assert.Equal(HttpStatusCode.Created, post.StatusCode);
+
+        var created = await post.Content.ReadFromJsonAsync<TodoItem>();
+        var get = await client.GetFromJsonAsync<TodoItem>($"/todos/{created!.Id}");
+
+        Assert.Equal("Write tests", get!.Name);
+    }
+}
+```
+```text
+Passed Post_then_get_returns_the_created_todo [112 ms]
+```
+> [!TIP]
+> In EF Core 9 also remove the `IDbContextOptionsConfiguration<TodoContext>` descriptor, otherwise the original SQL Server setup still runs. For provider-specific behavior (SQL, transactions) prefer Testcontainers with a real SQL Server instead of the in-memory provider.
+
+**Why it matters:** the test goes through routing, model binding, filters and serialization, not just the action method, so it catches wiring mistakes that unit tests miss.
+
+### Example 5 — Calling a downstream API with the standard resilience handler (Q54)
+The note shows Polly policies through `Microsoft.Extensions.Http.Polly`. The newer package `Microsoft.Extensions.Http.Resilience` bundles retry, circuit breaker and timeouts in one call.
+```csharp
+using Polly;   // DelayBackoffType
+
+builder.Services.AddHttpClient<InventoryClient>(c =>
+        c.BaseAddress = new Uri("https://inventory.internal/"))
+    .AddStandardResilienceHandler(o =>
+    {
+        o.Retry.MaxRetryAttempts = 3;
+        o.Retry.BackoffType = DelayBackoffType.Exponential;
+        o.Retry.UseJitter = true;                              // spread out retries
+        o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(2);    // per try
+        o.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(10);
+        o.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(30); // at least 2x the attempt timeout
+    });
+
+public class InventoryClient(HttpClient http)
+{
+    public async Task<int> GetStockAsync(int productId, CancellationToken ct = default)
+    {
+        var response = await http.GetAsync($"stock/{productId}", ct);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<int>(ct);
+    }
+}
+```
+```text
+attempt 1 -> 503 Service Unavailable   (retry after ~1 s)
+attempt 2 -> 503 Service Unavailable   (retry after ~2 s)
+attempt 3 -> 200 OK                    -> caller receives the result
+```
+**Why it matters:** the default handler already retries only transient failures (5xx, 408, 429, timeouts) and opens the circuit when failures pile up, so a broken downstream service does not drag your API down too. Retrying non-idempotent POST calls is risky; see Example 3.
+
+### Example 6 — Output caching with tag invalidation (Q59)
+The note calls a "tag helper service". The real API is `IOutputCacheStore.EvictByTagAsync`. Cache the product list, then clear it whenever a product is added.
+```csharp
+builder.Services.AddOutputCache(o =>
+{
+    o.AddPolicy("Products", b => b.Tag("products").Expire(TimeSpan.FromMinutes(5)));
+});
+
+var app = builder.Build();
+app.UseOutputCache();                    // after UseCors / UseAuthentication if you use them
+
+app.MapGet("/products", async (ShopDb db) =>
+{
+    Console.WriteLine("Query database");
+    return await db.Products.ToListAsync();
+}).CacheOutput("Products");
+
+app.MapPost("/products", async (Product p, ShopDb db, IOutputCacheStore store, CancellationToken ct) =>
+{
+    db.Products.Add(p);
+    await db.SaveChangesAsync(ct);
+    await store.EvictByTagAsync("products", ct);   // next GET goes to the database again
+    return Results.Created($"/products/{p.Id}", p);
+});
+```
+```text
+GET  /products  -> "Query database"   (cache miss)
+GET  /products  ->                    (served from cache, no log)
+POST /products  -> 201 Created        (tag "products" evicted)
+GET  /products  -> "Query database"   (fresh data)
+```
+**Why it matters:** a long expiry gives speed, and tag eviction removes stale data right after writes, so you do not have to choose between them.
+
+### Practice
+1. An endpoint requires a valid JWT and the "Admin" role. What status does it return for (a) no token and (b) a valid token with only the "User" role?
+   **Answer:** (a) 401 Unauthorized, (b) 403 Forbidden.
+2. Write a controller action that returns 201 with a `Location` header pointing to `GetById`.
+   **Answer:**
+   ```csharp
+   [HttpPost]
+   public async Task<IActionResult> Create(TodoDto dto)
+   {
+       var item = await _service.CreateAsync(dto);
+       return CreatedAtAction(nameof(GetById), new { id = item.Id }, item);
+   }
+   ```
+3. Restrict a route so `/api/todos/abc` returns 404 and `/api/todos/0` is rejected, but `/api/todos/5` works.
+   **Answer:** `[HttpGet("{id:int:min(1)}")]`. A non-matching constraint means the route does not match, so the client gets 404.
+<!-- examples:end -->

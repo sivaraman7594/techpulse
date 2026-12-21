@@ -1,5 +1,5 @@
-<!-- part: Complete guides -->
-# Webapi details first
+<!-- part: Web API, MVC & Calling APIs -->
+# Building a Controller-Based Web API in ASP.NET Core — Step-by-Step Tutorial
 > From your notes · WebApi · updated 22 Jan 2026
 
 <!-- visual:start -->
@@ -404,3 +404,191 @@ This ensures clients can't set or see hidden fields like "Secret".
 | DELETE /api/todoitems/{id} | Delete item | None | 204 No Content or 404 |
 
 For more advanced topics like Minimal APIs, authentication, or deployment, refer to the official docs. If you need code for a specific feature (e.g., authentication), let me know!
+
+<!-- examples:start -->
+## More examples & practice
+
+The note describes DTOs, validation, switching to a real database and paging in a few lines. These examples show each of them in code for the same Todo API (EF Core 8, controllers).
+
+### Example 1 — Over-posting: why the DTO matters
+The note says DTOs stop clients from setting hidden fields but shows only the mapping method. Suppose `TodoItem` has a `Secret` property. With the entity as the request body, a client can write it.
+```csharp
+public class TodoItem
+{
+    public long Id { get; set; }
+    public string? Name { get; set; }
+    public bool IsComplete { get; set; }
+    public string? Secret { get; set; }       // internal only
+}
+
+// BAD: binds the entity directly
+[HttpPost]
+public async Task<ActionResult<TodoItem>> PostTodoItem(TodoItem item)
+{
+    _context.TodoItems.Add(item);
+    await _context.SaveChangesAsync();
+    return CreatedAtAction(nameof(GetTodoItem), new { id = item.Id }, item);
+}
+```
+```text
+POST /api/todoitems
+{ "name": "Pay rent", "isComplete": false, "secret": "admin-only-value" }
+
+201 Created
+{ "id": 1, "name": "Pay rent", "isComplete": false, "secret": "admin-only-value" }
+```
+The client both set and read the secret. Now the same action with a DTO:
+```csharp
+public record TodoItemDto(long Id, string? Name, bool IsComplete);
+
+private static TodoItemDto ToDto(TodoItem t) => new(t.Id, t.Name, t.IsComplete);
+
+[HttpPost]
+public async Task<ActionResult<TodoItemDto>> PostTodoItem(TodoItemDto dto)
+{
+    var item = new TodoItem { Name = dto.Name, IsComplete = dto.IsComplete };  // Id and Secret are never taken from the client
+    _context.TodoItems.Add(item);
+    await _context.SaveChangesAsync();
+    return CreatedAtAction(nameof(GetTodoItem), new { id = item.Id }, ToDto(item));
+}
+```
+```json
+{ "id": 1, "name": "Pay rent", "isComplete": false }
+```
+**Why it matters:** The unknown `secret` field in the request is simply ignored, and the response can never leak it.
+
+### Example 2 — Validation and the automatic 400 response
+`[ApiController]` validates the model before your action runs. Add rules with data annotations and the framework returns a standard problem details body.
+```csharp
+public class CreateTodoRequest
+{
+    [Required, StringLength(100, MinimumLength = 3)]
+    public string? Name { get; set; }
+
+    public bool IsComplete { get; set; }
+}
+
+[HttpPost]
+public async Task<ActionResult<TodoItemDto>> Create(CreateTodoRequest request)
+{
+    // Only reached when ModelState is valid
+    var item = new TodoItem { Name = request.Name, IsComplete = request.IsComplete };
+    _context.TodoItems.Add(item);
+    await _context.SaveChangesAsync();
+    return CreatedAtAction(nameof(GetTodoItem), new { id = item.Id }, ToDto(item));
+}
+```
+```json
+// POST /api/todoitems   { "name": "ab" }   ->   400 Bad Request
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+  "title": "One or more validation errors occurred.",
+  "status": 400,
+  "errors": {
+    "Name": [ "The field Name must be a string with a minimum length of 3 and a maximum length of 100." ]
+  }
+}
+```
+**Why it matters:** You write no `if (!ModelState.IsValid)` code, and every client gets the same error shape.
+
+### Example 3 — Replace the in-memory database with SQL Server
+The note says "use SQL Server in production". These are the exact steps, including migrations.
+```bash
+dotnet add package Microsoft.EntityFrameworkCore.SqlServer
+dotnet add package Microsoft.EntityFrameworkCore.Design
+dotnet tool install --global dotnet-ef
+
+dotnet ef migrations add InitialCreate
+dotnet ef database update
+```
+```csharp
+// Program.cs  (replaces UseInMemoryDatabase)
+builder.Services.AddDbContext<TodoContext>(opt =>
+    opt.UseSqlServer(builder.Configuration.GetConnectionString("TodoDb")));
+```
+```json
+// appsettings.Development.json
+{
+  "ConnectionStrings": {
+    "TodoDb": "Server=(localdb)\\MSSQLLocalDB;Database=TodoDb;Trusted_Connection=True;TrustServerCertificate=True"
+  }
+}
+```
+> [!TIP]
+> The in-memory provider does not enforce relational rules such as foreign keys or unique indexes, so a test can pass there and fail on SQL Server. Test against a real database before release.
+
+### Example 4 — Paging and filtering the list endpoint
+Returning every row (`ToListAsync()` on the whole table) will not scale. Add `page`, `pageSize` and a filter, and return the total count in a header.
+```csharp
+[HttpGet]
+public async Task<ActionResult<IEnumerable<TodoItemDto>>> GetTodoItems(
+    bool? isComplete, int page = 1, int pageSize = 20)
+{
+    pageSize = Math.Clamp(pageSize, 1, 100);          // protect the server
+    page = Math.Max(page, 1);
+
+    var query = _context.TodoItems.AsNoTracking();
+    if (isComplete is not null)
+        query = query.Where(t => t.IsComplete == isComplete);
+
+    var total = await query.CountAsync();
+    var items = await query
+        .OrderBy(t => t.Id)                            // paging needs a stable order
+        .Skip((page - 1) * pageSize)
+        .Take(pageSize)
+        .Select(t => new TodoItemDto(t.Id, t.Name, t.IsComplete))
+        .ToListAsync();
+
+    Response.Headers["X-Total-Count"] = total.ToString();
+    return items;
+}
+```
+```text
+GET /api/todoitems?isComplete=false&page=2&pageSize=2
+
+200 OK
+X-Total-Count: 5
+[ { "id": 3, "name": "Call bank", "isComplete": false },
+  { "id": 4, "name": "Book flights", "isComplete": false } ]
+```
+**Why it matters:** `.Select` into the DTO also means EF only reads the three columns you need.
+
+### Example 5 — The same endpoints as a minimal API
+The tutorial is controller-based, but the "Use controllers" box can be unchecked. This is the same CRUD with minimal APIs and `TypedResults`.
+```csharp
+var todos = app.MapGroup("/api/todoitems");
+
+todos.MapGet("/", async (TodoContext db) =>
+    await db.TodoItems.Select(t => new TodoItemDto(t.Id, t.Name, t.IsComplete)).ToListAsync());
+
+todos.MapGet("/{id:long}", async Task<Results<Ok<TodoItemDto>, NotFound>> (long id, TodoContext db) =>
+    await db.TodoItems.FindAsync(id) is { } t
+        ? TypedResults.Ok(new TodoItemDto(t.Id, t.Name, t.IsComplete))
+        : TypedResults.NotFound());
+
+todos.MapPost("/", async (TodoItemDto dto, TodoContext db) =>
+{
+    var item = new TodoItem { Name = dto.Name, IsComplete = dto.IsComplete };
+    db.TodoItems.Add(item);
+    await db.SaveChangesAsync();
+    return TypedResults.Created($"/api/todoitems/{item.Id}", new TodoItemDto(item.Id, item.Name, item.IsComplete));
+});
+
+todos.MapDelete("/{id:long}", async Task<Results<NoContent, NotFound>> (long id, TodoContext db) =>
+{
+    if (await db.TodoItems.FindAsync(id) is not { } t) return TypedResults.NotFound();
+    db.TodoItems.Remove(t);
+    await db.SaveChangesAsync();
+    return TypedResults.NoContent();
+});
+```
+**Why it matters:** `Results<Ok<...>, NotFound>` is documented in OpenAPI automatically, so the possible status codes are part of the method signature.
+
+### Practice
+1. Which status code and header does the POST action return on success, and what is `nameof(GetTodoItem)` used for?
+   **Answer:** 201 Created with a `Location` header such as `/api/TodoItems/1`. `CreatedAtAction` uses the action name to build that URL.
+2. Add a rule that `Name` may not contain only spaces.
+   **Answer:** Add `[RegularExpression(@".*\S.*", ErrorMessage = "Name cannot be blank.")]` to `Name`, or use `string.IsNullOrWhiteSpace` in a custom `IValidatableObject`.
+3. Change the PUT action so it does not use `EntityState.Modified` on a client-supplied entity.
+   **Answer:** Load first, then copy only the allowed fields: `var t = await _context.TodoItems.FindAsync(id); if (t is null) return NotFound(); t.Name = dto.Name; t.IsComplete = dto.IsComplete; await _context.SaveChangesAsync(); return NoContent();`
+<!-- examples:end -->

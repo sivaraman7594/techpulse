@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# real-time scenarios and code samples for these advanced Angular Reactive Forms questions.
+<!-- part: Real-Time Scenarios -->
+# Reactive Forms Scenarios with Code — Large Forms, Async Validation & Auto-Save
 > From your notes · Angular · updated 4 Mar 2026
 
 <!-- visual:start -->
@@ -252,3 +252,283 @@ ngOnInit() {
   });
 }
 ```
+
+<!-- examples:start -->
+## More examples & practice
+
+The note's samples use untyped forms and short snippets. These examples add complete, typed standalone components (Angular 17+): a register form with a cross-field validator and conditional control, a FormArray with a live total, debounced auto-save, and a custom control with `ControlValueAccessor`.
+
+### Example 1 — Typed form with a cross-field validator, a conditional control and `markAllAsTouched`
+Only some fields are mandatory, passwords must match, and "frequency" is only active when the newsletter box is ticked. Disabling a control is cleaner than adding and removing it, and a disabled control is skipped by validation.
+```ts
+import { Component, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { AbstractControl, NonNullableFormBuilder, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
+
+function passwordsMatch(group: AbstractControl): ValidationErrors | null {
+  const password = group.get('password')?.value;
+  const confirm = group.get('confirm')?.value;
+  return password && confirm && password !== confirm ? { mismatch: true } : null;
+}
+
+@Component({
+  selector: 'app-register',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    <form [formGroup]="form" (ngSubmit)="submit()">
+      <input formControlName="email" placeholder="Email" />
+      @if (form.controls.email.touched && form.controls.email.errors; as errors) {
+        <small>{{ errors['required'] ? 'Email is required' : 'Email is not valid' }}</small>
+      }
+
+      <input type="password" formControlName="password" placeholder="Password" />
+      <input type="password" formControlName="confirm" placeholder="Confirm" />
+      @if (form.hasError('mismatch') && form.controls.confirm.touched) {
+        <small>Passwords do not match</small>
+      }
+
+      <label><input type="checkbox" formControlName="newsletter" /> Newsletter</label>
+      <select formControlName="frequency">
+        <option value="daily">Daily</option>
+        <option value="weekly">Weekly</option>
+      </select>
+
+      <button type="submit">Register</button>
+    </form>
+  `,
+})
+export class RegisterComponent {
+  private readonly fb = inject(NonNullableFormBuilder);
+
+  readonly form = this.fb.group(
+    {
+      email: ['', [Validators.required, Validators.email]],
+      password: ['', [Validators.required, Validators.minLength(8)]],
+      confirm: ['', Validators.required],
+      newsletter: false,                                     // optional
+      frequency: this.fb.control({ value: 'weekly', disabled: true }),
+    },
+    { validators: passwordsMatch }
+  );
+
+  constructor() {
+    this.form.controls.newsletter.valueChanges
+      .pipe(takeUntilDestroyed())
+      .subscribe(on => {
+        const frequency = this.form.controls.frequency;
+        on ? frequency.enable() : frequency.disable();
+      });
+  }
+
+  submit() {
+    if (this.form.invalid) {
+      this.form.markAllAsTouched();                          // reveal every error at once
+      return;
+    }
+    console.log(this.form.value);                            // disabled controls are left out
+    console.log(this.form.getRawValue());                    // includes disabled controls
+  }
+}
+```
+```text
+Newsletter unchecked, valid form:
+  value:     { email: 'a@b.com', password: '12345678', confirm: '12345678', newsletter: false }
+  rawValue:  { ..., newsletter: false, frequency: 'weekly' }
+
+Newsletter checked:
+  value:     { ..., newsletter: true, frequency: 'weekly' }
+```
+**Why it matters:** `form.valid` covers all 50 mandatory fields at once, and group-level validators let you check two fields together. Use `getRawValue()` when you need disabled values too.
+
+### Example 2 — A FormArray of invoice lines with a live total
+The note creates a `FormArray` but never shows how to add and remove rows or render them. This typed version also keeps a total up to date.
+```ts
+import { Component, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { FormArray, FormControl, FormGroup, NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { map, startWith } from 'rxjs';
+
+type LineGroup = FormGroup<{
+  description: FormControl<string>;
+  qty: FormControl<number>;
+  price: FormControl<number>;
+}>;
+
+@Component({
+  selector: 'app-invoice',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    <form [formGroup]="form" (ngSubmit)="save()">
+      <div formArrayName="lines">
+        @for (line of lines.controls; track line; let i = $index) {
+          <div [formGroupName]="i">
+            <input formControlName="description" placeholder="Description" />
+            <input type="number" formControlName="qty" />
+            <input type="number" formControlName="price" />
+            <button type="button" (click)="removeLine(i)" [disabled]="lines.length === 1">Remove</button>
+          </div>
+        }
+      </div>
+      <button type="button" (click)="addLine()">Add line</button>
+      <p>Total: {{ total() }}</p>
+      <button type="submit" [disabled]="form.invalid">Save</button>
+    </form>
+  `,
+})
+export class InvoiceComponent {
+  private readonly fb = inject(NonNullableFormBuilder);
+
+  readonly lines = new FormArray<LineGroup>([this.newLine()]);
+  readonly form = this.fb.group({ lines: this.lines });
+
+  readonly total = toSignal(
+    this.lines.valueChanges.pipe(
+      startWith(null),
+      map(() => this.lines.getRawValue().reduce((sum, l) => sum + l.qty * l.price, 0))
+    ),
+    { initialValue: 0 }
+  );
+
+  private newLine(): LineGroup {
+    return this.fb.group({
+      description: ['', Validators.required],
+      qty: [1, [Validators.required, Validators.min(1)]],
+      price: [0, [Validators.required, Validators.min(0)]],
+    });
+  }
+
+  addLine() { this.lines.push(this.newLine()); }
+  removeLine(index: number) { this.lines.removeAt(index); }
+
+  save() {
+    console.log(this.form.getRawValue());
+  }
+}
+```
+```text
+Line 1: Keyboard, qty 2, price 10    -> Total: 20
+Line 2: Cable,    qty 1, price 5.5   -> Total: 25.5
+Remove line 1                         -> Total: 5.5
+```
+**Why it matters:** `track line` uses the control object itself, so removing a row does not recreate the other rows. Validity of every row bubbles up to `form.invalid`.
+
+### Example 3 — Auto-save a draft after the user stops typing
+The note saves every 30 seconds with `interval`. Saving after a short pause saves less often while typing and sooner after the last change. `switchMap` cancels a slow save if a newer one starts.
+```ts
+import { Component, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { EMPTY, catchError, debounceTime, filter, switchMap, tap } from 'rxjs';
+
+@Component({
+  selector: 'app-post-editor',
+  standalone: true,
+  imports: [ReactiveFormsModule],
+  template: `
+    <form [formGroup]="form">
+      <input formControlName="title" />
+      <textarea formControlName="body"></textarea>
+      <small>{{ saveState() }}</small>
+    </form>
+  `,
+})
+export class PostEditorComponent {
+  private readonly api = inject(DraftApi);                   // your HTTP service
+  readonly saveState = signal<'idle' | 'saving' | 'saved' | 'error'>('idle');
+
+  readonly form = inject(NonNullableFormBuilder).group({
+    title: ['', Validators.required],
+    body: [''],
+  });
+
+  constructor() {
+    this.form.valueChanges
+      .pipe(
+        debounceTime(1000),                                  // wait for a 1 second pause
+        filter(() => this.form.valid),
+        tap(() => this.saveState.set('saving')),
+        switchMap(() =>
+          this.api.saveDraft(this.form.getRawValue()).pipe(
+            tap(() => this.saveState.set('saved')),
+            catchError(() => {
+              this.saveState.set('error');
+              return EMPTY;                                  // keep the outer stream alive
+            })
+          )
+        ),
+        takeUntilDestroyed()
+      )
+      .subscribe(() => this.form.markAsPristine());          // does not emit valueChanges
+  }
+}
+```
+```text
+t=0.0s   user types "Hel"      (nothing sent)
+t=0.4s   user types "Hello"    (timer restarts)
+t=1.4s   1 second of silence   -> state: saving -> PUT /api/drafts -> state: saved
+```
+> [!TIP]
+> `catchError` sits inside `switchMap`. If it were on the outer stream, one failed save would complete the stream and auto-save would stop for good.
+
+### Example 4 — A custom star-rating control with `ControlValueAccessor` and OnPush
+The note recommends `ControlValueAccessor` for complex inputs but shows no code. Once the component implements it, `formControlName`, validators and `touched` work like on a native input.
+```ts
+import { ChangeDetectionStrategy, Component, forwardRef, signal } from '@angular/core';
+import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
+
+@Component({
+  selector: 'app-rating',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  providers: [{ provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => RatingComponent), multi: true }],
+  template: `
+    @for (star of stars; track star) {
+      <button type="button" [disabled]="disabled()" [class.on]="star <= value()" (click)="select(star)">
+        ★
+      </button>
+    }
+  `,
+})
+export class RatingComponent implements ControlValueAccessor {
+  readonly stars = [1, 2, 3, 4, 5];
+  readonly value = signal(0);
+  readonly disabled = signal(false);
+
+  private onChange: (v: number) => void = () => {};
+  private onTouched: () => void = () => {};
+
+  writeValue(v: number | null): void { this.value.set(v ?? 0); }          // form -> view
+  registerOnChange(fn: (v: number) => void): void { this.onChange = fn; }  // view -> form
+  registerOnTouched(fn: () => void): void { this.onTouched = fn; }
+  setDisabledState(isDisabled: boolean): void { this.disabled.set(isDisabled); }
+
+  select(v: number) {
+    if (this.disabled()) return;
+    this.value.set(v);
+    this.onChange(v);
+    this.onTouched();
+  }
+}
+```
+```html
+<!-- in a parent form: rating: [0, Validators.min(1)] -->
+<app-rating formControlName="rating" />
+@if (form.controls.rating.touched && form.controls.rating.invalid) {
+  <small>Please give at least 1 star</small>
+}
+```
+**Why it matters:** The parent form does not know the control is custom. It just reads and writes a number, which also keeps large forms simple to split into child components.
+
+### Practice
+1. A control is disabled with `control.disable()`. Is its value in `form.value`? How do you read it?
+   **Answer:** No, disabled controls are left out of `form.value`. Use `form.getRawValue()`.
+2. Write the line that removes the third row of a `FormArray` called `lines`.
+   **Answer:** `this.lines.removeAt(2);`
+3. Make an `email` control validate only when the user leaves the field.
+   **Answer:**
+   ```ts
+   email = new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.email], updateOn: 'blur' });
+   ```
+<!-- examples:end -->

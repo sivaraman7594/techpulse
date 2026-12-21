@@ -1,5 +1,5 @@
-<!-- part: Scenarios & challenges -->
-# real-time scenarios and code samples for these Angular Memory Leak and Unsubscription questions
+<!-- part: Real-Time Scenarios -->
+# Memory Leak & Unsubscription Scenarios with Code
 > From your notes · Angular · updated 4 Mar 2026
 
 <!-- visual:start -->
