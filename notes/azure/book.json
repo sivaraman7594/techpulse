@@ -1,0 +1,162 @@
+{
+  "id": "azure",
+  "title": "Azure & DevOps",
+  "subtitle": "Azure services and configuration for .NET apps, CI/CD pipelines, interview comparisons, and failure and resolution guides",
+  "parts": [
+    {
+      "title": "Azure Fundamentals & Service Overviews",
+      "chapters": [
+        {
+          "file": "005-azure-fundamentals.md",
+          "title": "Azure Fundamentals — Services by Category, Pricing, Regions & Best Practices",
+          "mins": 11
+        },
+        {
+          "file": "006-azure-fundamentals-required.md",
+          "title": "Azure Fundamentals Required — AI, Analytics, Compute, Storage, Identity & DevOps",
+          "mins": 13
+        },
+        {
+          "file": "007-azure-topics-with-details.md",
+          "title": "Azure Topics in Detail — Step-by-Step Procedures for Key Services",
+          "mins": 23
+        },
+        {
+          "file": "004-azure-full-details-claude.md",
+          "title": "Azure Full Details — Compute, Storage, Databases, Identity, Networking & IaC (Claude)",
+          "mins": 21
+        },
+        {
+          "file": "001-azure-complete-guide-with-full-explanations-config.md",
+          "title": "Azure Complete Guide — Concepts, Configuration & Interview Q&A (Claude)",
+          "mins": 32
+        },
+        {
+          "file": "002-azure-complete-guide-claude.md",
+          "title": "Azure Advanced Reference Part 2 — Governance, Networking & DR (Claude)",
+          "mins": 17
+        }
+      ]
+    },
+    {
+      "title": "Azure for .NET Core Applications",
+      "chapters": [
+        {
+          "file": "003-azure-for-net-core-applications-complete-in-depth.md",
+          "title": "Azure for .NET Core Applications — Hosting, Identity, Data, Messaging & CI/CD (Grok)",
+          "mins": 43
+        },
+        {
+          "file": "011-complete-azure-guide-for-net-core-developers-deeps.md",
+          "title": "Complete Azure Guide for .NET Core Developers — Full Reference (Deepseek)",
+          "mins": 46
+        },
+        {
+          "file": "012-complete-guide-to-azure-with-net-core-applications.md",
+          "title": "Azure with .NET Core Applications — Complete Developer Guide (Deepseek)",
+          "mins": 20
+        }
+      ]
+    },
+    {
+      "title": "CI/CD Pipelines & Deployment",
+      "chapters": [
+        {
+          "file": "009-ci-cd-pipeline-using-azure.md",
+          "title": "CI/CD Pipeline Using Azure DevOps — YAML Build and Release Stages",
+          "mins": 7
+        },
+        {
+          "file": "010-ci-cd-pipeline-using-github-action.md",
+          "title": "CI/CD Pipeline for .NET with GitHub Actions — Overview",
+          "mins": 7
+        },
+        {
+          "file": "008-basic-but-functional-ci-cd-for-github-actions.md",
+          "title": "Basic GitHub Actions CI/CD for .NET — Step-by-Step Setup",
+          "mins": 9
+        },
+        {
+          "file": "013-production-ready-github-actions-ci-cd-pipeline.md",
+          "title": "Production-Ready GitHub Actions CI/CD Pipeline for .NET with OIDC",
+          "mins": 8
+        },
+        {
+          "file": "014-step-by-step-for-azure-ci-cd.md",
+          "title": "Azure CI/CD with GitHub Actions — App Service, Slots, Secrets & Troubleshooting",
+          "mins": 12
+        }
+      ]
+    },
+    {
+      "title": "Setup Guides & Code Deep-Dives",
+      "chapters": [
+        {
+          "file": "023-complete-azure-setup-guide-for-net-applications-ev.md",
+          "title": "Complete Azure Setup Guide for .NET Applications — Every Architectural Scenario (Claude)",
+          "mins": 19
+        },
+        {
+          "file": "025-net-code-deep-dive-azure-functions-all-triggers-ho.md",
+          "title": ".NET Code Deep-Dive — Azure Functions Triggers & Azure SDK Usage (Claude)",
+          "mins": 16
+        }
+      ]
+    },
+    {
+      "title": "Interview Q&A & Cloud Comparisons",
+      "chapters": [
+        {
+          "file": "015-azure-differences-deepseek.md",
+          "title": "Azure Service Differences for .NET Developers — Compute, Data & Messaging (Deepseek)",
+          "mins": 35
+        },
+        {
+          "file": "016-aws-vs-azure-for-net-core-complete-guide-with-chal.md",
+          "title": "AWS vs Azure for .NET Core — Platform Differences, Challenges & Migration (Deepseek)",
+          "mins": 17
+        }
+      ]
+    },
+    {
+      "title": "Failure Scenarios, Challenges & Resolutions",
+      "chapters": [
+        {
+          "file": "019-azure-failure-scenarios-resilience-complete-guide.md",
+          "title": "Azure Failure Scenarios & Resilience — Backend and Frontend Techniques (Claude)",
+          "mins": 21
+        },
+        {
+          "file": "017-azure-challenges-resolutions-part-2-beyond-runtime.md",
+          "title": "Azure Challenges & Resolutions Part 2 — Security, Cost, Scaling & Compliance (Claude)",
+          "mins": 26
+        },
+        {
+          "file": "018-azure-challenges-resolutions-part-3-signalr-api-ma.md",
+          "title": "Azure Challenges & Resolutions Part 3 — SignalR & API Management (Claude)",
+          "mins": 22
+        },
+        {
+          "file": "022-complete-azure-problems-failures-resolution-guide.md",
+          "title": "Azure Problems & Fixes — App Service, Identity, SQL, Cosmos DB & Functions (Grok)",
+          "mins": 18
+        },
+        {
+          "file": "024-deep-azure-failure-modes-edge-cases-full-resolutio.md",
+          "title": "Deep Azure Failure Modes — Service Bus, Cosmos DB, SQL & Key Vault Edge Cases (Grok)",
+          "mins": 16
+        },
+        {
+          "file": "020-complete-azure-challenges-deepseek.md",
+          "title": "Azure Challenges & Solutions Overview for .NET Developers (Deepseek)",
+          "mins": 23
+        },
+        {
+          "file": "021-complete-azure-challenges-solutions-guide-for-net.md",
+          "title": "Azure Challenges & Solutions Guide for .NET Developers — Extended Edition (Deepseek)",
+          "mins": 46
+        }
+      ]
+    }
+  ]
+}
