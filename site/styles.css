@@ -283,3 +283,11 @@ body[data-reading] .list { max-width: 1600px; padding: 0 12px; }
 .v-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .v-empty { padding: 16px; text-align: center; color: var(--muted); }
 @media (min-width: 900px) { .v-list { grid-template-columns: 1fr 1fr; } }
+
+/* Notes/Book tab: smart search box */
+.nsearch { display: flex; gap: 8px; margin: 4px 0 14px; }
+.nsearch input { flex: 1; min-width: 0; font: inherit; font-size: 15px; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.nsearch input:focus { outline: 0; border-color: var(--accent); }
+.nsearch .btn { padding: 0 16px; font-size: 14px; border-radius: 12px; }
+.nsearch .nmic { background: var(--surface-2); color: var(--text); padding: 0 12px; font-size: 17px; }
+#searchBtn svg { width: 21px; height: 21px; }

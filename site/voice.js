@@ -534,7 +534,7 @@
     const d = document.createElement('dialog');
     d.id = 'voice'; d.className = 'sheet voice';
     d.innerHTML = `
-      <div class="sheet-head"><h2>Ask your notes</h2><button class="icon-btn" id="vClose" aria-label="Close">✕</button></div>
+      <div class="sheet-head"><h2>Search your notes</h2><button class="icon-btn" id="vClose" aria-label="Close">✕</button></div>
       <div class="sheet-body">
         <div class="v-rec">
           <button id="vMic" class="v-mic" ${SR ? '' : 'disabled'}>${MIC}</button>
@@ -561,7 +561,9 @@
     d.addEventListener('close', () => { if (recording) { stopping = true; recording = false; clearInterval(timer); try { rec.abort(); } catch { /* */ } ui(); } });
     $('#vMic').onclick = () => (recording ? stopRec() : startRec());
     $('#vGo').onclick = () => { const t = $('#vText').value.trim(); if (t) run(t); };
-    $('#vText').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#vGo').click(); } });
+    $('#vText').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); clearTimeout(liveT); $('#vGo').click(); } });
+    // results as you type (typed search works like voice search)
+    let liveT; $('#vText').addEventListener('input', () => { if (recording) return; clearTimeout(liveT); const t = $('#vText').value.trim(); if (t.length >= 3) liveT = setTimeout(() => run(t, true), 450); });
     $('#vClear').onclick = () => { $('#vText').value = ''; $('#vOut').innerHTML = ''; setStatus('Cleared.'); };
     $('#vOut').addEventListener('click', onOutClick);
     $('#vRecent').addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (b) { $('#vText').value = b.dataset.q; run(b.dataset.q); } });
@@ -573,16 +575,16 @@
     $('#vRecent').innerHTML = r.length ? `<span class="v-lbl">Recent</span>${r.map(q => `<button class="v-chip" data-q="${esc(q)}">${esc(q.length > 48 ? q.slice(0, 46) + '…' : q)}</button>`).join('')}` : '';
   }
   let last = null;
-  async function run(text) {
+  async function run(text, live) {
     const out = $('#vOut');
-    out.innerHTML = '<p class="muted">Analysing…</p>';
+    if (!live || !IX) out.innerHTML = '<p class="muted">Analysing…</p>';
     try { await loadIndex(setStatus); } catch { setStatus('Could not load your notes index (search/index.json). Check your connection.', true); out.innerHTML = ''; return; }
     const t0 = performance.now();
     const U = understand(text);
     if (!U.live.length) { out.innerHTML = '<p class="v-empty">I couldn’t find any topic words in that. Try naming the technology and the topic, e.g. “Angular route guards”.</p>'; setStatus('No topic words found.', true); return; }
     const R = rank(U);
     last = { U, R };
-    LS.set('recent', [text, ...LS.get('recent', []).filter(x => x !== text)].slice(0, 6)); recent();
+    if (!live) { LS.set('recent', [text, ...LS.get('recent', []).filter(x => x !== text)].slice(0, 6)); recent(); }
     setStatus(`Searched ${IX.N.toLocaleString()} sections in ${Math.round(performance.now() - t0)} ms.`);
     render(U, R);
   }
@@ -665,9 +667,11 @@
   }
 
   /* ================= 10. Boot: mic button in the top bar ================= */
-  function openPanel(autoStart) {
+  function openPanel(autoStart, text) {
     const d = $('#voice') || build();
     if (!d.open) d.showModal();
+    if (text) { $('#vText').value = text; run(text); }
+    else if (!autoStart || !SR) setTimeout(() => $('#vText').focus(), 50);
     loadIndex(setStatus).then(() => { if (!recording) setStatus(SR ? 'Ready. Tap the mic and ask, or type below.' : 'Type your question below.'); }).catch(() => {});
     if (autoStart && SR && !recording) startRec();
   }
@@ -681,7 +685,12 @@
     }
     b.innerHTML = MIC; b.setAttribute('aria-label', 'Ask your notes by voice'); b.title = 'Ask your notes by voice';
     b.addEventListener('click', () => openPanel(true));
+    let sb = $('#searchBtn');
+    if (!sb) { sb = document.createElement('button'); sb.id = 'searchBtn'; sb.className = 'icon-btn'; b.before(sb); }
+    sb.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>';
+    sb.setAttribute('aria-label', 'Search your notes and books'); sb.title = 'Search your notes and books';
+    sb.addEventListener('click', () => openPanel(false));
   }
   document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', boot) : boot();
-  window.tpVoice = { openPanel, understand: t => understand(t), loadIndex, rank, _test: async q => { await loadIndex(); const U = understand(q); const R = rank(U); return { U, R, qa: quickAnswer(R, U) }; } };
+  window.tpVoice = { openPanel, search: q => openPanel(false, q), understand: t => understand(t), loadIndex, rank, _test: async q => { await loadIndex(); const U = understand(q); const R = rank(U); return { U, R, qa: quickAnswer(R, U) }; } };
 })();

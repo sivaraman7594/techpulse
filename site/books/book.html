@@ -561,7 +561,42 @@ addEventListener('scroll', progress, { passive: true });
 
 /* ---------- Diagrams ---------- */
 let seq = 0;
-async function drawDiagrams() {
+/* Colour every diagram: each box gets a soft colour from a palette (nodes coloured by a diagram's own
+   classDef keep theirs); text on light boxes is forced dark so it stays readable in dark mode. */
+const PAL = [['#dbeafe', '#2563eb', '#1e3a8a'], ['#ede9fe', '#7c3aed', '#4c1d95'], ['#fef3c7', '#d97706', '#78350f'],
+  ['#dcfce7', '#16a34a', '#14532d'], ['#fce7f3', '#db2777', '#831843'], ['#cffafe', '#0891b2', '#164e63']];
+function isLight(c) {
+  const m = /^#([0-9a-f]{6})$/i.exec((c || '').trim()) || /^#([0-9a-f]{3})$/i.exec((c || '').trim());
+  if (!m) { const r = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c || ''); return r ? (0.299 * r[1] + 0.587 * r[2] + 0.114 * r[3]) > 170 : false; }
+  let h = m[1]; if (h.length === 3) h = h.replace(/./g, x => x + x);
+  const n = parseInt(h, 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) > 170;
+}
+function colorize(svg) {
+  if (!svg) return;
+  const darkText = (g, col) => {
+    g.querySelectorAll('text, tspan').forEach(t => { t.style.fill = col; });
+    g.querySelectorAll('foreignObject div, foreignObject span, foreignObject p').forEach(t => { t.style.color = col; });
+  };
+  let i = 0;
+  svg.querySelectorAll('g.node').forEach(g => {
+    const shapes = [...g.querySelectorAll(':scope > rect, :scope > polygon, :scope > circle, :scope > ellipse, :scope > path, :scope > g > rect, :scope > g > path')];
+    if (!shapes.length) return;
+    const own = shapes.map(s => s.style.fill || '').find(f => f && f !== 'none');
+    if (own) { if (isLight(own)) darkText(g, '#1f2937'); return; }
+    const [f, st, tx] = PAL[i++ % PAL.length];
+    shapes.forEach(s => { s.style.fill = f; s.style.stroke = st; });
+    darkText(g, tx);
+  });
+  const actors = new Map();   // sequence diagrams: same colour for an actor's top and bottom box
+  svg.querySelectorAll('rect.actor').forEach(r => {
+    const name = r.getAttribute('name') || r.parentElement?.textContent || '';
+    if (!actors.has(name)) actors.set(name, PAL[actors.size % PAL.length]);
+    const [f, st, tx] = actors.get(name);
+    r.style.fill = f; r.style.stroke = st;
+    r.parentElement?.querySelectorAll('text, tspan').forEach(t => { t.style.fill = tx; });
+    r.parentElement?.querySelectorAll('foreignObject div, foreignObject span').forEach(t => { t.style.color = tx; });
+  });
+}async function drawDiagrams() {
   initMermaid();
   for (const code of [...main.querySelectorAll('pre code.language-mermaid')]) {
     const box = document.createElement('div');
@@ -574,6 +609,7 @@ async function renderOne(box) {
   try {
     const { svg } = await mermaid.render('m' + (++seq), box.dataset.src);
     box.className = 'diagram'; box.innerHTML = svg + '<button class="zoom" title="Open large">⤢ Zoom</button>';
+    colorize(box.querySelector('svg'));
   } catch {
     box.className = 'diagram err';
     box.innerHTML = `<p class="muted">Diagram (text form)</p><pre>${esc(box.dataset.src)}</pre>`;

@@ -1,6 +1,6 @@
 // Offline support: app shell is served cache-first and refreshed in the background;
 // data/*.json is network-first so updates always win when online.
-const VERSION = 'tp-v14';
+const VERSION = 'tp-v16';
 // Books: the shared engine plus each book's chapters are cached up front. The React playground runtime
 // (book/react/vendor/*, ~3 MB with Babel) and the Angular runtime (book/angular/vendor/*, ~3.5 MB) are cached on
 // first use by the fetch handler below instead, as are the markdown books' chapters and Mermaid (books/vendor/mermaid.min.js).
@@ -26,11 +26,35 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 
+// Markdown books, notes, the search index and Mermaid live in a separate cache that survives app updates.
+// offline.json lists every such file with a content hash; anything new or changed is downloaded in the
+// background, so all books and notes work offline after one online visit.
+const CONTENT = 'tp-content';
+const isContent = p => /\/(books|notes|search)\/.*\.(md|json|js)$/.test(p) && !p.endsWith('/books/book.html');
+async function syncContent() {
+  try {
+    const c = await caches.open(CONTENT);
+    const res = await fetch('offline.json', { cache: 'no-store' });
+    if (!res.ok) return;
+    const list = (await res.json()).files;
+    const oldRes = await c.match('offline-manifest');
+    const old = oldRes ? new Map((await oldRes.json()).files) : new Map();
+    const todo = [];
+    for (const [path, hash] of list) if (old.get(path) !== hash || !(await c.match(path))) todo.push(path);
+    for (let i = 0; i < todo.length; i += 8) {
+      await Promise.all(todo.slice(i, i + 8).map(p => fetch(p, { cache: 'no-store' }).then(r => r.ok && c.put(p, r)).catch(() => {})));
+    }
+    await c.put('offline-manifest', new Response(JSON.stringify({ files: list })));
+  } catch { /* offline: try again next time */ }
+}
+
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k !== VERSION && k !== CONTENT).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
+  syncContent();
 });
+self.addEventListener('message', e => { if (e.data === 'sync-content') e.waitUntil(syncContent()); });
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
@@ -38,6 +62,15 @@ self.addEventListener('fetch', e => {
 
   // Data, pages, book/notes contents and chapters: network-first so a new upload shows on the next open;
   // the cache is only the offline fallback.
+  if (isContent(url.pathname)) {
+    // books/notes content: network-first, kept in the long-lived content cache
+    const key = url.pathname.slice(new URL(self.registration.scope).pathname.length);
+    e.respondWith(fetch(e.request).then(res => {
+      if (res.ok) { const copy = res.clone(); caches.open(CONTENT).then(c => c.put(key, copy)); }
+      return res;
+    }).catch(() => caches.open(CONTENT).then(c => c.match(key)).then(hit => hit || caches.match(e.request, { ignoreSearch: true }))));
+    return;
+  }
   if (url.pathname.includes('/data/') || e.request.mode === 'navigate' || /\.(html|json|md)$/.test(url.pathname)) {
     e.respondWith(fetch(e.request).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(e.request, copy)); }

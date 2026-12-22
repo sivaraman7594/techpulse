@@ -585,6 +585,11 @@ function bookView() {
       h('p', { class: 'section-note' }, state.view === 'notes'
         ? 'Your own notes, imported from Joplin and organised by topic. Search inside each section; works offline.'
         : 'Interactive books that work offline. Pick one to start reading.'),
+      // smart search across every note and book (same engine as voice search, voice.js)
+      h('form', { class: 'nsearch', role: 'search', onsubmit: e => { e.preventDefault(); const q = e.target.q.value.trim(); if (q && window.tpVoice) window.tpVoice.search(q); } },
+        h('input', { name: 'q', type: 'search', placeholder: 'Search all notes & books… e.g. angular route guards', autocomplete: 'off', 'aria-label': 'Search all notes and books' }),
+        h('button', { class: 'btn', type: 'submit' }, 'Search'),
+        h('button', { class: 'btn nmic', type: 'button', title: 'Search by voice', 'aria-label': 'Search by voice', onclick: () => window.tpVoice && window.tpVoice.openPanel(true) }, '🎤')),
       ...library().map(x => h('button', { class: 'bookcard', onclick: () => setBook(x.id) },
         h('span', { class: 'bc-art' + (x.art ? ` bc-${x.art}` : ''), 'aria-hidden': 'true' }, h('span', null, x.art === 'react' ? '⚛' : x.art === 'angular' ? 'A' : x.title[0])),
         h('span', { class: 'bc-body' },
@@ -1098,7 +1103,11 @@ function init() {
   setInterval(() => { if (document.visibilityState === 'visible') load({ quiet: true }); }, CHECK_EVERY_MS);
   setInterval(() => setStatus(), 60e3);
 
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // keep every book and note downloaded for offline reading (only new or changed files are fetched)
+  if (navigator.onLine) navigator.serviceWorker.ready.then(r => r.active && r.active.postMessage('sync-content')).catch(() => {});
+}
 
   if (isReader(state.view)) render();   // books need no feed data: show them straight away
   else $('#list').replaceChildren(...Array.from({ length: 5 }, () => h('div', { class: 'skeleton' })));
