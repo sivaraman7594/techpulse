@@ -50,6 +50,29 @@ Python 3.13 introduced an experimental **free-threaded build** (PEP 703) with th
 
 ## Multiprocessing
 
+**How it flows — a process pool running CPU-bound work**
+
+```mermaid
+flowchart LR
+  A["Main process<br/>pool.map(crunch, items)"]:::input --> B["Split items into chunks"]:::step
+  B --> C["Pickle chunk<br/>send through pipe"]:::step
+  C --> D["Worker 1<br/>own interpreter and GIL"]:::logic
+  C --> E["Worker 2<br/>own interpreter and GIL"]:::logic
+  C --> F["Worker N<br/>runs on its own core"]:::logic
+  D --> G["Pickle results<br/>send back"]:::step
+  E --> G
+  F --> G
+  G --> H["Main process<br/>ordered list of results"]:::output
+  C -.-> I["Unpicklable argument<br/>lambda or open file"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each worker is a separate process, so the GIL no longer limits CPU work. The price is that arguments and results are pickled and copied between processes, so they must be picklable and not too large.
+
+
 For CPU-bound work in the default build, use **processes**. Each has its own interpreter and memory, so there is no shared GIL. The cost is startup time and the need to pickle data passed between processes.
 
 ```python
@@ -111,6 +134,29 @@ Forgetting `await` is the classic bug: you get a coroutine object and a "never a
 
 ### Tasks and structured concurrency
 
+**How it flows — a TaskGroup when one task fails**
+
+```mermaid
+flowchart TD
+  A["async with TaskGroup() as tg"]:::input --> B["tg.create_task(fetch_a)"]:::step
+  A --> C["tg.create_task(fetch_b)"]:::step
+  A --> D["tg.create_task(fetch_c)"]:::step
+  B --> E{"any task raises?"}:::logic
+  C --> E
+  D --> E
+  E -->|no| F["Block exits when all finish<br/>results on each task"]:::output
+  E -->|yes| G["Cancel the sibling tasks"]:::warn
+  G --> H["Wait for cancellation to complete"]:::step
+  H --> I["Raise ExceptionGroup<br/>catch with except*"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The `async with` block owns its tasks: it does not exit until every one has finished or been cancelled. A failure cancels the siblings, so no task is left running in the background.
+
+
 `asyncio.create_task(coro)` schedules a coroutine to run in the background immediately. Since Python 3.11 the recommended pattern is **`asyncio.TaskGroup`**, which waits for all child tasks and cancels siblings if one fails, raising an exception group.
 
 ```python
@@ -137,6 +183,27 @@ asyncio.run(main())
 Keep a reference to tasks you create, since the loop holds only weak references and an unreferenced task may be garbage collected mid-run. Use `asyncio.Semaphore` to bound concurrency, `asyncio.Queue` for producer/consumer patterns, `async with` for async context managers and `async for` for async iterators.
 
 ### Never block the loop
+
+**How it flows — blocking the loop versus offloading**
+
+```mermaid
+flowchart LR
+  A["Request arrives<br/>async def handler"]:::input --> B{"call type?"}:::logic
+  B -->|time.sleep or requests.get| C["Blocks the only thread<br/>every other request waits"]:::warn
+  B -->|await asyncio.sleep or httpx| D["Yields to the event loop<br/>other tasks run meanwhile"]:::output
+  B -->|blocking library or CPU work| E["await asyncio.to_thread(fn)"]:::step
+  E --> F["Worker thread runs fn<br/>loop stays free"]:::data
+  F --> G["Result returned to the task"]:::output
+  D --> G
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The event loop runs on one thread, so a blocking call freezes everything. Use awaitable libraries, or push unavoidable blocking work to a thread (or a process for heavy CPU).
+
 
 A single blocking call, such as `time.sleep()`, a synchronous HTTP request, or a heavy computation, freezes **every** task. Offload it:
 

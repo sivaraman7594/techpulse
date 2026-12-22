@@ -1,0 +1,117 @@
+{
+  "id": "snowflake",
+  "title": "Snowflake: Complete Guide",
+  "subtitle": "Architecture, SQL, loading, performance, pipelines, Snowpark, security and cost",
+  "parts": [
+    {
+      "title": "Foundations",
+      "chapters": [
+        {
+          "file": "01-architecture.md",
+          "title": "Snowflake Architecture",
+          "mins": 12
+        },
+        {
+          "file": "02-getting-started.md",
+          "title": "Getting Started: Accounts, Objects and Tools",
+          "mins": 12
+        },
+        {
+          "file": "03-sql.md",
+          "title": "Snowflake SQL",
+          "mins": 18
+        },
+        {
+          "file": "04-semi-structured.md",
+          "title": "Semi-Structured Data",
+          "mins": 13
+        }
+      ]
+    },
+    {
+      "title": "Data in and out",
+      "chapters": [
+        {
+          "file": "05-loading.md",
+          "title": "Loading Data",
+          "mins": 14
+        },
+        {
+          "file": "06-unloading-external.md",
+          "title": "Unloading, External Tables and the Data Lake",
+          "mins": 13
+        }
+      ]
+    },
+    {
+      "title": "Compute & performance",
+      "chapters": [
+        {
+          "file": "07-warehouses.md",
+          "title": "Virtual Warehouses",
+          "mins": 13
+        },
+        {
+          "file": "08-performance.md",
+          "title": "Performance Tuning",
+          "mins": 16
+        }
+      ]
+    },
+    {
+      "title": "Data engineering",
+      "chapters": [
+        {
+          "file": "09-time-travel-cloning.md",
+          "title": "Time Travel, Fail-safe and Zero-Copy Cloning",
+          "mins": 12
+        },
+        {
+          "file": "10-pipelines.md",
+          "title": "Pipelines: Streams, Tasks, Dynamic Tables and Procedures",
+          "mins": 13
+        },
+        {
+          "file": "11-snowpark.md",
+          "title": "Snowpark Python",
+          "mins": 10
+        }
+      ]
+    },
+    {
+      "title": "Governance & operations",
+      "chapters": [
+        {
+          "file": "12-security.md",
+          "title": "Security and Access Control",
+          "mins": 11
+        },
+        {
+          "file": "13-sharing-replication.md",
+          "title": "Data Sharing, Replication and Business Continuity",
+          "mins": 10
+        },
+        {
+          "file": "14-cost-monitoring.md",
+          "title": "Cost Management and Monitoring",
+          "mins": 11
+        }
+      ]
+    },
+    {
+      "title": "Architecture",
+      "chapters": [
+        {
+          "file": "15-integrations.md",
+          "title": "Integrations: Connectors, dbt, ADF, Power BI and APIs",
+          "mins": 11
+        },
+        {
+          "file": "16-architecture.md",
+          "title": "Architecture, AI and Interview Preparation",
+          "mins": 14
+        }
+      ]
+    }
+  ]
+}

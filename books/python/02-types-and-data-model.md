@@ -164,6 +164,29 @@ Returning `NotImplemented` (not raising) lets Python try the other operand's ref
 
 ### Equality and hashing
 
+**How it flows — putting an object in a dict or set**
+
+```mermaid
+flowchart LR
+  A["d[key] = value<br/>or set.add(key)"]:::input --> B["hash(key)<br/>calls __hash__"]:::step
+  B --> C{"hashable?"}:::logic
+  C -->|no| D["TypeError<br/>unhashable type: 'list'"]:::warn
+  C -->|yes| E["Pick slot from hash"]:::step
+  E --> F{"slot used by an equal key?<br/>hash match, then __eq__"}:::logic
+  F -->|yes| G["Replace the value<br/>one key only"]:::data
+  F -->|no| H["Store new entry"]:::data
+  G --> I["Lookup later finds it<br/>same hash and equal"]:::output
+  H --> I
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The hash picks the slot and `__eq__` confirms the match, so equal objects must hash equally and the hash must never change. That is why `1`, `1.0` and `True` collapse into one key.
+
+
 Objects used as dictionary keys or set members must be **hashable**: equal objects must have equal hashes, and the hash must not change. If you define `__eq__` without `__hash__`, Python sets `__hash__` to `None` and the class becomes unhashable. That is why lists and dicts cannot be keys, while tuples of hashables can.
 
 ## Common mistakes
@@ -231,6 +254,26 @@ print(d)                           # {1: 'c'}  one key, last value wins
 ```
 
 ### Strings and Unicode under the hood
+
+**How it flows — text to bytes and back**
+
+```mermaid
+flowchart LR
+  A["str<br/>Unicode code points"]:::data --> B["normalize NFC<br/>e + accent becomes one char"]:::logic
+  B --> C["encode('utf-8')<br/>1 to 4 bytes per char"]:::step
+  C --> D["bytes<br/>disk, socket, HTTP body"]:::data
+  D --> E["decode('utf-8')"]:::step
+  E --> F{"valid UTF-8?"}:::logic
+  F -->|yes| G["str again<br/>same text"]:::output
+  F -->|no| H["UnicodeDecodeError<br/>or errors='replace'"]:::warn
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Text lives as `str` inside the program and becomes `bytes` only at the edges, always with an explicit encoding. Decoding bytes that are not valid in that encoding fails loudly unless you choose an error handler.
+
 
 Since PEP 393 a `str` is stored using 1, 2 or 4 bytes per character depending on the widest character it contains, so `"a" * 1000` is about 1 KB while `"\U0001F600" * 1000` is about 4 KB. Indexing is still `O(1)`. A "character" a user sees may be several code points:
 

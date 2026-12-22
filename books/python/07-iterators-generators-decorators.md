@@ -102,6 +102,26 @@ print(list(islice(fibonacci(), 10)))
 
 ### Pipelines, yield from and send
 
+**How it flows — a lazy generator pipeline**
+
+```mermaid
+flowchart LR
+  A["read_lines(file)<br/>yields one line"]:::input --> B["parse(lines)<br/>yields a dict"]:::step
+  B --> C["only_errors(rows)<br/>skips non-matching"]:::logic
+  C --> D["sum(1 for ...)<br/>consumer pulls values"]:::output
+  D -->|next| C
+  C -->|next| B
+  B -->|next| A
+  A --> E["File exhausted<br/>StopIteration ends chain"]:::data
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Nothing runs until the final consumer asks for a value; each request pulls one item back through every stage. Only one line is in memory at a time, however large the file.
+
+
 Generators compose into lazy pipelines where each stage pulls from the previous:
 
 ```python
@@ -122,6 +142,26 @@ print(sum(squared(evens(numbers()))))
 Remember that generators hold open resources (like the file above) until finished or closed; use `with` inside the generator, and call `.close()` if you abandon one early.
 
 ## Decorators
+
+**How it flows — applying and calling a decorator**
+
+```mermaid
+flowchart LR
+  A["@timed<br/>def work(): ..."]:::input --> B["def runs<br/>function object created"]:::step
+  B --> C["work = timed(work)<br/>at definition time"]:::logic
+  C --> D["wrapper closure<br/>holds original func"]:::data
+  E["work(5)<br/>later call"]:::input --> F["wrapper(*args, **kwargs)<br/>before logic, e.g. start timer"]:::step
+  D --> F
+  F --> G["func(*args, **kwargs)<br/>original body"]:::logic
+  G --> H["after logic<br/>log duration, return result"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+The `@` line is just sugar: the name is rebound to whatever the decorator returns, usually a wrapper closure. Every later call goes through that wrapper first.
+
 
 Functions are objects (chapter 04), so a function can receive another function and return a replacement. A **decorator** is that pattern with the `@` syntax:
 
@@ -342,6 +382,32 @@ print(bool(g))               # True  a generator is always truthy, even when emp
 Memory difference at scale: `sys.getsizeof(list(range(1_000_000)))` is about 8 MB for the pointer array alone, while `sys.getsizeof(x for x in range(1_000_000))` is a couple of hundred bytes, because only the frame is stored. A generator still costs time per item (a resume and a yield), so for small data a list comprehension is often faster.
 
 ### Making your own classes iterable
+
+**How it flows — what iter() does with an object**
+
+```mermaid
+flowchart TD
+  A["for x in obj"]:::input --> B["iter(obj)"]:::step
+  B --> C{"has __iter__?"}:::logic
+  C -->|yes| D["Call __iter__<br/>must return an iterator"]:::step
+  C -->|no| E{"has __getitem__?"}:::logic
+  E -->|yes| F["Legacy protocol<br/>obj[0], obj[1] until IndexError"]:::step
+  E -->|no| G["TypeError<br/>object is not iterable"]:::warn
+  D --> H["Loop calls __next__"]:::step
+  F --> H
+  H --> I{"StopIteration?"}:::logic
+  I -->|no| J["Body runs with x"]:::output
+  J --> H
+  I -->|yes| K["Loop ends"]:::data
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+`for` first asks for an iterator, preferring `__iter__` and falling back to the old index-based protocol. A generator method as `__iter__` is the easiest way to satisfy it.
+
 
 Return a fresh iterator from `__iter__` so the object can be looped many times. A generator method is the simplest way:
 

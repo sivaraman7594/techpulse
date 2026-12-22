@@ -105,6 +105,27 @@ Use `global` sparingly. For nested functions, `nonlocal` rebinds a name in the e
 
 ## Closures
 
+**How it flows — a closure and its cell**
+
+```mermaid
+flowchart LR
+  A["make_counter(100)<br/>outer call"]:::input --> B["Local count = 100<br/>becomes a cell"]:::data
+  A --> C["def increment<br/>inner function created"]:::step
+  C --> D["return increment<br/>outer frame ends"]:::step
+  B --> E["Cell survives<br/>kept by __closure__"]:::data
+  D --> E
+  F["c2()<br/>call later"]:::input --> G["nonlocal count<br/>count += step"]:::logic
+  E --> G
+  G --> H["Returns 101<br/>cell now holds 101"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+The variable `count` outlives the call that created it because the inner function holds its cell. Each call to `make_counter` makes a new cell, so counters stay independent.
+
+
 A **closure** is a function that remembers variables from the scope where it was defined, even after that scope has finished.
 
 ```python
@@ -193,6 +214,30 @@ sequenceDiagram
 ## Going deeper
 
 ### How a call binds arguments
+
+**How it flows — binding arguments to parameters**
+
+```mermaid
+flowchart LR
+  A["Call: f('db', timeout=3, region='eu')"]:::input --> B["Positional values<br/>fill parameters left to right"]:::step
+  B --> C["Keyword values<br/>matched by name"]:::step
+  C --> D{"name already filled<br/>or unknown?"}:::logic
+  D -->|duplicate| E["TypeError<br/>multiple values for argument"]:::warn
+  D -->|unknown name and kwargs exists| F["Extras go to kwargs dict"]:::data
+  D -->|ok| G["Defaults fill the rest"]:::step
+  F --> G
+  G --> H{"required parameter missing?"}:::logic
+  H -->|yes| E
+  H -->|no| I["Run function body"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Python assigns positional arguments first, then keywords, then defaults, and complains if anything is duplicated or still missing. `inspect.signature().bind()` runs the same algorithm.
+
 
 Python matches arguments to parameters in a fixed order: positional values fill positional parameters left to right, keyword arguments are matched by name, leftovers go to `*args` or `**kwargs`, and defaults fill the rest. The `inspect` module exposes the same machinery:
 

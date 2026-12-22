@@ -211,6 +211,27 @@ Catching `Exception` leaves Ctrl+C working because `KeyboardInterrupt` is outsid
 
 ### Cause, context and notes
 
+**How it flows — exception chaining**
+
+```mermaid
+flowchart LR
+  A["db.query()<br/>raises OSError"]:::warn --> B["except OSError as e<br/>handler catches it"]:::step
+  B --> C{"how is the new error raised?"}:::logic
+  C -->|raise ServiceError from e| D["__cause__ = e<br/>explicit chain"]:::data
+  C -->|raise inside except| E["__context__ = e<br/>implicit chain"]:::data
+  C -->|raise from None| F["Chain suppressed"]:::data
+  D --> G["Traceback shows<br/>direct cause of"]:::output
+  E --> H["Traceback shows<br/>during handling of"]:::output
+  F --> I["Only the new error shown"]:::output
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Translating a low-level error into a domain error keeps the original in the traceback. Use `from e` to say it is the cause, and `from None` only when the original is noise.
+
+
 Every exception remembers why it happened. Raising inside an `except` block links the earlier error implicitly as `__context__`; `raise ... from e` sets the explicit `__cause__`; `from None` hides the context from the traceback.
 
 ```python
@@ -241,6 +262,27 @@ print("e" in dir())              # False: the name e is deleted when the except 
 `traceback.format_exception(exc)` returns the printable lines, and `e.with_traceback(tb)` lets you re-raise with a different traceback.
 
 ### Exception groups and `except*`
+
+**How it flows — splitting an ExceptionGroup**
+
+```mermaid
+flowchart LR
+  A["Several tasks fail<br/>ValueError, KeyError, TypeError"]:::warn --> B["ExceptionGroup<br/>bundles all failures"]:::data
+  B --> C["except* ValueError<br/>takes matching subgroup"]:::logic
+  B --> D["except* KeyError<br/>takes matching subgroup"]:::logic
+  C --> E["Handler runs<br/>with the ValueErrors only"]:::step
+  D --> F["Handler runs<br/>with the KeyErrors only"]:::step
+  B --> G{"any exceptions left unmatched?"}:::logic
+  G -->|yes| H["TypeError re-raised<br/>as a smaller group"]:::warn
+  G -->|no| I["Execution continues"]:::output
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Unlike plain `except`, every `except*` clause runs on its own slice of the group. Anything no clause claims propagates upward, still wrapped in a group.
+
 
 When many things fail at once (concurrent tasks, validation of a whole batch) Python 3.11 lets you raise them together and handle each kind separately:
 
@@ -300,6 +342,25 @@ def open_or_stdin(path):
 Since 3.10 you can group several managers with parentheses over multiple lines: `with (open(a) as fa, open(b) as fb):`.
 
 ### Files: modes, atomic writes, pathlib
+
+**How it flows — an atomic file write**
+
+```mermaid
+flowchart LR
+  A["Need to replace config.json"]:::input --> B["Write full content<br/>to config.json.tmp"]:::step
+  B --> C["flush() and os.fsync()<br/>data reaches the disk"]:::step
+  C --> D{"write succeeded?"}:::logic
+  D -->|no| E["Delete temp file<br/>original untouched"]:::warn
+  D -->|yes| F["os.replace(tmp, config.json)<br/>atomic rename"]:::step
+  F --> G["Readers see old OR new file<br/>never a half-written one"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Writing straight into the target risks a corrupt file if the process dies midway. Write to a temp file in the same directory and swap it in with one atomic rename.
+
 
 | Mode | Meaning | Notes |
 |---|---|---|

@@ -8,6 +8,30 @@ Tests turn "I think it works" into evidence, and make refactoring safe. A health
 
 ## pytest basics
 
+**How it flows — what pytest does with a test file**
+
+```mermaid
+flowchart LR
+  A["pytest<br/>run in project root"]:::input --> B["Discovery<br/>test_*.py, test_ functions"]:::step
+  B --> C["Collect tests<br/>apply marks and parametrize"]:::step
+  C --> D["Build fixtures<br/>by parameter name"]:::data
+  D --> E["Run test body<br/>plain assert statements"]:::logic
+  E --> F{"assert true?"}:::logic
+  F -->|yes| G["PASSED"]:::output
+  F -->|no| H["FAILED<br/>rewritten assert shows values"]:::warn
+  G --> I["Teardown fixtures"]:::step
+  H --> I
+  I --> J["Summary and exit code"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+pytest finds tests by naming convention, prepares the fixtures each one asks for, runs it, and always tears down afterwards. A failed plain `assert` is rewritten to show both sides of the comparison.
+
+
 Pytest discovers files named `test_*.py` and functions named `test_*`. You use plain `assert`; pytest rewrites assertions to show helpful diffs on failure.
 
 ```python
@@ -398,6 +422,27 @@ Test-double vocabulary for interviews: a **dummy** fills a parameter, a **stub**
 
 ### Property-based testing
 
+**How it flows — Hypothesis generating and shrinking**
+
+```mermaid
+flowchart LR
+  A["@given(st.lists(st.integers()))<br/>describe the input space"]:::input --> B["Generate random example<br/>often nasty edge cases"]:::step
+  B --> C["Run test<br/>assert sorted(xs) is ordered"]:::logic
+  C --> D{"property holds?"}:::logic
+  D -->|yes| E["Repeat about 100 times"]:::step
+  E --> B
+  D -->|no| F["Shrink<br/>find the smallest failing input"]:::warn
+  F --> G["Report minimal example<br/>saved in example database"]:::output
+  E --> H["All examples pass"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Instead of fixed examples you state a property that must always hold and let the library hunt for a counterexample. When it finds one it shrinks it to a minimal case you can debug.
+
+
 `hypothesis` generates many inputs and shrinks failures to a minimal case. It is excellent for parsers, serializers and invariants:
 
 ```python
@@ -414,6 +459,29 @@ def test_json_roundtrip(s):
 ```
 
 ### Quality gates in CI
+
+**How it flows — a CI quality pipeline**
+
+```mermaid
+flowchart LR
+  A["git push<br/>or pull request"]:::input --> B["ruff check and format --check<br/>style and lint"]:::step
+  B --> C["mypy or pyright<br/>type check"]:::step
+  C --> D["pytest --cov<br/>tests plus coverage"]:::logic
+  D --> E{"all gates green?<br/>coverage above threshold"}:::logic
+  E -->|yes| F["Build wheel<br/>uv build"]:::data
+  F --> G["Merge allowed"]:::output
+  B -->|fail| H["Pipeline stops<br/>fix and push again"]:::warn
+  C -->|fail| H
+  E -->|no| H
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Cheap checks run first so failures show up fast, and any failing gate blocks the merge. The same commands should work locally, so developers see problems before pushing.
+
 
 ```yaml
 name: ci

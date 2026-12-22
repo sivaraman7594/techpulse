@@ -59,6 +59,26 @@ Two operators matter here. `==` asks whether values are equal (it calls `__eq__`
 
 ### Mutable versus immutable
 
+**How it flows — the mutable default argument trap**
+
+```mermaid
+flowchart LR
+  A["def add_item(item, bucket=[])<br/>runs once at definition"]:::step --> B["Default list created<br/>stored on the function object"]:::data
+  C["Call 1: add_item(1)<br/>no bucket passed"]:::input --> D{"bucket given?"}:::logic
+  E["Call 2: add_item(2)<br/>no bucket passed"]:::input --> D
+  D -->|no| B
+  B --> F["append mutates the SAME list<br/>[1] then [1, 2]"]:::warn
+  D -->|yes| G["Caller's own list is used<br/>no sharing"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The default list is built once when `def` executes, so every call that omits the argument mutates that same object. The safe form uses `None` and creates a fresh list inside the call.
+
+
 Immutable objects (`int`, `float`, `str`, `tuple`, `frozenset`, `bytes`) cannot change after creation. Mutable ones (`list`, `dict`, `set`, most user classes) can. This distinction explains a classic trap:
 
 ```python
@@ -135,6 +155,25 @@ print(sys.prefix != sys.base_prefix)  # True inside a venv
 Always prefer `python -m pip` over bare `pip`; it guarantees you install into the interpreter you are actually running. Never install project dependencies with `sudo pip` into the system Python.
 
 ### uv: the modern workflow
+
+**How it flows — a uv project lifecycle**
+
+```mermaid
+flowchart LR
+  A["uv init myapp<br/>creates pyproject.toml"]:::input --> B["uv add fastapi<br/>resolve versions"]:::step
+  B --> C["uv.lock<br/>exact pinned versions"]:::data
+  B --> D[".venv<br/>packages installed"]:::data
+  C --> E["git commit<br/>pyproject.toml + uv.lock"]:::step
+  E --> F["Teammate or CI<br/>uv sync"]:::input
+  F --> D
+  D --> G["uv run python main.py<br/>runs inside the venv"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Adding a dependency resolves it, writes the exact versions to the lockfile and syncs `.venv`. Anyone who clones the repo runs `uv sync` and gets the identical environment.
+
 
 `uv` is a fast package and project manager written in Rust that replaces pip, venv, and much of pip-tools and pyenv in one tool. Typical commands:
 
