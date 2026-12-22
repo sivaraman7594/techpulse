@@ -1,0 +1,247 @@
+{
+  "id": "dotnet",
+  "title": ".NET & Web API",
+  "subtitle": "C#, OOP, ASP.NET Core Web API, authentication and tokens, EF Core, and .NET interview question sets and scenarios",
+  "parts": [
+    {
+      "title": ".NET Fundamentals, OOP & SOLID",
+      "chapters": [
+        {
+          "file": "001-net-dotnet-general-details-claude.md",
+          "title": ".NET Full-Stack Interview Guide — OOP, SOLID, Patterns, Middleware, Docker & Git (Claude)",
+          "mins": 21
+        },
+        {
+          "file": "013-solid-in-depth-detail.md",
+          "title": "SOLID Principles In-Depth — SRP, OCP, LSP, ISP & DIP with Examples",
+          "mins": 14
+        },
+        {
+          "file": "040-oops-scenario-based-approach.md",
+          "title": "OOP Pillars Scenario — Smart Home Automation Hub Case Study",
+          "mins": 12
+        },
+        {
+          "file": "039-multiple-inheritance-abstract-classes-challenges.md",
+          "title": "Multiple Inheritance & Abstract Classes — Printer Scenario and Design Challenges",
+          "mins": 11
+        }
+      ]
+    },
+    {
+      "title": "Web API, MVC & Calling APIs",
+      "chapters": [
+        {
+          "file": "015-webapi-details-first.md",
+          "title": "Building a Controller-Based Web API in ASP.NET Core — Step-by-Step Tutorial",
+          "mins": 12
+        },
+        {
+          "file": "009-full-details.md",
+          "title": "Building and Consuming Web APIs in ASP.NET MVC and ASP.NET Core",
+          "mins": 10
+        },
+        {
+          "file": "008-filters-in-asp-net-core.md",
+          "title": "Filters in ASP.NET Core — Pipeline Order, Filter Types & Registration",
+          "mins": 12
+        },
+        {
+          "file": "004-ajax.md",
+          "title": "AJAX in ASP.NET Core MVC — jQuery, Fetch & Axios Compared",
+          "mins": 10
+        },
+        {
+          "file": "002-net-core-angular-react.md",
+          "title": "Calling REST APIs from ASP.NET Core, Angular and React — Modern Examples",
+          "mins": 9
+        }
+      ]
+    },
+    {
+      "title": "Data Access — ADO.NET & EF Core",
+      "chapters": [
+        {
+          "file": "003-ado-net-ef-core.md",
+          "title": "ADO.NET & EF Core — Foundations, ORM Concepts & Decision Matrix",
+          "mins": 12
+        },
+        {
+          "file": "012-oops-concepts.md",
+          "title": "Data Access Choices for Architects — ADO.NET, ORMs & Hybrid Approaches",
+          "mins": 12
+        }
+      ]
+    },
+    {
+      "title": "Authentication, Tokens, JWT & OAuth",
+      "chapters": [
+        {
+          "file": "007-complete-guide-api-calling-methods-token-based-aut.md",
+          "title": "API Calling Methods & Token-Based Auth Across .NET Core, Angular & React (Claude)",
+          "mins": 22
+        },
+        {
+          "file": "014-token-in-net.md",
+          "title": "Security Tokens in .NET Applications — JWT, Validation & Authorization Overview",
+          "mins": 12
+        },
+        {
+          "file": "005-all-methods-of-token-in-net.md",
+          "title": "Token Passing in ASP.NET Core — Bearer, Cookies, Pipeline & Anti-Forgery",
+          "mins": 11
+        },
+        {
+          "file": "010-jwt-vs-cookies-in-depth.md",
+          "title": "JWT vs Cookie Authentication — Stateful vs Stateless Deep Dive",
+          "mins": 13
+        },
+        {
+          "file": "011-oauth2-in-depth.md",
+          "title": "OAuth 2.0 In-Depth — Grant Types, OIDC & ASP.NET Core Implementation",
+          "mins": 13
+        },
+        {
+          "file": "006-azure-ad-gad.md",
+          "title": "Azure AD (Microsoft Entra ID) Tokens — Comprehensive Overview",
+          "mins": 13
+        }
+      ]
+    },
+    {
+      "title": "Interview Q&A — Differences Series",
+      "chapters": [
+        {
+          "file": "016-net-dotnet-differences-claude.md",
+          "title": ".NET Key Differences for Interviews — Value vs Reference, DI Lifetimes & Async (Claude)",
+          "mins": 15
+        },
+        {
+          "file": "017-net-all-other-differences-in-dotnet-claude.md",
+          "title": ".NET A-to-Z Differences — C#, OOP, Collections, LINQ, Async, ASP.NET & EF (Claude)",
+          "mins": 25
+        },
+        {
+          "file": "021-dotnet-differences.md",
+          "title": ".NET Differences Interview Set 1 — C#, DI Lifetimes, LINQ, MVC & Memory",
+          "mins": 17
+        },
+        {
+          "file": "022-dotnet-set-2.md",
+          "title": ".NET Differences Interview Set 2 — Deep C#, Advanced ASP.NET Core & Design Patterns",
+          "mins": 16
+        },
+        {
+          "file": "023-dotnet-set-3.md",
+          "title": ".NET Differences Interview Set 3 — Modern C#, Async Performance & EF Core",
+          "mins": 16
+        },
+        {
+          "file": "024-dotnet-set-4.md",
+          "title": ".NET Differences Interview Set 4 — Concurrency, Collections, Security & Web API",
+          "mins": 16
+        },
+        {
+          "file": "025-dotnet-set-5.md",
+          "title": ".NET Differences Interview Set 5 — Networking, Delegates, Caching & .NET Internals",
+          "mins": 14
+        },
+        {
+          "file": "020-difference-between-c-interview-questions-with-answ.md",
+          "title": "C# Difference-Between Interview Questions — LINQ, Collections & Types (Qwen)",
+          "mins": 20
+        },
+        {
+          "file": "019-complete-net-core-interview-guide-300-questions-wi.md",
+          "title": ".NET Core Interview Guide — 300+ Questions on C#, Web API, DI & Microservices (Deepseek)",
+          "mins": 21
+        }
+      ]
+    },
+    {
+      "title": "Interview Q&A — Web API Series",
+      "chapters": [
+        {
+          "file": "028-interview-q-a-webapi.md",
+          "title": "ASP.NET Core Web API Interview Q&A — Routing, DI, Security, Caching & Deployment",
+          "mins": 24
+        },
+        {
+          "file": "036-webapi-second-set.md",
+          "title": "Web API Production Topics Set 2 — DTOs, Validation, JWT, Versioning & Rate Limiting",
+          "mins": 12
+        },
+        {
+          "file": "033-web-api-third-set.md",
+          "title": "Web API Production Topics Set 3 — Repository, CQRS, Refresh Tokens & Problem Details",
+          "mins": 12
+        },
+        {
+          "file": "035-webapi-fourth-set.md",
+          "title": "Web API Production Topics Set 4 — Clean Architecture, Minimal APIs & Docker",
+          "mins": 16
+        },
+        {
+          "file": "034-webapi-fifth-set.md",
+          "title": "Web API Production Topics Set 5 — HybridCache, Output Caching, SSE & Passkeys",
+          "mins": 10
+        }
+      ]
+    },
+    {
+      "title": "Interview Q&A — Mixed Full-Stack Sets",
+      "chapters": [
+        {
+          "file": "029-quick-interview-question-list.md",
+          "title": "Quick Interview Question List — ASP.NET vs Core vs MVC Differences",
+          "mins": 8
+        },
+        {
+          "file": "018-asp-net-vs-core-vs-mvc-di-and-sql-answers-2026.md",
+          "title": "ASP.NET vs Core vs MVC, DI, SQL, React & Middleware Answers (2026)",
+          "mins": 18
+        },
+        {
+          "file": "026-interview-mix-second-set.md",
+          "title": "Full-Stack Interview Mix 2 — DI, Filters, React Hooks, SQL & EF Concurrency",
+          "mins": 12
+        },
+        {
+          "file": "027-interview-mix-third-set.md",
+          "title": "Full-Stack Interview Mix 3 — 50 Questions on ASP.NET Core, React, EF Core & SQL",
+          "mins": 12
+        }
+      ]
+    },
+    {
+      "title": "Real-Time Scenarios & Challenges",
+      "chapters": [
+        {
+          "file": "037-net-core-token-scenario-100.md",
+          "title": ".NET Core Token Scenarios — 100 Questions on JWT, Refresh Tokens & Policies",
+          "mins": 23
+        },
+        {
+          "file": "038-100-scenario-net-webapi.md",
+          "title": "ASP.NET Core Web API Scenarios — 100 Questions on Middleware, DI, Caching & Security",
+          "mins": 20
+        },
+        {
+          "file": "030-set-1-authentication-jwt-token-management-web-api.md",
+          "title": "Scenario Set 1 — Authentication, JWT, Web API Core, Azure Functions & Blob Storage",
+          "mins": 19
+        },
+        {
+          "file": "031-set-2-advanced-ef-core-performance-architecture-pa.md",
+          "title": "Scenario Set 2 — Validation, Advanced EF Core, Performance, Key Vault & Architecture",
+          "mins": 17
+        },
+        {
+          "file": "032-set-3-testing-security-devops-advanced-architectur.md",
+          "title": "Scenario Set 3 — Testing, Security, SignalR, Docker, Azure Integration & Observability",
+          "mins": 16
+        }
+      ]
+    }
+  ]
+}

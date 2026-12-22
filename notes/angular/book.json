@@ -1,0 +1,322 @@
+{
+  "id": "angular",
+  "title": "Angular",
+  "subtitle": "Angular framework from fundamentals to RxJS, routing, HTTP, performance and modern features, plus interview sets and real-time scenarios",
+  "parts": [
+    {
+      "title": "Fundamentals & Complete Guides",
+      "chapters": [
+        {
+          "file": "002-angular-complete-guide-material-claude.md",
+          "title": "Complete Angular Guide — Components, Directives, Routing, Forms, RxJS & Testing (Claude)",
+          "mins": 24
+        },
+        {
+          "file": "008-angular-overview-blackbox.md",
+          "title": "Angular Overview — Core Concepts to Advanced Topics, 2024 Edition (blackbox)",
+          "mins": 20
+        },
+        {
+          "file": "001-angular-complete-guide-with-full-explanations-not.md",
+          "title": "Angular Complete Guide — Explained Concepts, Directives & Route Guards (Claude)",
+          "mins": 32
+        },
+        {
+          "file": "011-complete-angular-guide-for-net-core-developers-dee.md",
+          "title": "Complete Angular Guide for .NET Core Developers — Setup to Deployment (Deepseek)",
+          "mins": 33
+        },
+        {
+          "file": "015-angular-deeper-set-blackbox.md",
+          "title": "Angular Deep-Dive Reference — Zone.js, DI, Change Detection & State (blackbox)",
+          "mins": 25
+        },
+        {
+          "file": "019-angular-keywords-purpose.md",
+          "title": "Angular Keywords & Their Purpose — Modern Concepts Cheat Sheet",
+          "mins": 23
+        }
+      ]
+    },
+    {
+      "title": "Components, Templates & Communication",
+      "chapters": [
+        {
+          "file": "003-angular-event-binding-and-component-communication.md",
+          "title": "Event Binding & Component Communication — 7 Questions with Scenarios",
+          "mins": 9
+        },
+        {
+          "file": "026-angular-set-9-basics.md",
+          "title": "Angular Interview Set 9 — Basics: @Input, @Output, Lifecycle, Directives & Pipes",
+          "mins": 10
+        },
+        {
+          "file": "029-angular-set-12-basic-to-moderate.md",
+          "title": "Angular Interview Set 12 — Nested Routing, ng-template, Services & Validators",
+          "mins": 12
+        },
+        {
+          "file": "030-angular-set-13.md",
+          "title": "Angular Interview Set 13 — switchMap, Pure Pipes, async Pipe & Template Refs",
+          "mins": 11
+        },
+        {
+          "file": "031-angular-set-14.md",
+          "title": "Angular Interview Set 14 — ngOnChanges, BehaviorSubject, ngClass & trackBy",
+          "mins": 11
+        },
+        {
+          "file": "027-angular-set-10.md",
+          "title": "Angular Interview Set 10 — ViewEncapsulation, ViewChild, Material Dialogs & i18n",
+          "mins": 12
+        }
+      ]
+    },
+    {
+      "title": "Routing, Guards & Lazy Loading",
+      "chapters": [
+        {
+          "file": "010-angular-routing.md",
+          "title": "Angular Routing — Router Setup, Parameters, Wildcards & 404 Pages",
+          "mins": 9
+        },
+        {
+          "file": "012-7-questions-regarding-angular-routing.md",
+          "title": "Angular Routing Interview Questions — 7 Questions with Scenarios",
+          "mins": 8
+        },
+        {
+          "file": "014-angular-collection-1.md",
+          "title": "Angular Routing Questions Collection 1 — Router, Params & Navigation",
+          "mins": 7
+        },
+        {
+          "file": "009-angular-route-guards.md",
+          "title": "Angular Route Guards — CanActivate, CanDeactivate, CanLoad & Resolve",
+          "mins": 11
+        },
+        {
+          "file": "005-angular-lazy-loading.md",
+          "title": "Angular Lazy Loading — Implementation, Preloading & Module Protection",
+          "mins": 9
+        }
+      ]
+    },
+    {
+      "title": "Forms & RxJS Observables",
+      "chapters": [
+        {
+          "file": "004-angular-forms.md",
+          "title": "Angular Forms — Template-Driven vs Reactive, Validators & Form State",
+          "mins": 11
+        },
+        {
+          "file": "007-angular-observables-and-rxjs.md",
+          "title": "Angular Observables & RxJS — Subjects, Operators & Error Handling",
+          "mins": 10
+        }
+      ]
+    },
+    {
+      "title": "HTTP, API Integration, Interceptors & Security",
+      "chapters": [
+        {
+          "file": "018-angular-interview-set-1.md",
+          "title": "Angular Interview Set 1 — HTTP Interceptors, Chaining & Global Errors",
+          "mins": 12
+        },
+        {
+          "file": "016-angular-full-set-1.md",
+          "title": "Angular Full Set 1 — Architecture, API Services, Interceptors & Token Refresh",
+          "mins": 12
+        },
+        {
+          "file": "017-angular-full-set-2.md",
+          "title": "Angular Full Set 2 — Advanced Interceptors, Typeahead, Guards & Testing",
+          "mins": 13
+        },
+        {
+          "file": "023-angular-set-6.md",
+          "title": "Angular Interview Set 6 — Polling, Parallel Calls, Optimistic UI & Retry",
+          "mins": 11
+        },
+        {
+          "file": "024-angular-set-7.md",
+          "title": "Angular Interview Set 7 — File Upload, Offline Queue, Preloading & NgRx Effects",
+          "mins": 13
+        },
+        {
+          "file": "036-angular-set-19-api-related.md",
+          "title": "Angular Interview Set 19 — API Adapters, Mocking, forkJoin & Validation Errors",
+          "mins": 11
+        },
+        {
+          "file": "037-angular-set-20.md",
+          "title": "Angular Interview Set 20 — exhaustMap, Stale-While-Revalidate & Loading State",
+          "mins": 12
+        },
+        {
+          "file": "038-angular-set-21.md",
+          "title": "Angular Interview Set 21 — Date Parsing, Response Envelopes, SSE & TTL Caching",
+          "mins": 12
+        },
+        {
+          "file": "039-angular-set-22.md",
+          "title": "Angular Interview Set 22 — XSRF, Rate Limiting, takeUntilDestroyed & GraphQL",
+          "mins": 10
+        }
+      ]
+    },
+    {
+      "title": "Performance, Memory & Change Detection",
+      "chapters": [
+        {
+          "file": "006-angular-memory-leaks.md",
+          "title": "Angular Memory Leaks — Unsubscription, async Pipe & takeUntil",
+          "mins": 9
+        },
+        {
+          "file": "044-performance-optimization-and-architecture-best-pra.md",
+          "title": "Angular Performance & Architecture Best Practices — Scenario Questions",
+          "mins": 15
+        },
+        {
+          "file": "022-angular-set-5.md",
+          "title": "Angular Interview Set 5 — Route Reuse, Virtual Scrolling, Content Projection & SSR",
+          "mins": 12
+        },
+        {
+          "file": "021-angular-set-4.md",
+          "title": "Angular Interview Set 4 — CanDeactivate, Multicasting, takeUntil & APP_INITIALIZER",
+          "mins": 11
+        }
+      ]
+    },
+    {
+      "title": "Modern Angular, State & Architecture",
+      "chapters": [
+        {
+          "file": "032-angular-set-15-basic-vs-advance.md",
+          "title": "Angular Interview Set 15 — Basic vs Advanced Forms, Directives & RxJS",
+          "mins": 12
+        },
+        {
+          "file": "033-angular-set-16.md",
+          "title": "Angular Interview Set 16 — Functional Guards, InjectionToken, Signals & shareReplay",
+          "mins": 10
+        },
+        {
+          "file": "034-angular-set-17.md",
+          "title": "Angular Interview Set 17 — Control Flow, Standalone, Deferrable Views & Harnesses",
+          "mins": 10
+        },
+        {
+          "file": "035-angular-set-18.md",
+          "title": "Angular Interview Set 18 — SEO, NgOptimizedImage, Spies & Theming",
+          "mins": 10
+        },
+        {
+          "file": "020-angular-set-3.md",
+          "title": "Angular Interview Set 3 — Signals, Resolvers, Dynamic Components & WebSockets",
+          "mins": 13
+        },
+        {
+          "file": "025-angular-set-8.md",
+          "title": "Angular Interview Set 8 — Role-Based Directives, Web Workers, XSS & Micro-Frontends",
+          "mins": 13
+        },
+        {
+          "file": "028-angular-set-11.md",
+          "title": "Angular Interview Set 11 — Unit Testing, PWA, Drag & Drop, TransferState & a11y",
+          "mins": 11
+        },
+        {
+          "file": "040-angular-set-23.md",
+          "title": "Angular Interview Set 23 — Named Outlets, Input Masking, Hydration & SignalStore",
+          "mins": 12
+        }
+      ]
+    },
+    {
+      "title": "Interview Question Banks",
+      "chapters": [
+        {
+          "file": "013-angular-all-topic-interview-q-a.md",
+          "title": "Angular All-Topics Interview Q&A — Differences, Challenges & Deep Dives",
+          "mins": 43
+        },
+        {
+          "file": "045-300-angular-interview-questions-challenges-a-compr.md",
+          "title": "300+ Angular Interview Questions & Challenges — Comprehensive Guide (Deepseek)",
+          "mins": 23
+        },
+        {
+          "file": "043-complete-angular-net-core-interview-guide-deepseek.md",
+          "title": "Complete Angular + .NET Core Interview Guide — Full-Stack Questions (Deepseek)",
+          "mins": 21
+        },
+        {
+          "file": "041-angular-set-24.md",
+          "title": "Angular Interview Set 24 — Basic, Moderate & Senior Topics by Level",
+          "mins": 10
+        },
+        {
+          "file": "042-angular-set-25.md",
+          "title": "Angular Interview Set 25 — DOM, Routing, Directives & Performance by Level",
+          "mins": 11
+        }
+      ]
+    },
+    {
+      "title": "Real-Time Scenarios",
+      "chapters": [
+        {
+          "file": "046-real-scenario-mix-net-angular-cloud.md",
+          "title": "Mixed Real-World Scenarios — .NET, Angular, AWS, SQL & DevOps",
+          "mins": 21
+        },
+        {
+          "file": "047-real-time-scenario-examples-for-these-jwt-authenti.md",
+          "title": "JWT Authentication Scenarios — Token Refresh, Storage & Permission Routing",
+          "mins": 12
+        },
+        {
+          "file": "048-real-time-scenarios-and-code-samples-for-these-adv.md",
+          "title": "Reactive Forms Scenarios with Code — Large Forms, Async Validation & Auto-Save",
+          "mins": 11
+        },
+        {
+          "file": "049-real-time-scenarios-and-code-samples-for-these-adv.md",
+          "title": "Route Guard Scenarios with Code — Unsaved Changes, Auth & Redirect After Login",
+          "mins": 10
+        },
+        {
+          "file": "050-real-time-scenarios-and-code-samples-for-these-adv.md",
+          "title": "Routing Scenarios with Code — Breadcrumbs, Child Routes & Route Reuse",
+          "mins": 10
+        },
+        {
+          "file": "051-real-time-scenarios-and-code-samples-for-these-adv.md",
+          "title": "HTTP Interceptor Scenarios with Code — Ordering, Spinners, Retries & Timing",
+          "mins": 11
+        },
+        {
+          "file": "052-real-time-scenarios-and-code-samples-for-these-ang.md",
+          "title": "Lazy Loading & Optimization Scenarios with Code — Bundle Size & Preloading",
+          "mins": 10
+        },
+        {
+          "file": "053-real-time-scenarios-and-code-samples-for-these-ang.md",
+          "title": "Memory Leak & Unsubscription Scenarios with Code",
+          "mins": 9
+        },
+        {
+          "file": "054-real-time-scenarios-and-code-samples-for-these-rxj.md",
+          "title": "RxJS & State Management Scenarios with Code — switchMap, Sharing & Errors",
+          "mins": 11
+        }
+      ]
+    }
+  ]
+}
