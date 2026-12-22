@@ -56,8 +56,49 @@ sequenceDiagram
 
 A key insight: SQL is declarative. You state *what* you want; the optimizer chooses *how*. Most performance work is about giving the optimizer good information (indexes, statistics) and writing queries it can reason about.
 
+**How it flows — plan cache lookup and compilation**
+
+```mermaid
+flowchart LR
+  A["T-SQL batch<br/>SELECT ... WHERE Id = 5"]:::input --> B["Parse + bind<br/>syntax, names, types, permissions"]:::step
+  B --> C{"Plan in cache?<br/>hash of text + SET options"}:::logic
+  C -->|hit| F["Reuse cached plan<br/>no compile CPU"]:::data
+  C -->|miss| D["Optimize<br/>cost-based, uses statistics"]:::logic
+  D --> E["Store plan in plan cache"]:::data
+  E --> G["Execute operator tree<br/>rows flow leaf to root"]:::step
+  F --> G
+  G --> H["Result set to client"]:::output
+  E -.->|evicted by memory pressure or schema change| C
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+A batch is parsed and bound, then the engine looks for a cached plan. A hit skips optimization entirely; a miss pays the compile cost once and stores the plan for later runs.
+
 ## The buffer pool and memory
 Data lives on disk in 8 KB pages, but the engine only works on pages in memory. The **buffer pool** is the main memory cache for data pages. A **logical read** is a page request satisfied from memory; a **physical read** means the page had to be fetched from disk first. Modified ("dirty") pages are written back later by **checkpoint** and the **lazy writer**, not at commit time. Durability comes instead from the transaction log (covered in the transactions chapter).
+
+**How it flows — a write and why commit is durable**
+
+```mermaid
+flowchart LR
+  A["UPDATE statement<br/>change a row"]:::input --> B["Buffer pool<br/>page modified in RAM (dirty)"]:::data
+  A --> C["Log buffer<br/>log record written first (WAL)"]:::step
+  C --> D["COMMIT<br/>flush log buffer to .ldf"]:::logic
+  D --> E["Client gets OK<br/>durable even if page not on disk"]:::output
+  B --> F["Checkpoint or lazy writer<br/>writes dirty pages later"]:::step
+  F --> G["Data file .mdf<br/>page hardened"]:::data
+  D -.->|crash before page write| H["Recovery redo<br/>replays log to rebuild the page"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The page change happens in memory, but the log record must reach disk before the commit is acknowledged. Data pages are flushed later, and crash recovery replays the log if needed.
 
 Other memory consumers include the plan cache, query execution memory grants (for sorts and hash joins), and columnstore object pool. Set **max server memory** so that the OS and other processes keep enough RAM; leaving it at the default, which means unlimited, is a classic mistake.
 
@@ -79,6 +120,27 @@ stateDiagram-v2
 - **RUNNABLE**: ready to run, queued for the CPU. Time here is *signal wait time*, a sign of CPU pressure.
 
 This model is the foundation of wait-statistics tuning: if you know what sessions are waiting on, you know where time goes.
+
+**How it flows — turning a worker state into a diagnosis**
+
+```mermaid
+flowchart TD
+  A["Session slow<br/>user complaint"]:::input --> B["sys.dm_exec_requests<br/>status + wait_type"]:::step
+  B --> C{"Worker state?"}:::logic
+  C -->|RUNNABLE long queue| D["CPU pressure<br/>signal wait high, runnable_tasks_count above 1-2"]:::warn
+  C -->|SUSPENDED| E["Read wait_type<br/>what resource?"]:::logic
+  C -->|RUNNING| F["Query is busy on CPU<br/>tune the query itself"]:::step
+  E --> G["PAGEIOLATCH: disk I/O<br/>LCK_M: blocking<br/>RESOURCE_SEMAPHORE: memory grant"]:::data
+  D --> H["Find top CPU queries<br/>fix plan or add capacity"]:::output
+  G --> I["Fix the layer the wait points to"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Look at the worker state first: a long RUNNABLE queue means CPU pressure, while SUSPENDED sessions are classified by the wait type they report.
 
 ## System databases and metadata
 Every instance has system databases.

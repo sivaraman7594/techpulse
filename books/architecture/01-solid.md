@@ -35,6 +35,25 @@ class InvoiceMailer:
 
 **When not to:** do not split a cohesive class into dozens of one-method classes. If two pieces always change together, they belong together.
 
+**How it flows — splitting by axis of change (SRP)**
+
+```mermaid
+flowchart LR
+  F["Finance<br/>changes tax rules"]:::input --> C["InvoiceCalculator<br/>total(invoice)"]:::logic
+  D["Design<br/>changes layout"]:::input --> R["InvoicePdfRenderer<br/>render() returns bytes"]:::step
+  O["Operations<br/>changes SMTP host"]:::input --> M["InvoiceMailer<br/>send(invoice, pdf)"]:::step
+  C --> S["Invoice service<br/>orchestrates the three"]:::data
+  R --> S
+  M --> S
+  S --> OUT["Invoice emailed<br/>one edit per stakeholder"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Each stakeholder's change request lands in exactly one class, so the other two concerns cannot be broken by accident.
+
 ## Open/Closed Principle (OCP)
 **Intent:** software entities should be open for extension but closed for modification. You add behaviour by adding code, not by editing tested code.
 
@@ -60,6 +79,25 @@ public class Checkout
 ```
 
 A new discount is a new class registered in the container; `Checkout` is untouched. The Strategy pattern is the most common vehicle for OCP.
+
+**How it flows — extending without modifying (OCP)**
+
+```mermaid
+flowchart LR
+  N["New requirement<br/>add a loyalty discount"]:::input --> W["Write new class<br/>LoyaltyDiscount : IDiscount"]:::step
+  W --> REG["Register in container<br/>one line"]:::step
+  REG --> LST["IEnumerable of IDiscount<br/>injected into Checkout"]:::data
+  LST --> CO["Checkout.Total()<br/>Aggregate applies each Apply()"]:::logic
+  CO --> P["Final price<br/>Checkout code unchanged"]:::output
+  CO -.->|old way| SW["Edit if/else chain<br/>retest everything"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+New behaviour arrives as new code and a registration; the tested `Checkout` class is never edited, whereas the switch-based approach forces edits and retesting.
 
 **Trade-off:** abstractions are a bet on where change will come from. Wait until the second or third variant appears before generalising.
 
@@ -116,6 +154,33 @@ flowchart LR
 ```
 
 DIP is the principle; dependency injection is a technique that supplies the concrete object at runtime; an IoC container is a tool that automates that technique. They are related but distinct, and interviewers like to test the difference.
+
+**How it flows — inverting the dependency (DIP, DI, container)**
+
+```mermaid
+flowchart TD
+  subgraph HL["High-level policy"]
+    OS["OrderService<br/>checkout(order)"]:::logic
+    IP["IPaymentGateway<br/>declared here, owned by the core"]:::data
+  end
+  subgraph LL["Low-level detail"]
+    ST["StripeGateway<br/>calls vendor SDK"]:::step
+    FK["FakeGateway<br/>records calls for tests"]:::step
+  end
+  CT["IoC container<br/>maps interface to class at startup"]:::input
+  OS -->|compile-time dependency| IP
+  ST -.->|implements| IP
+  FK -.->|implements| IP
+  CT -->|injects via constructor| OS
+  OS -->|runtime call| ST
+  ST --> RES["PaymentResult<br/>returned to OrderService"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Source code points from detail to abstraction (principle), the container supplies the concrete object (injection), and at runtime the call still reaches Stripe.
 
 ```python
 class OrderService:

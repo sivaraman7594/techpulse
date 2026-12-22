@@ -41,6 +41,29 @@ Requirements and notes:
 - **Contained AGs** (2022) replicate logins, agent jobs and other instance-level objects inside the AG, easing failovers.
 - **Automatic seeding** populates new replicas directly from the primary.
 - 2022 introduced link features for Azure SQL Managed Instance: the **Managed Instance link** uses distributed AG technology to replicate to Azure for DR, read scale-out and migration, with failback in recent versions.
+**How it flows — automatic versus forced failover**
+
+```mermaid
+flowchart TD
+  A["Primary stops responding<br/>HEALTH_CHECK_TIMEOUT 30 s"]:::warn --> B{"Sync replica SYNCHRONIZED<br/>and FAILOVER_MODE AUTOMATIC?"}:::logic
+  B -->|yes| C{"Cluster quorum<br/>healthy?"}:::logic
+  B -->|no| F["Manual decision<br/>by the DBA"]:::input
+  C -->|yes| D["Secondary becomes primary<br/>redo finishes then online"]:::step
+  C -->|no| E["Start cluster<br/>with forcequorum"]:::warn
+  E --> F
+  F --> G["FORCE_FAILOVER_ALLOW_DATA_LOSS<br/>on async replica"]:::step
+  D --> H["Listener points to new primary<br/>clients reconnect"]:::output
+  G --> I["Other replicas SUSPENDED<br/>resume manually, unsent log lost"]:::data
+  I --> H
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Automatic failover needs a synchronized sync replica and quorum. Otherwise a person forces failover, accepting that unsent log is lost and other replicas need a manual resume.
+
 - Failover is either **planned manual** (no data loss when synchronized) or **forced** (`FORCE_FAILOVER_ALLOW_DATA_LOSS`) for disaster.
 - Quorum design (witness, cloud witness) decides whether the cluster survives a node or site loss; mis-set quorum is a frequent cause of unexpected outages.
 
@@ -70,6 +93,28 @@ Transactional, merge and snapshot **replication** copy selected data to other se
 - **Azure SQL Database** HA is built in: General Purpose uses remote storage with a standby compute that attaches on failure; Premium and Business Critical use local SSD with an AG-like cluster of replicas (one readable). Zone-redundant configurations spread replicas across availability zones with typical RPO 0.
 - **Active geo-replication**: up to four readable asynchronous secondaries in other regions, with manual failover.
 - **Auto-failover groups**: a read-write listener endpoint and a read-only listener for a group of databases (or a Managed Instance pair), with automatic failover policy and a grace period (minimum 1 hour recommended), ensuring that the endpoints do not change in the application.
+**How it flows — auto-failover group**
+
+```mermaid
+flowchart LR
+  A["App<br/>fog.database.windows.net"]:::input --> B["Read-write listener<br/>stable DNS name"]:::step
+  B --> C["Primary region<br/>read-write databases"]:::data
+  C -->|async replication| D["Secondary region<br/>readable replicas"]:::data
+  C -->|outage detected| E{"Grace period<br/>elapsed?"}:::logic
+  E -->|no| F["Wait<br/>avoid needless failover"]:::warn
+  F --> E
+  E -->|yes| G["Failover<br/>DNS switches to secondary"]:::step
+  D --> G
+  G --> H["App reconnects with retry<br/>same connection string"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Applications always use the listener name. When the grace period expires, the group promotes the secondary and repoints DNS, and the app only needs retry logic.
+
 - **Managed Instance** has failover groups across regions, and zone redundancy for Business Critical and General Purpose.
 - **Hyperscale** keeps log service and page servers with named and HA replicas, and geo replicas.
 - SLA: up to 99.995 percent with zone redundancy.
@@ -133,6 +178,26 @@ Redo is asynchronous even in synchronous mode: the secondary acknowledges when t
 - **Log send queue**: log on the primary not yet sent (network or secondary slowness). Drives RPO for async replicas.
 - **Redo queue**: log hardened on the secondary but not yet applied. Drives RTO (failover must finish redo) and staleness of reads.
 - **Commit latency overhead**: roughly the network round trip plus remote log flush. Same-datacenter adds about 1 to 3 ms per commit; cross-region 30 ms or more, which is why DR replicas are async.
+
+**How it flows — reading the queues**
+
+```mermaid
+flowchart LR
+  A["Commit on primary<br/>log generated"]:::input --> B["Log send queue<br/>not yet sent"]:::data
+  B -->|network and send rate| C["Hardened on secondary<br/>acknowledged if sync"]:::step
+  C --> D["Redo queue<br/>hardened, not applied"]:::data
+  D -->|redo rate| E["Applied to data pages<br/>readable and current"]:::output
+  B -.-> F["Drives RPO<br/>async data loss window"]:::logic
+  D -.-> G["Drives RTO and read staleness<br/>failover must finish redo"]:::logic
+  B -.-> H["Growing queue blocks<br/>primary log truncation"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each queue is a waiting room for log. Send queue size maps to potential data loss, redo queue size maps to failover time and stale reads.
 
 ### Detailed health query with estimated RPO/RTO
 ```sql

@@ -44,6 +44,27 @@ FROM sys.dm_db_file_space_usage;
 ```
 A long open transaction under RCSI is the classic reason the version store balloons.
 
+**How it flows — why the version store balloons in tempdb**
+
+```mermaid
+flowchart LR
+  A["Writers update rows<br/>under RCSI or SNAPSHOT"]:::input --> B["Old row copied to version store<br/>in tempdb, 14-byte tag on row"]:::data
+  B --> C["Readers see committed version<br/>no shared locks"]:::output
+  B --> D{"Oldest active transaction<br/>still needs these versions?"}:::logic
+  D -->|no| E["Cleanup removes old versions<br/>space reused"]:::step
+  D -->|yes, long open transaction| F["Versions cannot be removed<br/>store keeps growing"]:::warn
+  F --> G["tempdb fills<br/>error 1105, stalled workload"]:::warn
+  G --> H["Find oldest transaction<br/>dm_tran_active_snapshot_database_transactions, commit or kill"]:::step
+  H --> E
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Old row versions are kept until the oldest open snapshot transaction no longer needs them, so one forgotten transaction can fill tempdb.
+
 ## Memory
 SQL Server aggressively uses memory, by design. The main consumers are tracked by **memory clerks**.
 
@@ -64,6 +85,27 @@ Key settings:
 Healthy indicators: **Page life expectancy** is only meaningful relative to buffer pool size and workload, not the old "300 seconds" rule. Better indicators are physical read rates, `PAGEIOLATCH` waits, and memory grant queues (`RESOURCE_SEMAPHORE`). `sys.dm_exec_query_memory_grants` shows grants and pending requests, and `sys.dm_os_memory_clerks` shows who holds what.
 
 Resource Governor can cap CPU, memory grant percent and IO per workload group in Enterprise edition.
+
+**How it flows — a query memory grant and RESOURCE_SEMAPHORE**
+
+```mermaid
+flowchart LR
+  A["Query with Sort or Hash Join<br/>compiled plan"]:::input --> B["Grant requested<br/>from estimated rows and row size"]:::logic
+  B --> C{"Free workspace memory?"}:::logic
+  C -->|yes| D["Grant given<br/>query starts executing"]:::data
+  C -->|no| E["Queue wait RESOURCE_SEMAPHORE<br/>visible in dm_exec_query_memory_grants"]:::warn
+  E --> D
+  D --> F{"Actual rows above estimate?"}:::logic
+  F -->|yes| G["Spill to tempdb<br/>sort or hash goes to disk"]:::warn
+  F -->|no| H["Finish in memory<br/>grant released"]:::output
+  G --> H
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+A query reserves workspace memory before it runs; if memory is short it queues, and if its estimate was too low it spills to tempdb while running.
 
 ## Wait statistics
 Whenever a worker cannot proceed, it records a **wait type** and duration. Aggregated instance-wide in `sys.dm_os_wait_stats` (since startup or last clear) and per request in `sys.dm_exec_requests`. Query Store also stores per-query wait categories.
@@ -134,6 +176,25 @@ WITH (MAX_DISPATCH_LATENCY = 5 SECONDS, STARTUP_STATE = OFF);
 
 ALTER EVENT SESSION SlowQueries ON SERVER STATE = START;
 ```
+
+**How it flows — an Extended Events session**
+
+```mermaid
+flowchart LR
+  A["Engine raises event<br/>sql_batch_completed"]:::input --> B{"Predicate<br/>duration above 2 s?"}:::logic
+  B -->|no| X["Event discarded early<br/>almost no cost"]:::step
+  B -->|yes| C["Actions add context<br/>sql_text, client_app_name"]:::step
+  C --> D["Event buffer<br/>dispatched every 5 s"]:::data
+  D --> E["Target event_file<br/>SlowQueries.xel on disk"]:::data
+  D --> F["Target ring_buffer<br/>in memory, lost on stop"]:::data
+  E --> G["Read with sys.fn_xe_file_target_read_file<br/>find slow statements"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Events are filtered by the predicate first, enriched with actions, buffered and written to targets; filtering early is what keeps the session cheap.
 
 Built-in **system_health** captures deadlocks, severe errors, long waits and more by default. Good practice: filter with predicates early, use `event_file` for durable data, avoid collecting `sql_text` actions on very high-frequency events, and stop sessions when done.
 

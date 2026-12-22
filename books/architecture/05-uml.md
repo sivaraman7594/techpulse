@@ -36,6 +36,26 @@ Key relationships:
 - **Dependency:** dashed arrow; one class uses another transiently, for example as a parameter.
 - **Multiplicity:** labels such as 1, 0..1, 0..* at the ends of a line.
 
+**How it flows — picking the right class relationship**
+
+```mermaid
+flowchart TD
+  P["Two classes are related"]:::input --> Q1{"Is one a kind of the other?"}:::logic
+  Q1 -->|yes, class| INH["Inheritance<br/>hollow triangle, Dog to Animal"]:::step
+  Q1 -->|yes, implements contract| REAL["Realisation<br/>dashed with triangle, Order to Payable"]:::step
+  Q1 -->|no| Q2{"Does one hold the other<br/>as a field?"}:::logic
+  Q2 -->|no, only as parameter| DEP["Dependency<br/>dashed arrow"]:::data
+  Q2 -->|yes| Q3{"Does the part die<br/>with the whole?"}:::logic
+  Q3 -->|yes| COMPO["Composition<br/>filled diamond, Order and OrderLine"]:::data
+  Q3 -->|part outlives whole| AGG["Aggregation<br/>hollow diamond, Team and Player"]:::data
+  Q3 -->|just knows about| ASC["Association<br/>plain line, Customer and Order"]:::data
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+```
+Ask the questions top to bottom: kind-of first, then field versus parameter, then lifetime.
+
 ```mermaid
 classDiagram
     class Order {
@@ -90,6 +110,28 @@ sequenceDiagram
 ```
 
 Tip: limit a sequence diagram to five or six participants. Beyond that, split into several diagrams or raise the abstraction level.
+
+**How it flows — choosing a diagram for your question**
+
+```mermaid
+flowchart TD
+  Q["What does the audience<br/>need to understand?"]:::input --> T{"Static structure<br/>or behaviour?"}:::logic
+  T -->|structure| S{"Types and relations,<br/>or runtime topology?"}:::logic
+  T -->|behaviour| B{"Over time between parties,<br/>or one entity's lifecycle?"}:::logic
+  S -->|types| CD["Class diagram<br/>members, inheritance, multiplicity"]:::step
+  S -->|topology| DD["Component or deployment<br/>services, nodes, ports"]:::step
+  B -->|between parties| SD["Sequence diagram<br/>messages in time order, alt and loop"]:::step
+  B -->|lifecycle| SM["State machine<br/>states, events, guards"]:::step
+  CD --> OUT["Sketch, discuss, stop<br/>one question per diagram"]:::output
+  DD --> OUT
+  SD --> OUT
+  SM --> OUT
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Start from the question being asked, pick the one diagram type that answers it, and stop drawing once it does.
 
 ## State machine, activity and use case diagrams
 **State machine diagrams** show the states an object can be in and the transitions between them triggered by events. They are ideal for entities with a lifecycle: orders, payments, tickets, connections. They expose illegal transitions early and map directly onto the State pattern (Chapter 8).

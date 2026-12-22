@@ -25,6 +25,28 @@ A message has a **payload**, **headers** (message ID, correlation ID, content ty
 ## Queues: point-to-point
 A queue delivers each message to exactly one consumer. The broker keeps a message until the consumer acknowledges success. If the consumer crashes before acknowledging, the message becomes visible again and is redelivered. This yields **at-least-once delivery**, the default guarantee for practically all brokers.
 
+**How it flows — message lifecycle in a queue**
+
+```mermaid
+flowchart LR
+  P["Producer<br/>send with MessageId"]:::input --> Q["Queue<br/>message stored durably"]:::data
+  Q --> L["Peek-lock<br/>hidden from others, 1 min"]:::step
+  L --> H{"Handler result?"}:::logic
+  H -->|success| C["Complete<br/>message deleted"]:::output
+  H -->|transient error| A["Abandon<br/>visible again, count + 1"]:::warn
+  H -->|lock expires| A
+  A --> D{"Delivery count<br/>over max?"}:::logic
+  D -->|no| Q
+  D -->|yes| DLQ["Dead-letter queue<br/>inspect and resubmit"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+A message is locked while processed, then deleted on success or returned to the queue on failure. Once it has failed too many times it moves to the dead-letter queue instead of blocking the rest.
+
 Key queue features:
 - **Visibility timeout or peek-lock:** the message is hidden while being processed, then deleted on completion or returned on failure.
 - **Dead-letter queue (DLQ):** messages that fail repeatedly (poison messages) or expire move aside for inspection, so one bad message does not block the queue.
@@ -57,6 +79,28 @@ flowchart LR
     S1 --> B1["Billing consumers"]
     S2 --> B2["Shipping consumers"]
 ```
+
+**How it flows — topic fan-out with filters and competing consumers**
+
+```mermaid
+flowchart LR
+  PUB["Publisher<br/>OrderPlaced, region=EU"]:::input --> TOP["Topic<br/>order-events"]:::step
+  TOP --> F1{"Filter<br/>region = EU?"}:::logic
+  TOP --> F2{"Filter<br/>none, all messages"}:::logic
+  F1 -->|match| SQ1["Subscription queue<br/>shipping-eu"]:::data
+  F1 -->|no match| DROP["Not copied<br/>to this subscription"]:::warn
+  F2 --> SQ2["Subscription queue<br/>analytics"]:::data
+  SQ1 --> W1["Consumer 1<br/>shipping"]:::output
+  SQ1 --> W2["Consumer 2<br/>shipping"]:::output
+  SQ2 --> W3["Analytics consumer"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each subscription evaluates its own filter and receives its own copy. Inside one subscription, competing consumers share the work so each message is handled once.
 
 Subscriptions can have **filters** (only messages where region equals EU). Distinguish a *topic with subscriptions* (broker keeps a queue per subscription, as in Service Bus, SNS+SQS) from a *log* (Kafka, Event Hubs), where messages are retained in a partitioned append-only log and each consumer group tracks its own offset, so history can be replayed.
 
@@ -233,6 +277,25 @@ Consumers download the blob by reference; a lifecycle rule deletes blobs after s
 
 ### Delayed retries with exponential backoff
 Immediate redelivery hammers a failing dependency. Move to a staged retry using scheduled messages:
+
+**How it flows — staged retry with backoff**
+
+```mermaid
+flowchart LR
+  M["Message fails<br/>handler throws"]:::warn --> R{"attempt >= 5?"}:::logic
+  R -->|no| S["Schedule copy<br/>delay 5 x 2^attempt seconds"]:::step
+  S --> CP["Complete original<br/>keep same MessageId"]:::step
+  CP --> Q["Queue<br/>copy enqueued after delay"]:::data
+  Q --> RT["Handler retries<br/>attempt + 1"]:::output
+  RT -->|fails again| M
+  R -->|yes| DLQ["Dead-letter<br/>reason RetriesExhausted"]:::warn
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each failure schedules a later copy with a longer delay, giving the dependency time to recover. After the attempt limit the message is dead-lettered for a human.
 
 ```csharp
 public async Task HandleFailure(ServiceBusReceivedMessage msg, ServiceBusSender sender,

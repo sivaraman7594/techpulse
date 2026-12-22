@@ -30,6 +30,33 @@ flowchart TD
     MQ --> R
 ```
 
+**How it flows — control flow versus dependency direction**
+
+```mermaid
+flowchart LR
+  subgraph RT["Runtime control flow (outward and back)"]
+    direction LR
+    RQ["HTTP request"]:::input --> CT["Controller<br/>adapter"]:::step
+    CT --> UCASE["Use case<br/>PlaceOrderHandler"]:::logic
+    UCASE --> PORT["IOrderRepository.AddAsync<br/>call through the port"]:::data
+    PORT --> IMPL["EfOrderRepository<br/>runs the INSERT"]:::step
+  end
+  subgraph SRC["Source-code dependencies (all inward)"]
+    direction LR
+    CT2["Controller"]:::step -->|references| UC2["Use case"]:::logic
+    IMPL2["EfOrderRepository"]:::step -->|implements| P2["Port, owned by use case"]:::data
+    UC2 -->|declares| P2
+    UC2 --> EN["Entities"]:::data
+  end
+  IMPL --> OUT["Order saved<br/>core never imported EF Core"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+At runtime the call goes out to the database, but in source code the database adapter points inward at an interface the core owns.
+
 ## Hexagonal architecture: ports and adapters
 The application is a hexagon (the shape only signifies that there are many sides). The inside holds the application and domain logic. It talks to the outside through **ports**, interfaces owned by the core.
 
@@ -49,6 +76,30 @@ flowchart LR
 ```
 
 The payoff: the same core can be driven by a web request, a queue message or a unit test, and can run against a real database or an in-memory fake, without changing the core.
+
+**How it flows — one core, many adapters**
+
+```mermaid
+flowchart LR
+  HT["HTTP request"]:::input --> RA["REST adapter<br/>JSON to PlaceOrder command"]:::step
+  QM["Queue message"]:::input --> QA["Consumer adapter<br/>message to PlaceOrder command"]:::step
+  UT["Unit test"]:::input --> TH["Test harness<br/>builds command directly"]:::step
+  RA --> DP["Driving port<br/>IPlaceOrder"]:::data
+  QA --> DP
+  TH --> DP
+  DP --> CORE["Application core<br/>Order.create, business rules"]:::logic
+  CORE --> DRP["Driven ports<br/>IOrderRepository, IPaymentGateway"]:::data
+  DRP -->|production| SQL["SQL and Stripe adapters"]:::step
+  DRP -->|tests| MEM["In-memory fakes"]:::step
+  SQL --> RES["Result returned<br/>identical core logic"]:::output
+  MEM --> RES
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Any driver enters through the same port and any storage plugs in behind the driven ports, so the core is exercised identically in every setting.
 
 ```python
 # Domain-owned port
@@ -82,6 +133,27 @@ Clean Architecture gives four named rings:
 4. **Frameworks and drivers:** web framework, database, UI, devices.
 
 Data crossing boundaries should be simple structures (DTOs or request/response models), not ORM entities or framework types. When control flow must go outward (a use case calling a presenter), the use case calls an interface it owns, which the outer ring implements.
+
+**How it flows — data crossing a boundary**
+
+```mermaid
+flowchart LR
+  J["Request JSON<br/>customerId, items"]:::input --> CT["Controller<br/>deserialise to PlaceOrderRequest DTO"]:::step
+  CT --> CMD["PlaceOrder command<br/>plain structure, no framework types"]:::data
+  CMD --> UC["Use case<br/>builds Order entity"]:::logic
+  UC --> ENT["Order entity<br/>rules enforced inside"]:::logic
+  ENT --> MAP["Repository adapter<br/>maps entity to EF persistence model"]:::step
+  MAP --> DB[("Database row")]:::data
+  UC --> RES["OrderResponse DTO<br/>only the fields the client needs"]:::output
+  ENT -.->|ORM entity leaks inward| BAD["Core coupled to EF Core<br/>boundary broken"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each boundary converts to a simple shape of its own, so neither the framework nor the ORM leaks into the inner rings.
 
 A typical .NET solution layout:
 ```

@@ -35,6 +35,26 @@ vCore **service tiers**:
 
 Hyperscale decouples storage from compute, offers near-instant backups through file snapshots, restores in minutes regardless of size, up to 4 HA replicas and many named replicas, and now in recent releases offers elastic pools and lower price points for it.
 
+**How it flows — Hyperscale read and write path**
+
+```mermaid
+flowchart LR
+  A["Application<br/>read or write"]:::input --> B["Primary compute<br/>buffer pool plus local SSD cache"]:::step
+  B -->|page in cache| C["Return page<br/>1-2 ms"]:::output
+  B -->|cache miss| D["Page server<br/>owns a slice of data files"]:::data
+  D --> C
+  B -->|every commit| E["Log service<br/>durable landing zone"]:::logic
+  E --> F["Page servers apply log<br/>keep pages current"]:::data
+  E --> G["HA and named replicas<br/>read scale-out"]:::step
+  F --> H["Storage snapshots<br/>near-instant backup and restore"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Compute holds only a cache. Misses go to page servers, and the log service is the single commit point that feeds page servers and replicas, which is why backups are snapshots and restores take minutes.
+
 Hardware choices: standard-series (Gen5), premium-series, memory-optimized and others. Storage is billed for provisioned size.
 
 ## Serverless compute
@@ -83,6 +103,28 @@ MI deploys into your virtual network (a dedicated subnet) and supports instance-
 Costs combine compute (provisioned or serverless usage), storage, backup storage beyond the free allowance, LTR and data egress. Controls: right-size from metrics, use Reserved Capacity for steady workloads, Hybrid Benefit, serverless for bursty ones, pools for many databases, and delete idle replicas. Keep dev and test on cheaper tiers.
 
 ## Differences from on-premises you will feel
+
+**How it flows — point-in-time restore in Azure SQL Database**
+
+```mermaid
+flowchart LR
+  A["Bad change at 09:12<br/>dropped table"]:::warn --> B["Request PITR<br/>target 09:11, within retention"]:::input
+  B --> C["Service picks full + diff<br/>+ log backups automatically"]:::logic
+  C --> D["New database created<br/>ShopDb_restored"]:::data
+  D --> E{"Swap whole database<br/>or copy rows back?"}:::logic
+  E -->|swap| F["Rename old and restored<br/>app uses same name"]:::step
+  E -->|rows| G["Copy missing data<br/>into original"]:::step
+  F --> H["Service restored"]:::output
+  G --> H
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Restore never overwrites in place. The service builds a new database from its managed backups, and you either rename it into place or copy rows back.
+
 - You cannot restore over an existing database; restore creates a new one.
 - No access to the file system, `xp_cmdshell`, or trace flags; use Extended Events (database-scoped) and DMVs.
 - RCSI is on by default; compatibility levels are managed per database.
@@ -116,7 +158,24 @@ end_time                 avg_cpu  data_io  log_write  memory  workers  sessions 
 
 `avg_log_write_percent` near 100 is the signature of log rate governance: the database is capped (for example around 4.5 MB/s per vCore in General Purpose up to a tier maximum, and Business Critical about 4.5 MB/s per vCore up to 96 MB/s; Hyperscale allows about 100 MB/s regardless of size), and queries show `LOG_RATE_GOVERNOR` waits. The fix is batching less aggressively, using minimal logging patterns, or moving to a higher tier. For longer history use `sys.resource_stats` in the master database (5-minute granularity, 14 days), and for instance-level view of the pool `sys.elastic_pool_resource_stats`.
 
-Waits specific to the service:
+**How it flows — diagnosing a slow database with idle CPU**
+
+```mermaid
+flowchart TD
+  A["Slow writes<br/>CPU only 20 percent"]:::warn --> B["Query sys.dm_db_resource_stats<br/>15-second slices"]:::step
+  B --> C{"avg_log_write_percent<br/>near 100?"}:::logic
+  C -->|yes| D["Log rate governor active<br/>LOG_RATE_GOVERNOR waits"]:::warn
+  C -->|no| E{"Workers or data IO<br/>near limit?"}:::logic
+  E -->|yes| F["Errors 10928 10929<br/>or IO throttling"]:::warn
+  E -->|no| G["Look at query plans<br/>and Query Store"]:::step
+  D --> H["Fix: smaller batches<br/>minimal logging or higher tier"]:::output
+  F --> I["Fix: tune queries<br/>or scale vCores"]:::output
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Resource limits are per tier, so a database can be throttled while CPU is idle. Check each governed resource in turn and either reduce demand or buy a higher limit.
 
 ```sql
 SELECT TOP (5) wait_type, wait_time_ms, waiting_tasks_count

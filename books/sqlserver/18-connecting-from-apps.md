@@ -43,6 +43,26 @@ Important keywords: `Encrypt`, `TrustServerCertificate`, `Application Name` (sho
 - With many app instances against Azure SQL, consider **Hyperscale** and connection policy awareness.
 
 ## Parameters and typing
+
+**How it flows — the implicit conversion trap**
+
+```mermaid
+flowchart LR
+  A["App sends str or string<br/>as nvarchar"]:::input --> B["Predicate<br/>varchar Email = nvarchar @e"]:::step
+  B --> C{"Type precedence<br/>which side converts?"}:::logic
+  C -->|column side| D["CONVERT_IMPLICIT on every row<br/>index cannot seek"]:::warn
+  D --> E["Index scan<br/>5M rows, about 600 ms"]:::warn
+  A -.->|fix: typed varchar 100| F["Parameter matches column<br/>no conversion"]:::data
+  F --> G["Index seek<br/>1 row, under 1 ms"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+nvarchar outranks varchar, so on SQL collations the whole column is converted before comparing. Declaring the parameter as varchar with the column length keeps the seek.
+
 Send **parameterized** commands: prevents injection and enables plan reuse. Match parameter types to column types exactly, particularly strings. ORMs and drivers often send .NET `string` or Python `str` as `nvarchar`, which against `varchar` columns causes implicit conversion and index scans (see the tuning chapter). Specify type and length explicitly, or map columns as `varchar`/non-unicode in the ORM (`IsUnicode(false)` in EF Core, `String(..)` with `mssql.VARCHAR` in SQLAlchemy). Avoid sending hundreds of literal-distinct SQL strings, which bloat the plan cache; set `Optimize for ad hoc workloads` only as a mitigation.
 
 ## Retry logic for transient faults
@@ -170,6 +190,26 @@ ShopApi       web-02     shop_app    100       98             39
 ReportSvc     rpt-01     rpt_ro      6         6              0
 ```
 
+**How it flows — a connection leak exhausts the pool**
+
+```mermaid
+flowchart LR
+  A["Request handler<br/>opens connection"]:::input --> B["Pool hands out<br/>physical connection"]:::step
+  B --> C{"Code closes or disposes<br/>on every path?"}:::logic
+  C -->|yes| D["Returned to pool<br/>sp_reset_connection on reuse"]:::data
+  C -->|no, exception or missing using| E["Connection stays checked out<br/>often with open transaction"]:::warn
+  E --> F["Pool reaches Max Pool Size 100<br/>sessions idle, in_tran > 0"]:::warn
+  F --> G["New callers wait<br/>then timeout expired error"]:::warn
+  D --> H["Healthy throughput"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Every code path must return the connection. A single missing dispose turns into a full pool, which the server sees as many sleeping sessions with open transactions.
+
 Exactly 100 sessions per host with most idle and many `in_tran` is the textbook leak: a pool at `Max Pool Size`, connections returned dirty or never returned, transactions never committed. To see what an idle-in-transaction session last ran:
 
 ```sql
@@ -250,6 +290,27 @@ await strategy.ExecuteAsync(async () =>
     await tx.CommitAsync();
 });
 ```
+
+**How it flows — idempotent retry of a write**
+
+```mermaid
+flowchart TD
+  A["Generate idempotency key<br/>client GUID"]:::input --> B["Execution strategy<br/>BEGIN, INSERT with key, COMMIT"]:::step
+  B --> C{"Commit acknowledged?"}:::logic
+  C -->|yes| D["Done<br/>row stored once"]:::output
+  C -->|connection dropped| E["Wait with backoff and jitter<br/>retry whole transaction"]:::warn
+  E --> F{"Unique index on key"}:::logic
+  F -->|first attempt had committed| G["Error 2627 duplicate key<br/>treat as success"]:::data
+  F -->|nothing stored yet| B
+  G --> D
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The client cannot know whether a lost acknowledgement meant commit or rollback. The unique key makes the retry safe, because a duplicate proves the first attempt succeeded.
 
 If the commit acknowledgement is lost (network drop after the server committed), a retry can duplicate the insert. Therefore add a unique idempotency key (a client-generated GUID in a unique index) and treat a duplicate key error 2627 as success for that key. To add custom transient errors: `errorNumbersToAdd: new[] { 1205 }` for deadlocks if you want automatic retry.
 

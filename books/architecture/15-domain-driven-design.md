@@ -29,6 +29,26 @@ Split the business into **subdomains**:
 
 This classification directs effort and the build-versus-buy decision.
 
+**How it flows — classifying a subdomain**
+
+```mermaid
+flowchart TD
+  A["Business capability<br/>e.g. pricing, email, invoicing"]:::input --> Q1{"Gives competitive<br/>advantage?"}:::logic
+  Q1 -->|yes| CORE["Core domain<br/>rich DDD model, best people"]:::data
+  Q1 -->|no| Q2{"Solved problem<br/>with off-the-shelf options?"}:::logic
+  Q2 -->|yes| GEN["Generic subdomain<br/>buy or use a package"]:::step
+  Q2 -->|no| SUP["Supporting subdomain<br/>simple in-house CRUD"]:::step
+  CORE --> OUT["Investment decision<br/>build, buy or simplify"]:::output
+  GEN --> OUT
+  SUP --> OUT
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Two questions sort every capability: does it differentiate the business, and is it already a solved problem. The answer decides how much modelling effort and which team it deserves.
+
 ## Bounded contexts
 A **bounded context** is an explicit boundary within which a particular model and ubiquitous language apply consistently. "Customer" means something different to Sales (lead, contacts, pipeline), Billing (payer, tax number, payment terms) and Support (tickets, entitlements). Forcing one universal `Customer` class creates an unmanageable, politically contested model. Instead, each context owns its own model, and they relate through explicit translations.
 
@@ -122,6 +142,27 @@ public class Order            // aggregate root
 
 The invariant "cannot change a submitted order" lives inside the aggregate and cannot be bypassed.
 
+**How it flows — a command through an aggregate**
+
+```mermaid
+flowchart LR
+  CMD["Command<br/>AddLine(product, qty)"]:::input --> APP["Application service<br/>load Order by id, version 7"]:::step
+  APP --> ROOT["Aggregate root Order<br/>only entry point"]:::logic
+  ROOT --> INV{"Invariants hold?<br/>draft, qty > 0, lines < 100"}:::logic
+  INV -->|no| ERR["DomainException<br/>nothing saved"]:::warn
+  INV -->|yes| CH["Change state<br/>add OrderLine, raise event"]:::step
+  CH --> SAVE["Save<br/>UPDATE where version = 7"]:::data
+  SAVE -->|0 rows| CON["Concurrency conflict<br/>reload and retry or 409"]:::warn
+  SAVE -->|1 row| OK["Committed<br/>version 8"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Every change enters through the root, which checks invariants before touching inner objects. The version check at save time turns a concurrent edit into a detectable conflict instead of a lost update.
+
 ### Domain services and factories
 A **domain service** holds domain logic that does not naturally belong to one entity (for example, transferring money between two accounts). A **factory** encapsulates complex creation. A **repository** loads and saves aggregates (Chapter 10).
 
@@ -142,6 +183,24 @@ class Order:
 ```
 
 The aggregate collects events; after the transaction commits (or in the same transaction using an outbox, Chapter 18), they are dispatched. **In-process** domain events handle same-context reactions; **integration events** carry facts to other contexts and are versioned public contracts. Domain events are the bridge to event-driven architecture (Chapter 14) and event sourcing (Chapter 17).
+
+**How it flows — domain event to integration event**
+
+```mermaid
+flowchart LR
+  AGG["Aggregate<br/>submit() raises OrderSubmitted"]:::logic --> TX["One transaction<br/>save order and outbox row"]:::data
+  TX --> RELAY["Outbox relay<br/>reads unsent rows"]:::step
+  RELAY --> DISP["Event dispatcher<br/>after commit"]:::step
+  DISP --> H1["In-process handler<br/>reserve stock, same context"]:::output
+  DISP --> MAP["Map to integration event<br/>versioned OrderSubmitted v1"]:::step
+  MAP --> BUS["Service Bus topic<br/>other contexts subscribe"]:::data
+  BUS --> OTH["Billing context<br/>creates invoice"]:::output
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+The aggregate only records the event. After the commit, in-process handlers react inside the context, while a versioned integration event crosses to other contexts through the broker.
 
 ```mermaid
 sequenceDiagram

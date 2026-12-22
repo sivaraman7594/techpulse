@@ -39,6 +39,29 @@ flowchart LR
 
 More tiers add network hops, latency and operational complexity, so add them for a reason: security isolation, independent scaling, or different technology.
 
+**How it flows — layers deployed as tiers**
+
+```mermaid
+flowchart LR
+  U["Browser or mobile<br/>client tier"]:::input -->|HTTPS| LB["Load balancer<br/>public subnet"]:::step
+  subgraph APP["Web / API tier (private subnet)"]
+    W1["API instance 1<br/>presentation + application + domain"]:::logic
+    W2["API instance 2<br/>scales independently"]:::logic
+  end
+  LB --> W1
+  LB --> W2
+  W1 --> CA["Cache tier<br/>hot reads"]:::data
+  W2 --> CA
+  CA -->|miss| DB[("Data tier<br/>SQL in private subnet")]:::data
+  DB --> R["Response back to client"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+The same layers can be spread over tiers: only the load balancer is public, the API scales horizontally, and the database is reachable only from the API tier.
+
 ## Dependency rule and variants
 **Strict layering:** each layer calls only the one below. It is easy to reason about but can force "pass-through" methods that do nothing but delegate.
 
@@ -49,6 +72,27 @@ More tiers add network hops, latency and operational complexity, so add them for
 **Cross-cutting concerns** such as logging, security, caching and exception handling do not belong to one layer. Handle them with middleware, decorators or aspect-oriented techniques rather than repeating code in each layer.
 
 A well-known weakness of the classic form is that dependencies flow *downwards to the database*. The business layer ends up depending on data access, so the domain model is shaped by persistence, and tests need infrastructure. Chapter 12 shows how clean and hexagonal architecture invert this direction. A cheap improvement within layered designs is to define repository interfaces in the domain layer and implement them in the data layer.
+
+**How it flows — inverting the data-access dependency**
+
+```mermaid
+flowchart LR
+  subgraph CLASSIC["Classic layering"]
+    C1["Domain"]:::logic -->|depends on| C2["Data access<br/>ORM entities shape the model"]:::warn
+  end
+  subgraph IMPROVED["With repository interface in domain"]
+    D1["Domain<br/>declares IOrderRepository"]:::logic --> D2["IOrderRepository<br/>domain-owned abstraction"]:::data
+    D3["Data layer<br/>SqlOrderRepository"]:::step -.->|implements| D2
+    D4["Unit tests<br/>in-memory fake"]:::input -.->|implements| D2
+  end
+  D3 --> DB[("Database")]:::data
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The arrow between domain and data layer flips: the domain no longer compiles against persistence, and tests can swap in a fake.
 
 ## Code example
 ```csharp
@@ -97,6 +141,28 @@ sequenceDiagram
     DB-->>R: ok
     S-->>C: OrderDto
 ```
+
+**How it flows — a request through the layers**
+
+```mermaid
+flowchart TD
+  REQ["POST /orders<br/>JSON body"]:::input --> P["Presentation<br/>bind, validate input, map to command"]:::step
+  P -->|invalid| E400["400 Bad Request"]:::warn
+  P --> A["Application service<br/>authorise, open transaction"]:::step
+  A --> D["Domain<br/>Order.Create enforces business rules"]:::logic
+  D -->|rule broken| E422["Domain exception<br/>mapped to 422"]:::warn
+  D --> I["Data access<br/>repo.AddAsync, ORM INSERT"]:::step
+  I --> DB[("Database<br/>order row saved")]:::data
+  DB --> MAP["Map to OrderDto<br/>return up the layers"]:::step
+  MAP --> RESP["200 OK<br/>response body"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each layer does only its own job and either passes the request down or turns a failure into the right error for its level.
 
 ## Organising code: by layer or by feature
 Projects are often split by technical layer: `Controllers/`, `Services/`, `Repositories/`. This is easy to understand initially but scatters one feature across many folders and encourages large "service" classes. **Vertical slice architecture** groups all code for a feature (endpoint, handler, validation, data access) together, and is increasingly popular in .NET and other ecosystems. Slices can still apply layering internally. A common compromise is a layered solution for the domain core and vertical slices for application features. Choose by how your team changes code: if most changes cut through all layers for one feature, organise by feature.

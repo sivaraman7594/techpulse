@@ -57,6 +57,28 @@ sequenceDiagram
     API->>API: Validate signature, issuer, audience, expiry, scopes
 ```
 
+**How it flows — validating a bearer token and authorising an object**
+
+```mermaid
+flowchart LR
+  RQ["Request<br/>Authorization: Bearer JWT"]:::input --> SG{"Signature valid?<br/>RS256, IdP signing key"}:::logic
+  SG -->|no| E401["401 Unauthorized"]:::warn
+  SG -->|yes| CL{"iss, aud, exp<br/>all correct?"}:::logic
+  CL -->|no| E401
+  CL -->|yes| SC{"Scope present?<br/>orders.read"}:::logic
+  SC -->|no| E403["403 Forbidden"]:::warn
+  SC -->|yes| OB[("Load order<br/>from owning service")]:::data
+  OB --> TN{"order.tenant = token tid?"}:::logic
+  TN -->|no| E404["404 Not Found<br/>hides existence"]:::warn
+  TN -->|yes| OK["200 with order"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each check answers a different question: is the token genuine, is it meant for this API, may the caller do this kind of action, and may they touch this specific object. Failing any check denies access, which is failing securely.
+
 **Token handling:** validate signature, `iss`, `aud`, `exp` and scopes or roles on every request; keep access tokens short-lived (minutes) with refresh tokens protected and rotated; do not put sensitive data in JWTs because they are only signed, not encrypted; store tokens safely (prefer a BFF holding tokens server-side with an HTTP-only cookie for browser apps).
 
 **Authorisation models:** RBAC (roles), ABAC (attributes and policies), ReBAC (relationships, as in Zanzibar-style systems such as OpenFGA), and resource-based checks ("can this user edit *this* document?"). Enforce authorisation in the service that owns the data, not only at the gateway, and check object-level access to prevent broken object-level authorisation (BOLA), the top API risk in the OWASP API Security list.
@@ -117,6 +139,28 @@ flowchart TD
 ```
 
 Each layer assumes the previous one could fail.
+
+**How it flows — a request through defence in depth**
+
+```mermaid
+flowchart LR
+  A["Attacker or user<br/>request from internet"]:::input --> W{"WAF and DDoS<br/>malicious pattern?"}:::logic
+  W -->|yes| B1["Blocked at edge"]:::warn
+  W -->|no| G{"Gateway<br/>token valid, rate ok?"}:::logic
+  G -->|no| B2["401 or 429"]:::warn
+  G -->|yes| S{"Service<br/>validates input, checks tenant"}:::logic
+  S -->|no| B3["400 or 404"]:::warn
+  S -->|yes| D[("Database<br/>row-level security filter")]:::data
+  D --> R["Only the caller's rows<br/>returned"]:::output
+  S -.->|managed identity| KV["Key Vault<br/>secrets fetched at runtime"]:::step
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Four independent layers each get a chance to stop the request. Even if the service forgets a tenant filter, the database policy still limits which rows come back.
 
 ## Trade-offs
 - Security adds friction and latency (token checks, mTLS), so measure and automate rather than skip.
@@ -237,6 +281,27 @@ Use two-secret rotation so consumers keep working while the credential changes:
 2. Apps pick up the new version (Key Vault reference refresh, or an options monitor reloading every few minutes).
 3. Verify traffic is using B (provider logs, last-used timestamps).
 4. Revoke A.
+
+**How it flows — two-secret rotation without downtime**
+
+```mermaid
+flowchart LR
+  EX["Near-expiry event<br/>Event Grid, 30 days before"]:::input --> RF["Rotation function<br/>create secret B at provider"]:::step
+  RF --> KV[("Key Vault<br/>version B stored, A still valid")]:::data
+  KV --> AP["Apps reload<br/>Key Vault reference refresh"]:::step
+  AP --> CH{"Provider logs show<br/>all traffic uses B?"}:::logic
+  CH -->|no| WT["Wait and retry check<br/>do not revoke A"]:::warn
+  WT --> CH
+  CH -->|yes| RV["Revoke secret A<br/>at provider"]:::step
+  RV --> DN["Rotation complete<br/>no downtime"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Both secrets are valid during the switch, so apps that have not reloaded yet keep working. The old secret is revoked only after the provider confirms nobody uses it.
 
 ```bash
 az keyvault secret set --vault-name kv-orders-prod --name partner-api-key --value "$NEW" --expires 2027-03-31T00:00:00Z

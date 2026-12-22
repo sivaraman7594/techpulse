@@ -46,6 +46,26 @@ sequenceDiagram
     O->>O: Mark order Cancelled
 ```
 
+**How it flows — orchestrated saga with compensation**
+
+```mermaid
+flowchart LR
+  S0["Order submitted<br/>state Pending"]:::input --> S1["Reserve stock<br/>Inventory local tx"]:::step
+  S1 -->|StockReserved| S2["Charge payment<br/>Payments local tx"]:::step
+  S1 -->|StockFailed| X["Cancel order<br/>nothing to undo"]:::warn
+  S2 -->|PaymentCompleted| S3["Confirm order<br/>state Confirmed"]:::output
+  S2 -->|PaymentFailed or timeout| C1["Compensate: release stock<br/>idempotent, retried"]:::warn
+  C1 --> C2["Mark order Cancelled<br/>notify customer"]:::warn
+  ORC["Orchestrator<br/>persists saga state, deadlines"]:::logic -.-> S1
+  ORC -.-> S2
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each step is a local transaction. A failure after stock was reserved triggers a compensating business action, while the orchestrator keeps the saga state and deadline so a silent step still ends in compensation.
+
 **Compensation is not rollback.** You cannot un-send an email or un-ship a parcel; compensation is a new business action (a refund, a cancellation notice). Some steps are **pivot** or non-compensatable, so order them last, after steps that can be undone. Compensations must be idempotent and retryable.
 
 ### Choreography versus orchestration
@@ -93,6 +113,28 @@ A service often needs to update its database and publish a message. Doing both s
 The database and broker cannot share a transaction, so one write must be derived from the other.
 
 **Transactional outbox:** within the *same local transaction* as the business change, insert the message into an `Outbox` table. A separate relay (a background publisher, or change data capture such as Debezium reading the transaction log) reads unsent rows and publishes them to the broker, then marks them sent. Delivery is at-least-once, so consumers must be idempotent.
+
+**How it flows — transactional outbox from commit to consumer**
+
+```mermaid
+flowchart LR
+  CMD["Command<br/>PlaceOrder"]:::input --> TX["One local transaction<br/>BEGIN ... COMMIT"]:::step
+  TX --> BT[("Orders table<br/>new order row")]:::data
+  TX --> OB[("Outbox table<br/>OrderPlaced, sent_at null")]:::data
+  OB --> RL["Relay or CDC<br/>SELECT unsent, SKIP LOCKED"]:::logic
+  RL --> PUB["Publish to broker<br/>stable MessageId"]:::step
+  PUB --> MK["Mark sent_at = now()"]:::step
+  PUB -->|crash before mark| DUP["Row published again<br/>same MessageId"]:::warn
+  DUP --> IN["Consumer inbox<br/>unique id ignores duplicate"]:::output
+  MK --> IN
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The business row and the outbox row commit together, so the event cannot be lost. If the relay crashes after publishing, the event is sent twice, and the consumer's inbox absorbs the duplicate.
 
 ```mermaid
 flowchart LR
@@ -261,6 +303,27 @@ async def on_event(conn, evt):
             await set_state(conn, s, "Failed", minutes=0)
         # any other (state, event) pair is a stale or duplicate event: ignore
 ```
+
+**How it flows — saga state machine event handling**
+
+```mermaid
+flowchart TD
+  EV["Incoming event<br/>StockReserved, PaymentFailed, Timeout"]:::input --> LK["Load saga row<br/>FOR UPDATE, serialises per order"]:::data
+  LK --> M{"State and event<br/>pair expected?"}:::logic
+  M -->|no| IGN["Stale or duplicate<br/>ignore, log"]:::warn
+  M -->|yes| ACT["Send next command<br/>via outbox, same transaction"]:::step
+  ACT --> ST["Update state and deadline<br/>AwaitingPayment, +5 min"]:::data
+  ST --> SW["Timeout sweeper<br/>deadline < now()"]:::logic
+  SW -->|overdue| EV
+  ST --> DONE["Done or Failed<br/>terminal state"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Every event is matched against the saga's current state under a row lock. Valid pairs trigger the next command and a new deadline, and the sweeper turns missed deadlines into Timeout events.
 
 Sending commands through the outbox in the same transaction as the state change keeps the saga itself crash-safe. A timeout sweeper (`WHERE deadline < now() AND state NOT IN ('Done','Failed')`) injects a `Timeout` event.
 

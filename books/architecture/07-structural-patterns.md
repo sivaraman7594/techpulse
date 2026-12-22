@@ -52,6 +52,25 @@ class StripeAdapter:                       # implements PaymentGateway
 
 The adapter translates calls and data formats. It is the workhorse behind anti-corruption layers (Chapter 15) and ports-and-adapters architecture (Chapter 12). **Trade-off:** an extra class per integration, but your domain stays independent of vendor APIs. Do not use it when you could simply change the interface you own.
 
+**How it flows — Adapter translating a call**
+
+```mermaid
+flowchart LR
+  C["Domain code<br/>gateway.charge(19.99)"]:::input --> I["PaymentGateway<br/>interface you own"]:::data
+  I --> A["StripeAdapter<br/>translates call and units"]:::logic
+  A --> T["Convert<br/>19.99 to 1999 cents, 'usd'"]:::step
+  T --> S["StripeSdk<br/>create_charge(cents, currency)"]:::step
+  S -->|ok| R["Result mapped back<br/>to your ChargeResult"]:::output
+  S -->|SDK exception| E["Translate error<br/>to PaymentFailed"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The domain only knows its own interface; the adapter converts arguments, results and errors in both directions.
+
 ## Decorator
 **Intent:** attach additional responsibilities to an object dynamically, offering a flexible alternative to subclassing.
 
@@ -101,6 +120,24 @@ public class LoggingRepository : IOrderRepository
 
 Decorators stack: `new Cached(new Logging(new SqlRepo()))`. Python's function decorators (`@lru_cache`, `@retry`) are the same idea at function level. ASP.NET Core middleware and Java's `BufferedReader` over `FileReader` are classic examples. **Trade-off:** many small wrapper objects and order-sensitive stacking; debugging shows deep call stacks.
 
+**How it flows — stacked decorators**
+
+```mermaid
+flowchart LR
+  C["Caller<br/>repo.Get(id)"]:::input --> CA["CachedRepository<br/>check cache first"]:::logic
+  CA -->|hit| H["Return cached Order"]:::output
+  CA -->|miss| LG["LoggingRepository<br/>log 'Loading id'"]:::step
+  LG --> SQ["SqlRepository<br/>SELECT from database"]:::data
+  SQ --> BK["Order returns up the chain"]:::step
+  BK --> ST["Cache stores result<br/>then returns to caller"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Each wrapper implements the same interface and forwards to the next, adding behaviour before or after; order matters, since a cache hit skips the inner layers entirely.
+
 ## Facade
 **Intent:** provide a unified, simpler interface to a set of interfaces in a subsystem.
 
@@ -140,6 +177,23 @@ public class AuthorizedDocument : IDocument
 ```
 
 Decorator and Proxy are structurally almost identical. The difference is purpose: a decorator adds functionality the client opts into; a proxy controls access or lifecycle and is usually invisible to the client. Dynamic proxies (Castle DynamicProxy, Python `__getattr__`) power ORMs, AOP and mocking frameworks. Reverse proxies and API gateways apply the same idea at network scale.
+
+**How it flows — protection proxy**
+
+```mermaid
+flowchart LR
+  C["Client<br/>doc.Read()"]:::input --> P["AuthorizedDocument<br/>same IDocument interface"]:::logic
+  P --> Q{"user.CanRead?"}:::logic
+  Q -->|yes| R["Real document<br/>Read() executes"]:::data
+  R --> OUT["Content returned<br/>client unaware of proxy"]:::output
+  Q -->|no| X["UnauthorizedAccessException<br/>real object never touched"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The proxy decides whether the call reaches the real subject at all, which is the key difference from a decorator that always forwards.
 
 ## Composite
 **Intent:** compose objects into tree structures and let clients treat single objects and compositions uniformly.

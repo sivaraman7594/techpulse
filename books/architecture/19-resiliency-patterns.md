@@ -19,6 +19,30 @@ flowchart LR
 
 Order matters. A common arrangement (outermost to innermost): rate limiter or bulkhead, circuit breaker, retry, timeout per attempt. Libraries such as Polly (and `Microsoft.Extensions.Http.Resilience` in .NET), resilience4j (Java), tenacity and pybreaker (Python) provide these as composable pipelines.
 
+**How it flows — one call through the resilience pipeline**
+
+```mermaid
+flowchart LR
+  REQ["Request<br/>GET /products/42"]:::input --> FB["Fallback<br/>outermost, sees all failures"]:::logic
+  FB --> BH{"Bulkhead<br/>free slot of 20?"}:::logic
+  BH -->|no| REJ["Rejected fast<br/>429 or fallback"]:::warn
+  BH -->|yes| CB{"Circuit<br/>closed?"}:::logic
+  CB -->|open| FAST["Fail fast<br/>no call made"]:::warn
+  CB -->|closed| RT["Retry loop<br/>backoff plus jitter"]:::step
+  RT --> TO["Timeout per attempt<br/>1 s"]:::step
+  TO --> DEP["Dependency<br/>pricing service"]:::data
+  DEP --> OK["Response<br/>returned to caller"]:::output
+  REJ --> FB2["Cached or default value<br/>degraded result"]:::output
+  FAST --> FB2
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The request passes the outer protections first and only reaches the dependency if there is capacity and the circuit is closed. Rejections and open circuits end in a fallback, so the user gets a degraded answer instead of an error.
+
 ## Timeout
 **Intent:** never wait forever. Every network call needs a deadline.
 
@@ -48,6 +72,27 @@ Naive immediate retries are dangerous: if a service is overloaded, many clients 
 - Honour `Retry-After` headers.
 - **Retry budget:** limit retries to a fraction of traffic, and avoid retrying at multiple layers, which multiplies attempts (three layers each retrying three times produce 27 calls).
 
+**How it flows — deciding whether and when to retry**
+
+```mermaid
+flowchart TD
+  F["Call failed<br/>timeout, 503, 400..."]:::warn --> E{"Retryable error?<br/>timeout, 429, 503, reset"}:::logic
+  E -->|no, e.g. 400 or 404| GU["Give up<br/>return error"]:::warn
+  E -->|yes| I{"Idempotent or<br/>has idempotency key?"}:::logic
+  I -->|no| GU
+  I -->|yes| A{"Attempts and total<br/>time within budget?"}:::logic
+  A -->|no| GU
+  A -->|yes| W["Wait<br/>random(0, min(cap, base x 2^n))"]:::step
+  W --> RA["Retry call<br/>honour Retry-After"]:::step
+  RA -->|success| OK["Result returned"]:::output
+  RA -->|fails again| F
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Three checks gate every retry: the error must be transient, the operation must be safe to repeat, and the budget must remain. The wait grows exponentially with full jitter so clients do not retry in lockstep.
+
 ```python
 from tenacity import retry, stop_after_attempt, wait_random_exponential, retry_if_exception_type
 
@@ -75,6 +120,28 @@ stateDiagram-v2
 - **Closed:** calls flow normally; failures are counted over a sliding window.
 - **Open:** calls fail immediately (or use a fallback) without touching the dependency.
 - **Half-open:** after a cooldown, a few trial calls test recovery; success closes the breaker, failure reopens it.
+
+**How it flows — a call through the circuit breaker**
+
+```mermaid
+flowchart LR
+  C["Caller<br/>invokes dependency"]:::input --> ST{"Breaker state?"}:::logic
+  ST -->|open| FF["Fail fast<br/>return fallback, no network"]:::warn
+  ST -->|closed| CALL["Call dependency<br/>count result in window"]:::step
+  ST -->|half-open| TR["Allow trial call<br/>few probes only"]:::step
+  CALL --> R{"Failure ratio >= 50%<br/>of 20+ calls in 30 s?"}:::logic
+  R -->|yes| TRIP["Trip to open<br/>wait 15 s, emit metric"]:::warn
+  R -->|no| OK["Stay closed<br/>return response"]:::output
+  TR -->|success| CL["Close breaker<br/>reset counters"]:::data
+  TR -->|failure| TRIP
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The breaker decides per call based on its state. Failures are counted in a sliding window, tripping opens the circuit, and a cooldown followed by trial calls decides whether to close it again.
 
 Configure by failure ratio over a minimum throughput (for example 50 percent of at least 20 calls in 30 seconds) rather than a raw count. Pair it with a **fallback**: cached data, default value, degraded feature or a queued request. Emit metrics when circuits open, as that is a key operational signal.
 
@@ -144,6 +211,26 @@ builder.Services.AddRateLimiter(o => o.AddTokenBucketLimiter("api", opt =>
 - **Liveness:** is the process alive? If not, restart it. Keep it cheap and independent of dependencies, otherwise a database outage restarts every healthy instance.
 - **Readiness:** can it serve traffic now? Include critical dependencies; if not ready, remove from rotation without restarting.
 - **Startup:** has initialisation finished? Prevents premature liveness failures for slow starters.
+
+**How it flows — startup, liveness and readiness probes**
+
+```mermaid
+flowchart LR
+  START["Container starts<br/>slow initialisation"]:::input --> SP{"Startup probe<br/>/health/startup ok?"}:::logic
+  SP -->|no, keep waiting| SP
+  SP -->|yes| LP{"Liveness probe<br/>/health/live ok?"}:::logic
+  LP -->|3 failures| RS["Restart container<br/>process is stuck"]:::warn
+  LP -->|ok| RP{"Readiness probe<br/>db and cache reachable?"}:::logic
+  RP -->|no| OUT["Removed from rotation<br/>no restart, 503"]:::warn
+  RP -->|yes| LB["Load balancer sends traffic<br/>instance is in rotation"]:::output
+  RS --> START
+  OUT --> RP
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Startup protects slow starters from premature restarts. Liveness restarts only a stuck process, while readiness quietly takes an instance out of rotation when a dependency is down.
 
 ```python
 @app.get("/health/live")

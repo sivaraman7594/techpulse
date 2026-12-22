@@ -81,6 +81,26 @@ sequenceDiagram
 
 The top call needs Inventory available at that moment. The bottom publish lets Inventory process later, but the event contract is still a coupling point.
 
+**How it flows — sync call versus event (temporal coupling)**
+
+```mermaid
+flowchart LR
+  O["Order Service<br/>places order"]:::input --> Q{"Inventory<br/>up right now?"}:::logic
+  Q -->|yes, sync call| OK["Stock reserved<br/>reply in same request"]:::data
+  Q -->|no| F["Order fails<br/>temporal coupling"]:::warn
+  O --> E["Publish OrderPlaced<br/>async event"]:::step
+  E --> B["Message bus<br/>stores until consumer is ready"]:::data
+  B --> I["Inventory consumer<br/>reserves stock later"]:::step
+  I --> D["Reserved<br/>contract coupling remains"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The synchronous path fails whenever Inventory is down; the event path survives the outage but still depends on the shape of the `OrderPlaced` message.
+
 ## Techniques to reduce coupling
 - **Program to interfaces.** Depend on an abstraction owned by the consumer (dependency inversion).
 - **Encapsulate.** Hide fields; expose behaviour, not data. "Tell, don't ask."
@@ -213,6 +233,29 @@ classDiagram
     PricingModule --> VendorTranslator
 ```
 `OrderModule` depends on a small published interface, and the vendor's shape stops at the translator. Package-private or `internal` visibility keeps everything except `PricingApi` unreachable from the outside.
+
+**How it flows — anti-corruption layer**
+
+```mermaid
+flowchart LR
+  V["Vendor API<br/>cur_cd, amt_str, ts"]:::input --> DTO["VendorRate DTO<br/>awkward, unstable shape"]:::data
+  subgraph ACL["Anti-corruption layer"]
+    T["VendorRateTranslator<br/>ToDomain(v)"]:::logic
+    P["Parse and validate<br/>currency, decimal, timestamp"]:::step
+  end
+  DTO --> T
+  T --> P
+  P -->|valid| ER["ExchangeRate<br/>your own clean model"]:::data
+  P -->|bad format| ERR["Reject at the edge<br/>log and alert"]:::warn
+  ER --> CORE["Domain code<br/>never sees vendor names"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The vendor's shape is converted once at the boundary, so a vendor change touches only the translator.
 
 ### Real-world usage
 | Concern | Where it appears |

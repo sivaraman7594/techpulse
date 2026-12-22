@@ -103,6 +103,28 @@ if cursor.rowcount != 1:
     raise SeatNoLongerAvailable()
 ```
 
+**How it flows — from waiting room to a sold seat**
+
+```mermaid
+flowchart LR
+  F["Fan joins queue<br/>200,000 arrive"]:::input --> WR["Waiting room<br/>admit 150 per second"]:::logic
+  WR --> TK["Admission token<br/>signed JWT, 15 min"]:::step
+  TK --> HD{"Redis hold<br/>SET NX EX 600 ok?"}:::logic
+  HD -->|no| E409["409 seats taken<br/>offer similar seats"]:::warn
+  HD -->|yes| PAY["Checkout and payment<br/>idempotency key"]:::step
+  PAY --> CM{"SQL update<br/>status Held by this buyer<br/>and not expired?"}:::logic
+  CM -->|1 row| SOLD["Seat Sold<br/>ticket issued"]:::output
+  CM -->|0 rows| RF["Refund and notify<br/>hold lost or expired"]:::warn
+  CM -.-> DB[("Inventory SQL<br/>source of truth")]:::data
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The waiting room turns a spike into a steady flow, Redis makes the hold fast, and the SQL conditional update makes the sale correct. If Redis and SQL disagree, SQL wins.
+
 Redis can lose data on failover, so the SQL conditional update is the source of truth; Redis is an optimisation for contention. Expired holds are released by TTL and a sweeper job.
 
 ## Step 6: the purchase workflow as a saga
@@ -125,6 +147,28 @@ sequenceDiagram
     T-->>O: TicketsIssued
     O-->>F: Order confirmed
 ```
+
+**How it flows — checkout saga with compensation**
+
+```mermaid
+flowchart LR
+  CK["Checkout<br/>Idempotency-Key"]:::input --> H1{"Hold still valid?"}:::logic
+  H1 -->|no| X1["Reject<br/>choose seats again"]:::warn
+  H1 -->|yes| PM["Create payment<br/>external provider"]:::step
+  PM -->|PaymentFailed or timeout| RH["Compensate: release holds<br/>cancel order"]:::warn
+  PM -->|PaymentCompleted webhook| SD{"Commit seats Sold<br/>in SQL ok?"}:::logic
+  SD -->|no, hold expired| RFD["Compensate: refund<br/>notify, NeedsAttention if fails"]:::warn
+  SD -->|yes| TI["Issue tickets<br/>QR codes"]:::step
+  TI --> OC["OrderConfirmed<br/>published via outbox"]:::output
+  OC --> NT["Notifications<br/>email with tickets"]:::data
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each step either moves the order forward or triggers the matching compensation. The riskiest case is money taken but the seats lost, which ends in an automatic refund.
 
 **Failures:** if payment fails or times out, release the holds (compensation); if payment succeeded but seat commit fails (hold expired), issue an automatic refund and notify the fan. Webhooks from the provider are verified by signature and processed idempotently using an inbox table. Orders publish `OrderConfirmed` through the **outbox** so the event is never lost (Chapter 18).
 
@@ -281,6 +325,27 @@ async def payment_webhook(request: Request):
             await outbox.add("PaymentEventReceived", event)          # saga reads from the bus
     return Response(status_code=200)                                 # ack fast, process async
 ```
+
+**How it flows — payment webhook inbox**
+
+```mermaid
+flowchart LR
+  WH["Provider webhook<br/>POST /webhooks/payments"]:::input --> SG{"HMAC signature<br/>valid? constant-time"}:::logic
+  SG -->|no| E400["400 rejected"]:::warn
+  SG -->|yes| IB["INSERT webhook_inbox<br/>ON CONFLICT DO NOTHING"]:::step
+  IB -->|new event id| OB["Add to outbox<br/>same transaction"]:::data
+  IB -->|duplicate| SK["Skip silently"]:::logic
+  OB --> A200["200 OK<br/>ack fast"]:::output
+  SK --> A200
+  OB --> SAGA["Saga consumes event<br/>ignores if state mismatch"]:::step
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The webhook is verified, stored once and acknowledged immediately. Processing happens afterwards through the outbox and saga, so provider retries and duplicates are harmless.
 
 Acknowledge quickly (providers retry on timeouts), store first, process after. Providers do not guarantee order, so the saga treats `PaymentCompleted` and `PaymentFailed` as facts keyed by payment id and compares the payment's `created` timestamp or status version.
 

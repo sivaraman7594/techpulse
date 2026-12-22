@@ -100,10 +100,57 @@ sequenceDiagram
 
 Every arrow above can fail independently, and a monolith would have done this with in-process calls inside one transaction.
 
+**How it flows — what a distributed call can do wrong**
+
+```mermaid
+flowchart LR
+  G["API Gateway<br/>POST /orders"]:::input --> O["Orders Service<br/>starts the flow"]:::step
+  O -->|sync call, timeout 2s| I["Inventory Service<br/>reserve items"]:::step
+  I -->|ok| P["Payments Service<br/>charge card"]:::step
+  I -->|timeout or 503| RT{"Retry budget left?"}:::logic
+  RT -->|yes, backoff| I
+  RT -->|no| F["Fail the order<br/>return 503 to client"]:::warn
+  P -->|charged| OK["201 Created<br/>order persisted"]:::output
+  P -->|failed after stock reserved| CMP["Compensate<br/>release stock, no ACID rollback"]:::warn
+  O --> DB[("Orders database<br/>each service owns its data")]:::data
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Network calls bring timeouts, retries and partial failure, and without a shared transaction a late failure must be undone by compensating actions.
+
 ## Service boundaries: the hard part
 Getting boundaries wrong produces a **distributed monolith**: services that must be deployed together, share a database or call each other synchronously in long chains. It has the costs of both styles and the benefits of neither. Warning signs: a change requires coordinated releases; services share a database; circular dependencies; chatty fine-grained calls; one team owning dozens of tiny services.
 
 Use bounded contexts from domain-driven design to find boundaries (Chapter 15). Prefer boundaries around business capabilities, not technical layers (no "database service"). Start coarse; splitting later is easier than merging badly separated services.
+
+**How it flows — deciding on a deployment shape**
+
+```mermaid
+flowchart TD
+  S["New system or growth pain"]:::input --> Q1{"Domain boundaries<br/>well understood?"}:::logic
+  Q1 -->|no| MM["Modular monolith<br/>learn the domain first"]:::data
+  Q1 -->|yes| Q2{"Many autonomous teams<br/>or very different scaling needs?"}:::logic
+  Q2 -->|no| MM
+  Q2 -->|yes| Q3{"CI/CD, observability<br/>and platform team in place?"}:::logic
+  Q3 -->|no| MM
+  Q3 -->|yes| MS["Extract microservices<br/>one bounded context at a time"]:::step
+  MM --> EV["Evidence appears<br/>module needs own scaling or releases"]:::input
+  EV --> MS
+  MS --> DM{"Services deploy together<br/>or share a database?"}:::logic
+  DM -->|yes| BAD["Distributed monolith<br/>redraw boundaries or merge"]:::warn
+  DM -->|no| GOOD["Independent services<br/>owning their data"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Distribution is justified only when clear boundaries, organisational need and operational maturity are all present; even then, check that the result is truly independent.
 
 ## Decision guide
 | Factor | Favours monolith or modular monolith | Favours microservices |
@@ -116,6 +163,27 @@ Use bounded contexts from domain-driven design to find boundaries (Chapter 15). 
 | Consistency needs | Strong transactions | Eventual consistency acceptable |
 
 A widely used approach is **monolith first**: build a modular monolith, learn the domain, then extract services where there is clear evidence, such as one module needing independent scaling or a separate team needing release independence. The **strangler fig** pattern supports migration: route traffic through a façade, replace one capability at a time by a new service, and retire the old code gradually. Extraction candidates are modules with few outgoing dependencies, distinct scaling profiles or high change rates.
+
+**How it flows — strangler fig migration**
+
+```mermaid
+flowchart LR
+  C["Clients<br/>unchanged URLs"]:::input --> F["Facade or gateway<br/>routes by path"]:::logic
+  F -->|/billing/*| NS["New Billing service<br/>extracted capability"]:::step
+  F -->|everything else| MON["Existing monolith<br/>shrinking over time"]:::step
+  NS --> ND[("Billing database<br/>data migrated")]:::data
+  MON --> MD[("Monolith database")]:::data
+  NS --> V{"Metrics and errors<br/>as good as before?"}:::logic
+  V -->|yes| RET["Delete old billing code<br/>repeat for next module"]:::output
+  V -->|no| RB["Route traffic back<br/>to the monolith"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+One capability at a time moves behind the facade, with an easy rollback route, until the monolith can be retired or left as a small core.
 
 ## Related variations
 - **SOA:** earlier, larger services often sharing an enterprise service bus.

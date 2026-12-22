@@ -82,6 +82,34 @@ sequenceDiagram
 
 The API commits to SQL and an outbox row atomically, replies fast and lets asynchronous workers do the heavy lifting. Failures retry through Service Bus, with a dead-letter queue as the safety net.
 
+**How it flows — edge to worker with failure paths**
+
+```mermaid
+flowchart LR
+  subgraph EDGE["Edge and gateway"]
+    FD["Front Door + WAF<br/>TLS, OWASP rules"]:::step --> APIM{"APIM policies<br/>JWT, rate limit ok?"}:::logic
+  end
+  C["Client<br/>POST /orders"]:::input --> FD
+  APIM -->|no| R4["401 or 429<br/>rejected at edge"]:::warn
+  APIM -->|yes| API["Orders API<br/>App Service, correlation id"]:::step
+  subgraph CORE["Backend"]
+    API --> TX[("Azure SQL<br/>order and outbox, one tx")]:::data
+    TX --> RL["Outbox relay<br/>publish OrderPlaced"]:::step
+    RL --> SB["Service Bus<br/>topic, dedup, DLQ"]:::data
+    SB --> WK["Function worker<br/>idempotent"]:::step
+    WK -->|5 failures| DLQ["Dead-letter queue<br/>alert"]:::warn
+    WK --> CO[("Cosmos DB<br/>fulfilment document")]:::data
+  end
+  API --> ACC["202 Accepted<br/>returned to client"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Bad or excessive requests stop at the edge. Accepted ones are stored with an outbox row, acknowledged immediately, and finished by workers, with the dead-letter queue catching repeated failures.
+
 ## Wiring it securely: managed identity
 Each compute resource has a **system-assigned or user-assigned managed identity** in Microsoft Entra ID. Grant that identity least-privilege roles on resources (Azure RBAC): `Azure Service Bus Data Sender`, `Key Vault Secrets User`, `Cosmos DB Built-in Data Contributor`. No connection strings or keys are required for Service Bus, Storage, Key Vault, Cosmos DB and Azure SQL (Entra authentication).
 
@@ -101,6 +129,25 @@ from azure.servicebus import ServiceBusClient
 cred = DefaultAzureCredential()
 client = ServiceBusClient("myns.servicebus.windows.net", credential=cred)
 ```
+
+**How it flows — passwordless access with managed identity**
+
+```mermaid
+flowchart LR
+  APP["Orders API<br/>no secrets in config"]:::input --> DAC["DefaultAzureCredential<br/>managed identity in Azure"]:::step
+  DAC --> IMDS["Identity endpoint<br/>request token for resource"]:::step
+  IMDS --> ENTRA["Microsoft Entra ID<br/>issues short-lived JWT"]:::logic
+  ENTRA --> CALL["Call Service Bus or Key Vault<br/>Authorization: Bearer token"]:::step
+  CALL --> RBAC{"RBAC role assigned?<br/>Data Sender, Secrets User"}:::logic
+  RBAC -->|yes| OK["Operation allowed<br/>least privilege"]:::output
+  RBAC -->|no| DENY["403 Forbidden<br/>add role assignment"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The application never holds a password. It asks Azure for a short-lived token for its identity, and the target service checks that identity's role assignment before allowing the call.
 
 Use **Key Vault references** in App Service and Functions app settings (`@Microsoft.KeyVault(SecretUri=...)`) for the few secrets that remain, such as third-party keys.
 
@@ -285,6 +332,26 @@ flowchart TD
 Azure SQL auto-failover groups give a read-write listener endpoint that follows the primary, so connection strings do not change. Service Bus geo-disaster recovery replicates *metadata* only, not messages; plan for in-flight messages to be redelivered or lost, which is another reason for outbox and idempotency.
 
 ### Failure scenarios, step by step
+**How it flows — regional failover**
+
+```mermaid
+flowchart LR
+  PR["Front Door health probes<br/>Region A /health/ready"]:::input --> F{"3 failures<br/>in 30 s?"}:::logic
+  F -->|no| A["Keep routing to Region A"]:::output
+  F -->|yes| SH["Shift traffic<br/>to Region B warm standby"]:::step
+  SH --> FG["SQL failover group<br/>promote geo-replica"]:::step
+  FG --> OB["Relay unsent outbox rows<br/>from promoted replica"]:::step
+  OB --> DD["Consumers dedupe replays<br/>idempotent"]:::logic
+  DD --> RT["Service restored<br/>measure RTO and RPO"]:::output
+  FG -->|replication lag| LOSS["Recent writes may be lost<br/>RPO seconds"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Health probes detect the outage, traffic and the database move to the standby region, and unsent outbox rows are relayed again. Idempotent consumers make the replays harmless, while asynchronous replication sets the data-loss window.
+
 1. **Primary region outage.** Front Door probes fail three times in 30 seconds and shift traffic; the SQL failover group fails over (grace period typically 1 hour for automatic, or trigger manually for lower RTO); the outbox rows committed before failure but unsent are relayed from the replica after promotion; consumers dedupe replays.
 2. **Cosmos DB 429s during a launch.** Autoscale lifts RUs up to max; beyond that the SDK retries with the server-provided backoff. Alert on normalized RU above 80 percent and raise max throughput or fix the hot partition.
 3. **Key Vault throttled or unavailable.** Resolve secrets at startup and cache them; Key Vault references re-resolve periodically, and an outage should not take running instances down.

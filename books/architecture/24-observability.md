@@ -90,6 +90,28 @@ sequenceDiagram
     G-->>C: 202
 ```
 
+**How it flows — trace context across HTTP and a queue**
+
+```mermaid
+flowchart LR
+  CL["Client request<br/>no trace yet"]:::input --> GW["Gateway<br/>create trace id T1, root span"]:::step
+  GW -->|traceparent header| API["Orders API<br/>child span orders.create"]:::step
+  API --> DB[("SQL insert<br/>child span")]:::data
+  API --> INJ["inject()<br/>traceparent into message properties"]:::logic
+  INJ --> Q["Service Bus message<br/>carries T1"]:::data
+  Q --> EXT["extract() in consumer<br/>continue trace T1"]:::logic
+  EXT --> WK["Worker span<br/>orders process"]:::step
+  WK --> BK["Backend shows one trace<br/>gateway to worker"]:::output
+  INJ -.->|missing inject| BR["Broken trace<br/>new id at the queue"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+One trace id is created at the edge and handed on at every hop. HTTP libraries do this automatically, but across a queue you must inject it on send and extract it on receive.
+
 **Context propagation:** the trace context travels in HTTP headers using the **W3C Trace Context** standard (`traceparent`, `tracestate`) and in message properties across queues, so asynchronous flows stay linked. Without propagation, traces break at every boundary.
 
 Traces answer "where was the time spent?" and "which downstream call failed?". They are the best tool for finding latency and dependency problems in microservices. Because tracing every request is costly, use **sampling**: head-based (decide at the start, e.g. 10 percent), tail-based (keep all slow or errored traces, decided after completion, usually in a collector) or adaptive.
@@ -118,8 +140,50 @@ flowchart LR
 
 The collector can filter, sample, enrich and route telemetry, keeping applications free of vendor specifics.
 
+**How it flows — telemetry through the collector with tail sampling**
+
+```mermaid
+flowchart LR
+  APP["Services with OTel SDK<br/>spans, metrics, logs via OTLP"]:::input --> ML["memory_limiter<br/>protect the collector"]:::step
+  ML --> SC["Scrub attributes<br/>delete Authorization header"]:::step
+  SC --> TS{"Tail sampling<br/>wait 10 s for full trace"}:::logic
+  TS -->|status ERROR| KEEP["Keep trace"]:::data
+  TS -->|slower than 1 s| KEEP
+  TS -->|other| PR{"Random 5%?"}:::logic
+  PR -->|yes| KEEP
+  PR -->|no| DROP["Drop trace<br/>saves cost"]:::warn
+  KEEP --> EXP["Export<br/>Azure Monitor or Grafana"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The collector waits until a trace is complete, then keeps every error and slow trace plus a small random sample of healthy ones. Sensitive attributes are removed before anything leaves.
+
 ## From signals to action
 - **SLIs, SLOs and error budgets:** an SLI is a measured indicator (percentage of requests under 300 ms), an SLO a target (99.9 percent monthly), and the error budget is the allowed failure. Alert on **SLO burn rate**, not on every blip, so alerts reflect user impact.
+
+**How it flows — from SLO alert to root cause**
+
+```mermaid
+flowchart LR
+  SLI["SLI measured<br/>% requests under 300 ms"]:::data --> BR{"Burn rate over 14.4<br/>in 1 h and 5 min windows?"}:::logic
+  BR -->|no| QT["No page<br/>slow burn becomes a ticket"]:::output
+  BR -->|yes| PG["Page on-call<br/>runbook linked"]:::warn
+  PG --> DB["Dashboard RED metrics<br/>p99 up in one region"]:::step
+  DB --> EX["Exemplar link<br/>open a slow trace"]:::step
+  EX --> SP["Slow span found<br/>inventory SQL query"]:::logic
+  SP --> LG["Logs by trace id<br/>missing index after deploy"]:::data
+  LG --> RB["Roll back deployment<br/>burn rate recovers"]:::output
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+An alert fires only when user impact would exhaust the error budget quickly. The responder then follows correlated signals from metric to trace to log until the cause is found.
 - **Alerting principles:** alert on symptoms (user-visible failures) rather than causes; every alert should be actionable and have a runbook; prefer fewer, high-signal alerts; route by severity.
 - **Dashboards:** a service overview with RED metrics, dependency health, queue depths and deployments markers; link to traces and logs.
 - **Health and synthetic monitoring:** availability tests exercise key journeys from outside.

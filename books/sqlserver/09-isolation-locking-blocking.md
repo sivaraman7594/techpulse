@@ -56,6 +56,27 @@ FROM sys.dm_tran_locks
 WHERE resource_database_id = DB_ID();
 ```
 
+**How it flows — a lock request, intent locks and escalation**
+
+```mermaid
+flowchart LR
+  A["UPDATE one row<br/>WHERE OrderId = 7"]:::input --> B["IX lock on table<br/>then IX on page"]:::step
+  B --> C["X lock on the row KEY"]:::step
+  C --> D{"Compatible with held locks?"}:::logic
+  D -->|yes| E["Granted<br/>work proceeds"]:::data
+  D -->|no| F["Waits in queue<br/>LCK_M_X wait, blocking"]:::warn
+  E --> G{"About 5,000 locks on one object?"}:::logic
+  G -->|yes| H["Escalate to table X lock<br/>fewer locks, less concurrency"]:::warn
+  G -->|no| I["Locks released at COMMIT"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Fine-grained locks are taken top-down with intent locks above them; incompatible requests queue, and a statement that locks too many rows is promoted to a table lock.
+
 ## Row versioning
 With RCSI and SNAPSHOT, writers store the previous committed version of the row in the **version store** (in tempdb, or in the user database when ADR is enabled). Readers see a consistent version without acquiring shared locks.
 
@@ -93,6 +114,29 @@ WHERE r.blocking_session_id <> 0;
 
 Find the **head blocker** (a session that blocks others and is not blocked). If it is "sleeping" with an open transaction, the application forgot to commit or is waiting on something external. Remedies: fix the app's transaction scope, add indexes so statements touch fewer rows, enable RCSI, split large batch operations, and set `LOCK_TIMEOUT` where waiting forever is wrong. Use `ALTER TABLE ... SET (LOCK_ESCALATION = AUTO)` for partitioned tables, and consider **optimized locking** (SQL Server 2025 and Azure SQL), which uses Transaction ID locking and lock-after-qualification to cut lock memory and blocking.
 
+**How it flows — finding and fixing a head blocker**
+
+```mermaid
+flowchart TD
+  A["Users report hanging queries"]:::input --> B["sys.dm_exec_requests<br/>blocking_session_id <> 0"]:::step
+  B --> C["Follow the chain<br/>to the head blocker"]:::step
+  C --> D{"Head blocker state?"}:::logic
+  D -->|sleeping with open transaction| E["App forgot COMMIT or waits on external call<br/>fix transaction scope"]:::warn
+  D -->|running long statement| F["Scan locking many rows<br/>add index, batch the work"]:::warn
+  D -->|escalated table lock| G["Reduce lock count<br/>batches, partition escalation"]:::warn
+  E --> H["Enable RCSI so readers stop blocking"]:::data
+  F --> H
+  G --> H
+  H --> I["Blocking chain clears"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Walk the chain to the session that is blocking but not blocked, learn why it holds its locks, and then shorten or narrow what it does.
+
 ## Deadlocks
 A **deadlock** is a cycle of waits that can never resolve.
 
@@ -105,6 +149,27 @@ flowchart LR
 ```
 
 The lock monitor checks for cycles (every few seconds, faster when found) and picks a **victim**: the transaction cheapest to roll back, or the one with the lowest `DEADLOCK_PRIORITY`. The victim gets error **1205** and its work is rolled back. The application must **retry**.
+
+**How it flows — deadlock detection to retry**
+
+```mermaid
+flowchart LR
+  A["T1 holds A, wants B<br/>T2 holds B, wants A"]:::input --> B["Lock monitor<br/>scans wait graph every few seconds"]:::logic
+  B --> C{"Cycle found?"}:::logic
+  C -->|no| B
+  C -->|yes| D["Choose victim<br/>lowest DEADLOCK_PRIORITY, cheapest rollback"]:::logic
+  D --> E["Victim rolled back<br/>error 1205, locks released"]:::warn
+  E --> F["Survivor gets its lock<br/>and commits"]:::output
+  E --> G["Application catches 1205<br/>waits briefly, retries"]:::step
+  G --> H["xml_deadlock_report in system_health<br/>review graph, fix access order"]:::data
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+SQL Server breaks the cycle by killing one transaction; the application must treat 1205 as retryable, and the recorded graph shows how to prevent the next one.
 
 To investigate, use the built-in `system_health` Extended Events session, which records `xml_deadlock_report` events with the graph: processes, resources, statements, and the victim.
 

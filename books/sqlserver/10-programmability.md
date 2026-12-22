@@ -55,6 +55,27 @@ DECLARE @sql nvarchar(max) = N'SELECT * FROM dbo.[Order] WHERE CustomerId = @c';
 EXEC sys.sp_executesql @sql, N'@c int', @c = @CustomerId;
 ```
 
+**How it flows — calling a stored procedure with parameters**
+
+```mermaid
+flowchart LR
+  A["App calls<br/>EXEC sales.usp_AddOrder @CustomerId = 7"]:::input --> B{"Plan cached for this procedure?"}:::logic
+  B -->|no, first run| C["Compile once<br/>sniff @CustomerId and @Total"]:::step
+  B -->|yes| D["Reuse cached plan<br/>no compile cost"]:::data
+  C --> D
+  D --> E["Run body<br/>SET NOCOUNT ON, INSERT"]:::step
+  E --> F["SCOPE_IDENTITY<br/>new OrderId into OUTPUT parameter"]:::data
+  F --> G["Caller reads @OrderId<br/>and status code"]:::output
+  A -.->|string concatenation instead of parameters| W["SQL injection risk<br/>plan per distinct text"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The procedure is compiled once and its plan reused, results come back through OUTPUT parameters, and parameterized calls avoid injection and plan bloat.
+
 ## User-defined functions
 | Type | Returns | Performance note |
 |---|---|---|
@@ -72,6 +93,28 @@ AS RETURN
 ```
 
 Prefer inline TVFs, used with `CROSS APPLY`. Scalar UDFs used to block parallelism and run per row; inlining fixes many but not those with loops or certain constructs. Functions cannot modify data (apart from table variables) or use try/catch.
+
+**How it flows — how each function type is optimized**
+
+```mermaid
+flowchart TD
+  A["Query calls a user-defined function"]:::input --> B{"Function type?"}:::logic
+  B -->|inline TVF| C["Expanded into the outer query<br/>like a parameterized view"]:::data
+  B -->|scalar UDF| D{"Inlineable and compat 150+?"}:::logic
+  B -->|multi-statement TVF| E["Opaque black box<br/>fixed or interleaved row estimate"]:::warn
+  D -->|yes| C
+  D -->|no, loops or unsupported| F["Called once per row<br/>serial plan, hidden cost"]:::warn
+  C --> G["Optimizer sees real tables<br/>seeks, parallelism, accurate estimates"]:::output
+  E --> H["Often poor plans<br/>prefer rewriting as inline TVF"]:::step
+  F --> H
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Inline functions disappear into the calling query and get optimized with it; scalar and multi-statement ones can hide row-by-row work from the optimizer.
 
 ## Triggers
 A **trigger** runs automatically on events.
@@ -97,6 +140,26 @@ BEGIN
     WHERE d.Email <> i.Email;
 END;
 ```
+
+**How it flows — an AFTER UPDATE trigger inside the statement's transaction**
+
+```mermaid
+flowchart LR
+  A["UPDATE dbo.Customer<br/>500 rows, new emails"]:::input --> B["Rows changed<br/>in same transaction"]:::step
+  B --> C["Pseudo-tables built<br/>deleted = old rows, inserted = new rows"]:::data
+  C --> D["Trigger fires once<br/>per statement, not per row"]:::logic
+  D --> E["Set-based INSERT into CustomerAudit<br/>join inserted to deleted"]:::step
+  E --> F{"Trigger error?"}:::logic
+  F -->|no| G["COMMIT<br/>data change and audit rows together"]:::output
+  F -->|yes| H["Whole statement rolls back<br/>every writer is affected"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The trigger runs inside the same transaction and sees every affected row at once, so it must be set-based; a failure undoes the original change too.
 
 Cautions: triggers are hidden logic, extend the transaction (and its locks), can cascade, and a bug can break every writer. Prefer constraints, temporal tables or the `OUTPUT` clause when they suffice. Keep triggers short, and never assume one row.
 

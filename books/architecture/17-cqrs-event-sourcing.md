@@ -18,6 +18,30 @@ flowchart LR
     QH --> RDB
 ```
 
+**How it flows — a write and a read with eventual consistency**
+
+```mermaid
+flowchart LR
+  subgraph W["Write side"]
+    CMD["Command<br/>PlaceOrder"]:::input --> VAL{"Validate<br/>invariants?"}:::logic
+    VAL -->|fail| REJ["Rejected<br/>400 or 409"]:::warn
+    VAL -->|ok| WS[("Write store<br/>order saved")]:::data
+  end
+  WS -->|OrderPlaced event| PR["Projector<br/>updates read model"]:::step
+  PR --> RS[("Read store<br/>order_summary row")]:::data
+  subgraph R["Read side"]
+    Q["Query<br/>list my orders"]:::input --> RS
+    RS --> DTO["DTO for the screen<br/>no domain model"]:::output
+  end
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Commands are validated and stored on the write side, then a projector copies the result into a read store shaped for queries. Until the projector catches up, a query can return the older state.
+
 ## Levels of CQRS
 CQRS is not one thing; adopt the lightest level that helps:
 
@@ -102,6 +126,29 @@ class Account:
 
 Appending uses **optimistic concurrency**: the write states the expected stream version; if another writer has appended, it fails and the command is retried.
 
+**How it flows — rebuilding state with snapshots**
+
+```mermaid
+flowchart LR
+  CMD["Command<br/>Withdraw 30 on Account 7"]:::input --> SN{"Snapshot<br/>exists?"}:::logic
+  SN -->|yes| LS["Load snapshot<br/>balance 500 at v900"]:::data
+  SN -->|no| ALL["Load all events<br/>from version 1"]:::data
+  LS --> TAIL["Load events after v900"]:::data
+  TAIL --> FOLD["Apply events in order<br/>state = fold(events)"]:::step
+  ALL --> FOLD
+  FOLD --> DEC{"Business rule<br/>amount <= balance?"}:::logic
+  DEC -->|no| ERR["Reject<br/>Insufficient funds"]:::warn
+  DEC -->|yes| APP["Append Withdrawn(30)<br/>expected version = current"]:::step
+  APP --> OUT["New event stored<br/>snapshot every N events"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+State is never stored directly: it is folded from events, starting from a snapshot when the stream is long. The decision is checked against that rebuilt state, and the result is a new appended event.
+
 **Benefits:**
 - **Complete audit log** for free; indispensable in finance and compliance.
 - **Temporal queries:** reconstruct state at any past moment; debug by replaying production history.
@@ -132,6 +179,27 @@ flowchart TD
 ```
 
 Track each projection's checkpoint (last processed position) so it resumes after restart. Monitor projection lag as a health metric.
+
+**How it flows — a resumable projection and a rebuild**
+
+```mermaid
+flowchart LR
+  CK[("Checkpoint<br/>last_pos = 1200")]:::data --> RD["Read events<br/>global_pos > 1200, batch 500"]:::step
+  RD --> AP["Apply with UPSERT<br/>safe to replay"]:::logic
+  AP --> RM[("Read model<br/>order_summary")]:::data
+  AP --> SV["Save checkpoint<br/>same transaction, 1700"]:::step
+  SV --> CK
+  BUG["Bug found<br/>read model wrong"]:::warn --> FIX["Fix code, truncate table<br/>reset checkpoint to 0"]:::input
+  FIX --> CK
+  RM --> UI["Queries<br/>served from read model"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The projector loops: read new events, apply them idempotently, and advance the checkpoint in the same transaction. Fixing a bug just means resetting the checkpoint to zero and replaying history.
 
 ## Using them together or separately
 CQRS does not require event sourcing; most CQRS systems use a plain database. Event sourcing nearly always uses CQRS because reads need projections. Use event sourcing only when history itself is a business value (ledgers, audit trails, collaborative editing, complex workflows with rules that evolve), and use plain state storage for the rest. Many successful systems mix: event sourcing for one core aggregate type, state storage elsewhere. A related cheaper alternative is an **audit log or temporal table**, which captures history without making events the source of truth.

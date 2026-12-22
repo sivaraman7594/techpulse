@@ -27,6 +27,26 @@ Be precise about what a message is:
 - **Integration event:** a stable, versioned event published across contexts or services.
 - **Command:** not an event; it is a request to do something ("ChargeCard"), directed at one handler and possibly rejected. Mixing commands and events muddles ownership. Name events in the past tense, commands in the imperative.
 
+**How it flows — notification versus state transfer**
+
+```mermaid
+flowchart LR
+  P["Producer<br/>order saved"]:::input --> E["Event<br/>OrderPlaced"]:::step
+  E --> K{"Payload kind?"}:::logic
+  K -->|notification| N["Thin event<br/>only orderId"]:::data
+  K -->|state transfer| S["Fat event<br/>orderId, items, total"]:::data
+  N --> CB["Consumer calls back<br/>GET /orders/id"]:::warn
+  CB --> R["Consumer acts<br/>needs producer up"]:::output
+  S --> L["Consumer acts<br/>from local copy"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+A thin notification forces the consumer to call the producer back, so it depends on the producer being up. A state-carrying event lets the consumer act alone, at the cost of a bigger payload and duplicated data.
+
 ## Topologies
 **Broker topology:** events flow through a broker; there is no central coordinator, and each service decides what to do. Highly decoupled and scalable, but the end-to-end flow is implicit and hard to see or debug. This is **choreography**.
 
@@ -103,6 +123,27 @@ def process_order(msg: func.ServiceBusMessage):
 
 **Triggers and bindings:** functions run in response to HTTP requests, timers, queue messages, blob changes, database change feeds and event streams. Declarative bindings reduce boilerplate for reading and writing to other services.
 
+**How it flows — serverless scale-out and cold start**
+
+```mermaid
+flowchart LR
+  T["Trigger<br/>queue message or HTTP"]:::input --> H{"Warm instance<br/>available?"}:::logic
+  H -->|yes| X["Run function<br/>milliseconds"]:::step
+  H -->|no| CS["Cold start<br/>allocate host, load runtime"]:::warn
+  CS --> X
+  X --> B["Output binding<br/>write to Cosmos DB"]:::data
+  X --> M["Scale controller<br/>queue length rises, add instances"]:::logic
+  M --> LIM["Concurrency limit<br/>protects the database"]:::step
+  B --> D["Result stored<br/>pay per execution"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each trigger is routed to a warm instance if one exists, otherwise a cold start adds latency. The scale controller watches load and adds instances, and concurrency limits keep that scale from overwhelming downstream stores.
+
 **Benefits:** no server management; automatic elastic scaling; pay-per-use economics for spiky or low-traffic workloads; fast time to market; a natural match for event-driven processing.
 
 **Challenges:**
@@ -128,6 +169,27 @@ Container-based serverless (Azure Container Apps, AWS Fargate, Google Cloud Run)
 
 ### A production-grade idempotent consumer
 The chapter's handler checks and marks in two steps, which has a race: two copies of the same message processed concurrently can both pass the check. The reliable fix is to make the *effect and the dedup record one atomic write*, using a unique constraint as the arbiter.
+
+**How it flows — idempotent consumer with retry and dead-letter**
+
+```mermaid
+flowchart LR
+  Q["Queue<br/>deliver message, lock 1 min"]:::data --> F["Function<br/>begin transaction"]:::step
+  F --> I["INSERT message_id<br/>unique key (consumer, id)"]:::logic
+  I -->|new id| EF["Apply business effect<br/>points += total / 10"]:::step
+  I -->|conflict| DUP["Duplicate<br/>skip effect"]:::logic
+  EF --> C["Commit<br/>effect and dedup row together"]:::data
+  C --> AK["Complete message"]:::output
+  DUP --> AK
+  F -->|throws| RT["Lock released<br/>redeliver, count + 1"]:::warn
+  RT -->|count = 5| DL["Dead-letter queue<br/>alert and inspect"]:::warn
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The dedup row and the business effect commit atomically, so a redelivered message hits the unique key and is acknowledged without repeating the effect. Repeated failures end in the dead-letter queue after the maximum delivery count.
 
 ```sql
 CREATE TABLE processed_messages (

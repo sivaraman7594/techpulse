@@ -65,6 +65,30 @@ sequenceDiagram
     C-->>H: instance
 ```
 
+**How it flows — DI container and lifetimes**
+
+```mermaid
+flowchart TD
+  START["App startup<br/>composition root registers types"]:::input --> REG["Registrations<br/>IOrderRepository to Sql, IClock singleton"]:::data
+  REQ["HTTP request arrives<br/>new scope created"]:::input --> RES["Container resolves OrderService<br/>reads constructor parameters"]:::logic
+  REG --> RES
+  RES --> LT{"Lifetime of each dependency?"}:::logic
+  LT -->|transient| T["New instance every time"]:::step
+  LT -->|scoped| S["One per request<br/>shared inside the scope"]:::step
+  LT -->|singleton| G["One per application"]:::step
+  T --> INJ["Inject via constructor<br/>OrderService ready"]:::output
+  S --> INJ
+  G --> INJ
+  G -.->|singleton captures scoped| CAP["Captive dependency bug<br/>caught by scope validation in dev"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The container builds the object graph from registrations, honouring each lifetime; a long-lived object holding a short-lived one is the classic mistake.
+
 **Trade-offs:** containers add magic and runtime failures when registrations are missing; validate the container at startup and in tests. Python code often skips containers and uses plain constructors or function arguments, which is perfectly fine.
 
 ## Repository
@@ -119,6 +143,25 @@ classDiagram
     OrderRepository --> Order
 ```
 
+**How it flows — Unit of Work commit or rollback**
+
+```mermaid
+flowchart LR
+  A["with UnitOfWork()<br/>open session"]:::input --> B["uow.orders.get(id)<br/>load, track in identity map"]:::step
+  B --> C["order.cancel()<br/>change tracked in memory"]:::logic
+  C --> D{"Exception inside the block?"}:::logic
+  D -->|no| E["__exit__ commits<br/>all changes in one transaction"]:::data
+  D -->|yes| F["__exit__ rolls back<br/>nothing persisted"]:::warn
+  E --> G["Database updated<br/>atomic for this use case"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Repositories only record changes; the unit of work decides at the end of the use case whether they all persist or none do.
+
 ## Specification
 **Intent:** encapsulate a business rule or query criterion as a reusable, combinable object.
 
@@ -136,6 +179,25 @@ public class OverdueInvoice : ISpecification<Invoice>
         i => i.DueDate < DateTime.UtcNow && !i.Paid;
 }
 ```
+
+**How it flows — Specification to SQL**
+
+```mermaid
+flowchart LR
+  S1["OverdueInvoice<br/>due < now and not paid"]:::input --> AND["Combine with And<br/>PremiumCustomer spec"]:::logic
+  S2["PremiumCustomer<br/>plan = premium"]:::input --> AND
+  AND --> REPO["repo.FindAsync(spec)<br/>one generic query method"]:::step
+  REPO --> EXP["Expression tree<br/>Criteria passed to the ORM"]:::data
+  EXP --> SQL["ORM translates to SQL<br/>WHERE clause"]:::step
+  SQL --> OUT["Matching invoices<br/>rule defined once"]:::output
+  EXP -.->|same object| MEM["Evaluate in memory<br/>validate a domain rule"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Small named rules are combined into one criterion, handed to a single repository method and translated by the ORM, so no query-per-combination methods are needed.
 
 Because the criteria is an `Expression`, an ORM can translate it to SQL, while the same object can validate in-memory domain rules. Specifications compose with `And`, `Or` and `Not`:
 

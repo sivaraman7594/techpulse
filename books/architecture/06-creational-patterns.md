@@ -49,6 +49,27 @@ In Python, a module-level object is usually the simplest singleton.
 
 **Trade-offs:** Singleton is often called an anti-pattern because it hides dependencies, introduces global mutable state and makes unit tests interfere with each other. The modern alternative is to register the object with a dependency injection container with singleton lifetime: `services.AddSingleton<IClock, SystemClock>()`. You get one instance without static access, and tests inject a fake. Use a classic Singleton only for truly stateless or process-wide infrastructure. Remember that in a scaled-out cloud deployment, "one instance" means one per process, not one per system.
 
+**How it flows — thread-safe lazy Singleton**
+
+```mermaid
+flowchart LR
+  A["Thread 1 and Thread 2<br/>read AppClock.Instance"]:::input --> B["Lazy.Value<br/>takes internal lock"]:::step
+  B --> C{"Already created?"}:::logic
+  C -->|no, first caller| D["Run factory<br/>new AppClock() once"]:::step
+  C -->|yes| E["Return cached object"]:::data
+  D --> F["Store instance<br/>publish safely to all threads"]:::data
+  F --> G["Same instance returned<br/>to every caller"]:::output
+  E --> G
+  G -.->|scaled out| H["One per process<br/>not one per system"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+`Lazy<T>` guarantees the factory runs once even when threads race; every caller then receives the same object, but only within one process.
+
 ## Factory Method
 **Intent:** define an interface for creating an object but let subclasses (or a delegate) decide which class to instantiate.
 
@@ -90,6 +111,25 @@ class JsonExporter(Exporter):
 
 A frequent simplification is a **simple factory**, a static method with a switch on a key, or a dictionary mapping keys to constructors. It is not a GoF pattern but is often all you need. **When to use:** the creating code should not know concrete types, or you want to let subclasses or configuration decide. **When not:** if there is only one product type, a constructor is enough.
 
+**How it flows — Factory Method**
+
+```mermaid
+flowchart LR
+  C["Client<br/>exporter.export(data)"]:::input --> T["Exporter.export()<br/>template: same steps for all"]:::step
+  T --> FM["create_writer()<br/>the factory method"]:::logic
+  FM -->|CsvExporter| W1["CsvWriter"]:::data
+  FM -->|JsonExporter| W2["JsonWriter"]:::data
+  W1 --> WR["writer.write(data)<br/>via Writer interface"]:::step
+  W2 --> WR
+  WR --> O["File produced<br/>Exporter never named a concrete writer"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+The base class owns the algorithm and defers only the choice of product to the subclass.
+
 ## Abstract Factory
 **Intent:** provide an interface for creating families of related objects without specifying their concrete classes.
 
@@ -126,6 +166,26 @@ public class AzureFactory : ICloudFactory
 
 The client holds an `ICloudFactory` and never mentions Azure or AWS. Swapping the family means swapping one object. **Trade-off:** adding a new product type (say `ISecrets`) forces changes to every factory. It is heavier than Factory Method; apply it only when family consistency matters.
 
+**How it flows — Abstract Factory**
+
+```mermaid
+flowchart LR
+  CFG["Config or startup<br/>provider = azure"]:::input --> SEL["Select factory<br/>AzureFactory or AwsFactory"]:::logic
+  SEL --> F["ICloudFactory<br/>held by the client"]:::data
+  F --> Q["CreateQueue()<br/>ServiceBusQueue"]:::step
+  F --> S["CreateStorage()<br/>BlobStorage"]:::step
+  Q --> U["Client uses IQueue and IStorage<br/>no provider names in code"]:::output
+  S --> U
+  SEL -.->|mixing families| X["Incompatible products<br/>prevented by one factory"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+One factory object decides the whole family, so a queue from one cloud can never be paired with storage from another.
+
 ## Builder
 **Intent:** separate the construction of a complex object from its representation, so the same process can produce different results and construction is readable step by step.
 
@@ -150,6 +210,24 @@ query = (QueryBuilder("orders")
 A fluent builder collects settings and validates them in `Build()`, ensuring the product is never half-constructed. An optional **director** encapsulates common recipes. You see the pattern in `StringBuilder`, `WebApplication.CreateBuilder`, SQL query builders, `UriBuilder` and test-data builders.
 
 **When to use:** many optional parameters, immutable products, multi-step construction. **When not:** modern languages offer lighter alternatives: named and optional arguments in Python and C#, and C# `record` types with `init` properties and `with` expressions. If the object has three fields, skip the builder.
+
+**How it flows — fluent Builder**
+
+```mermaid
+flowchart LR
+  A["new HttpRequestBuilder()<br/>empty settings"]:::input --> B[".Get(url)<br/>set method and URL"]:::step
+  B --> C[".WithHeader(...)<br/>add Accept header"]:::step
+  C --> D[".WithTimeout(5s)<br/>optional setting"]:::step
+  D --> E["Build()<br/>validate all settings"]:::logic
+  E -->|valid| F["Immutable HttpRequest<br/>never half-built"]:::output
+  E -->|missing URL| G["Throws at Build()<br/>fail early"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each fluent call stores one setting and returns the builder; validation happens once in `Build()`, so a half-constructed product cannot escape.
 
 ## Prototype
 **Intent:** create new objects by copying an existing instance, the prototype.

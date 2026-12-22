@@ -50,6 +50,24 @@ checkout = Checkout(by_weight)
 
 In languages with first-class functions, a strategy can be a delegate or lambda (`Func<Order, decimal>`) rather than a class hierarchy. Strategy is Open/Closed and composition-over-inheritance made concrete. **Trade-off:** clients must know the strategies to choose one, and trivial variations may not justify extra types. **Real world:** `IComparer` for sorting, ASP.NET authentication handlers, payment providers.
 
+**How it flows — Strategy selected at runtime**
+
+```mermaid
+flowchart LR
+  O["Order<br/>weight 3 kg, subtotal 40"]:::input --> SEL{"Choose strategy<br/>by config or customer plan"}:::logic
+  SEL -->|standard| W["WeightBased<br/>3 x 1.2 = 3.6"]:::step
+  SEL -->|promo| FL["FlatRate<br/>5.0"]:::step
+  W --> CH["Checkout.total()<br/>subtotal + shipping(order)"]:::data
+  FL --> CH
+  CH --> T["Total returned<br/>Checkout has no if/else on type"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+The context receives one interchangeable algorithm and just calls it; swapping the algorithm never touches the context.
+
 ## Observer
 **Intent:** define a one-to-many dependency so that when one object changes state, its dependents are notified automatically.
 
@@ -80,6 +98,26 @@ feed.PriceChanged += (s, p) => Console.WriteLine($"{s}: {p}");
 ```
 
 C# has the pattern built in as events and `IObservable<T>`; Python uses callback lists, signals or libraries such as RxPY; JavaScript has event emitters. **Pitfalls:** memory leaks when observers are never unsubscribed (a classic source of .NET leaks), unpredictable notification order, cascading updates and exceptions in one handler affecting others. At system scale the same idea becomes publish/subscribe messaging (Chapter 16) and domain events (Chapter 15).
+
+**How it flows — Observer lifecycle and leak risk**
+
+```mermaid
+flowchart LR
+  SUB["Observer<br/>feed.PriceChanged += handler"]:::input --> REG["Subject keeps handler list<br/>subscription stored"]:::data
+  UPD["feed.Update('ACME', 10.5)<br/>state changes"]:::step --> INV["Invoke every handler<br/>one by one"]:::logic
+  REG --> INV
+  INV --> H1["Handler A<br/>prints price"]:::output
+  INV --> H2["Handler B<br/>updates chart"]:::output
+  INV -.->|handler throws| ERR["Later handlers skipped<br/>unless guarded"]:::warn
+  REG -.->|never unsubscribed| LEAK["Subject holds observer alive<br/>memory leak"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The subject only knows a list of callbacks; the two classic failure modes are an exception in one handler and forgetting to unsubscribe.
 
 ## Command
 **Intent:** encapsulate a request as an object, letting you parameterise clients, queue or log requests and support undo.
@@ -119,6 +157,26 @@ history.pop().undo()
 
 Because a command is data, it can be stored, serialised, retried, scheduled or sent over the network. Uses: undo/redo stacks, job queues, macro recording, transactional operations and CQRS commands (Chapter 17), where "PlaceOrder" is a command object handled by a handler. **Trade-off:** more small classes; undo requires careful state capture.
 
+**How it flows — Command with undo history**
+
+```mermaid
+flowchart LR
+  U["User types 'hello'"]:::input --> NEW["Create AddText command<br/>holds editor and text"]:::step
+  NEW --> INV["Invoker.run(cmd)<br/>no knowledge of editor"]:::logic
+  INV --> EX["cmd.execute()<br/>editor.insert('hello')"]:::step
+  EX --> HIST["History stack<br/>push the command"]:::data
+  UND["User presses undo"]:::input --> POP["Pop last command"]:::logic
+  HIST --> POP
+  POP --> UN["cmd.undo()<br/>editor.remove('hello')"]:::step
+  UN --> OUT["Editor restored"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Because the request is an object, the invoker can run it, store it and later reverse it without knowing what it does.
+
 ## Template Method
 **Intent:** define the skeleton of an algorithm in a base class and let subclasses override specific steps without changing its structure.
 
@@ -140,6 +198,25 @@ public abstract class DataImporter
 ```
 
 Abstract steps must be implemented; hooks are optional. The "Hollywood principle" applies: do not call us, we will call you. Frameworks use it heavily: test fixtures (`setUp`/`tearDown`), ASP.NET `BackgroundService.ExecuteAsync`, Django class-based views. **Trade-off:** it uses inheritance, so it inherits inheritance's rigidity (Chapter 4). When variations are numerous or need runtime swapping, prefer Strategy; the two are cousins, with Template Method varying steps by subclassing and Strategy varying the whole algorithm by composition.
+
+**How it flows — Template Method (Hollywood principle)**
+
+```mermaid
+flowchart LR
+  C["Client<br/>importer.Import(path)"]:::input --> T["Base class template<br/>fixed order of steps"]:::logic
+  T --> R["Read(path)<br/>abstract, subclass supplies"]:::step
+  R --> P["Parse(raw)<br/>abstract, subclass supplies"]:::step
+  P --> V["Validate(rows)<br/>optional hook, default empty"]:::step
+  V -->|ok| S["Save(rows)<br/>abstract, subclass supplies"]:::step
+  V -->|throws| E["Import aborted<br/>nothing saved"]:::warn
+  S --> O["Rows stored<br/>base class controlled the flow"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The base class calls the subclass at each step, never the other way round, so the skeleton cannot be reordered by implementers.
 
 ## State
 **Intent:** allow an object to alter its behaviour when its internal state changes, appearing to change its class.

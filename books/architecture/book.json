@@ -1,0 +1,177 @@
+{
+  "id": "architecture",
+  "title": "Design Patterns & Software Architecture",
+  "subtitle": "Principles, GoF patterns, architecture styles, DDD, distributed systems and cloud",
+  "parts": [
+    {
+      "title": "Principles",
+      "chapters": [
+        {
+          "file": "01-solid.md",
+          "title": "SOLID Principles",
+          "mins": 14
+        },
+        {
+          "file": "02-dry-kiss-yagni.md",
+          "title": "DRY, KISS and YAGNI",
+          "mins": 13
+        },
+        {
+          "file": "03-coupling-cohesion.md",
+          "title": "Coupling and Cohesion",
+          "mins": 12
+        },
+        {
+          "file": "04-composition-over-inheritance.md",
+          "title": "Composition over Inheritance",
+          "mins": 12
+        },
+        {
+          "file": "05-uml.md",
+          "title": "UML and How to Read and Draw Diagrams",
+          "mins": 14
+        }
+      ]
+    },
+    {
+      "title": "Design Patterns (GoF)",
+      "chapters": [
+        {
+          "file": "06-creational-patterns.md",
+          "title": "Creational Patterns",
+          "mins": 14
+        },
+        {
+          "file": "07-structural-patterns.md",
+          "title": "Structural Patterns",
+          "mins": 14
+        },
+        {
+          "file": "08-behavioral-patterns-1.md",
+          "title": "Behavioral Patterns, Part 1",
+          "mins": 13
+        },
+        {
+          "file": "09-behavioral-patterns-2.md",
+          "title": "Behavioral Patterns, Part 2",
+          "mins": 15
+        },
+        {
+          "file": "10-modern-patterns.md",
+          "title": "Modern Application Patterns",
+          "mins": 14
+        }
+      ]
+    },
+    {
+      "title": "Architecture Styles",
+      "chapters": [
+        {
+          "file": "11-layered-architecture.md",
+          "title": "Layered and N-Tier Architecture",
+          "mins": 14
+        },
+        {
+          "file": "12-clean-hexagonal-onion.md",
+          "title": "Clean, Hexagonal and Onion Architecture",
+          "mins": 14
+        },
+        {
+          "file": "13-monolith-vs-microservices.md",
+          "title": "Monolith, Modular Monolith and Microservices",
+          "mins": 14
+        },
+        {
+          "file": "14-event-driven-serverless.md",
+          "title": "Event-Driven and Serverless Architecture",
+          "mins": 13
+        }
+      ]
+    },
+    {
+      "title": "Domain-Driven Design",
+      "chapters": [
+        {
+          "file": "15-domain-driven-design.md",
+          "title": "Domain-Driven Design",
+          "mins": 14
+        }
+      ]
+    },
+    {
+      "title": "Distributed Systems Patterns",
+      "chapters": [
+        {
+          "file": "16-messaging-integration.md",
+          "title": "Messaging and Integration Patterns",
+          "mins": 13
+        },
+        {
+          "file": "17-cqrs-event-sourcing.md",
+          "title": "CQRS and Event Sourcing",
+          "mins": 14
+        },
+        {
+          "file": "18-saga-outbox-transactions.md",
+          "title": "Saga, Outbox, Inbox and Distributed Transactions",
+          "mins": 14
+        },
+        {
+          "file": "19-resiliency-patterns.md",
+          "title": "Resiliency Patterns",
+          "mins": 14
+        }
+      ]
+    },
+    {
+      "title": "APIs and Data",
+      "chapters": [
+        {
+          "file": "20-api-design.md",
+          "title": "API Design",
+          "mins": 14
+        },
+        {
+          "file": "21-data-architecture.md",
+          "title": "Data Architecture",
+          "mins": 16
+        }
+      ]
+    },
+    {
+      "title": "Cloud and Operations",
+      "chapters": [
+        {
+          "file": "22-azure-reference-architecture.md",
+          "title": "Azure Reference Architecture",
+          "mins": 15
+        },
+        {
+          "file": "23-security-architecture.md",
+          "title": "Security Architecture",
+          "mins": 15
+        },
+        {
+          "file": "24-observability.md",
+          "title": "Observability: Logs, Metrics and Traces",
+          "mins": 15
+        }
+      ]
+    },
+    {
+      "title": "Practice",
+      "chapters": [
+        {
+          "file": "25-decisions-tradeoffs-c4.md",
+          "title": "Architecture Decisions and Trade-offs",
+          "mins": 17
+        },
+        {
+          "file": "26-designing-a-system-end-to-end.md",
+          "title": "Designing a System End to End",
+          "mins": 19
+        }
+      ]
+    }
+  ]
+}

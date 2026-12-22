@@ -27,6 +27,26 @@ COMMIT;
 
 `@@TRANCOUNT` tracks nesting. Nested `BEGIN TRAN` only increments the counter; only the outermost `COMMIT` really commits, and any `ROLLBACK` rolls back everything. Savepoints (`SAVE TRAN name`) allow partial rollback.
 
+**How it flows — a transfer transaction, success and failure**
+
+```mermaid
+flowchart LR
+  A["BEGIN TRAN<br/>@@TRANCOUNT = 1"]:::input --> B["UPDATE debit<br/>AccountId 1: -100"]:::step
+  B --> C["UPDATE credit<br/>AccountId 2: +100"]:::step
+  C --> D{"Any error?<br/>XACT_ABORT ON"}:::logic
+  D -->|no| E["COMMIT<br/>commit record hardened to log"]:::data
+  E --> F["Both changes visible, locks released"]:::output
+  D -->|yes| G["Automatic ROLLBACK<br/>log records undo the debit"]:::warn
+  G --> H["Neither change persists<br/>no open transaction left"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Both updates succeed together or fail together; XACT_ABORT makes a runtime error roll the whole transaction back instead of leaving it open.
+
 ## Write-ahead logging
 SQL Server uses **write-ahead logging (WAL)**: a log record describing a change must reach durable storage before the changed data page is written to the data file. The commit itself is complete when the commit log record is hardened.
 
@@ -71,6 +91,26 @@ SELECT name, recovery_model_desc, log_reuse_wait_desc FROM sys.databases;
 DBCC SQLPERF(LOGSPACE);
 ```
 
+**How it flows — why the log will not truncate**
+
+```mermaid
+flowchart TD
+  A["Log file growing or full<br/>error 9002"]:::warn --> B["Query log_reuse_wait_desc<br/>sys.databases"]:::step
+  B --> C{"Wait reason?"}:::logic
+  C -->|LOG_BACKUP| D["FULL recovery, no log backups<br/>run BACKUP LOG on a schedule"]:::data
+  C -->|ACTIVE_TRANSACTION| E["Open transaction pins old VLFs<br/>find it with DBCC OPENTRAN, commit or kill"]:::data
+  C -->|AVAILABILITY_REPLICA or REPLICATION| F["Secondary or reader behind<br/>fix lag or connectivity"]:::data
+  D --> G["VLFs marked reusable<br/>truncation, file does not shrink"]:::output
+  E --> G
+  F --> G
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The wait reason names what still needs the old log records; remove that cause and the VLFs become reusable on their own.
+
 ## Recovery models
 | Model | Log behaviour | Point-in-time restore |
 |---|---|---|
@@ -79,6 +119,26 @@ DBCC SQLPERF(LOGSPACE);
 | SIMPLE | Log truncated automatically at checkpoint | No (only to the last full or differential) |
 
 FULL is the production default and requires regular log backups; a database in FULL with no log backups grows its log forever, a top cause of "log full" outages. SIMPLE is fine for dev, test and data that can be reloaded. Switching to SIMPLE as a log-full "fix" breaks the backup chain and forfeits point-in-time recovery.
+
+**How it flows — recovery model and the log lifecycle**
+
+```mermaid
+flowchart LR
+  A["Transactions<br/>write log records"]:::input --> B["Active log<br/>VLFs in use"]:::data
+  B --> C{"Recovery model?"}:::logic
+  C -->|SIMPLE| D["Checkpoint truncates<br/>no log backups, no point-in-time"]:::step
+  C -->|FULL or BULK_LOGGED| E["BACKUP LOG<br/>copies records to backup file"]:::step
+  E --> F["VLFs truncated and reusable<br/>chain allows point-in-time restore"]:::output
+  D --> G["Reusable VLFs"]:::output
+  C -.->|FULL and no log backup| W["Log grows until disk is full"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The recovery model decides what frees log space: a checkpoint in SIMPLE, a log backup in FULL; skip it in FULL and the log never empties.
 
 ## Checkpoints and crash recovery
 A **checkpoint** writes dirty pages to disk, reducing recovery time. Automatic checkpoints are driven by the **recovery interval**; modern versions use **indirect checkpoints** (target recovery time, default 60 seconds for new databases) which track dirty pages continuously and give predictable recovery.

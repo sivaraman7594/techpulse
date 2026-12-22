@@ -71,6 +71,29 @@ sequenceDiagram
     A->>A: return row
 ```
 
+**How it flows — cache read with stampede protection**
+
+```mermaid
+flowchart LR
+  RQ["Request<br/>GET product 7"]:::input --> HIT{"In Redis?"}:::logic
+  HIT -->|yes, fresh| RET["Return cached value<br/>under 1 ms"]:::output
+  HIT -->|yes, soft-expired| BG["Return stale value<br/>refresh in background"]:::step
+  HIT -->|no| LOCK{"Got lock:key?<br/>SET NX, 10 s"}:::logic
+  LOCK -->|yes, winner| DB[("Database<br/>load product 7")]:::data
+  LOCK -->|no, wait| WT["Wait 50 ms<br/>re-read cache"]:::warn
+  DB --> ST["Store in cache<br/>TTL 300 s plus jitter"]:::step
+  ST --> RET
+  WT --> RET
+  BG --> RET
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Only one caller per key reloads from the database when a hot entry is missing, and the others wait for it. Soft expiry serves slightly stale data while a refresh runs, so expiry never causes a herd.
+
 **Layers of caching:** browser, CDN (static and cacheable API responses), gateway, application in-memory (fastest, per instance), distributed cache (Redis, Azure Cache for Redis, shared), and database buffers.
 
 **Invalidation strategies:** TTL expiry (simple, tolerates staleness), explicit invalidation on write, event-driven invalidation from change events, and versioned keys.
@@ -274,6 +297,27 @@ public class ReadRouter(IDbContextFactory<AppDb> primary, IDbContextFactory<AppD
 ```
 Pick the window as a few times the observed p99 replica lag (monitor `replica_lag` metrics; Azure SQL and PostgreSQL Flexible Server both expose it).
 
+**How it flows — read-your-writes with a primary and replicas**
+
+```mermaid
+flowchart LR
+  W["User writes<br/>update profile"]:::input --> P[("Primary<br/>accepts writes")]:::data
+  W --> CK["Set cookie lw<br/>last write time"]:::step
+  P -->|async replication, lag under 1 s| RP[("Read replica")]:::data
+  RD["Later read<br/>GET profile"]:::input --> RT{"Wrote within<br/>last 5 s?"}:::logic
+  RT -->|yes| P
+  RT -->|no| RP
+  P --> FR["Fresh data<br/>user sees own change"]:::output
+  RP --> ST["Possibly stale data<br/>acceptable for others"]:::warn
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+A recent write sends that user's reads to the primary, so they never see their own change missing. Everyone else reads from replicas, accepting a little lag in exchange for read scale.
+
 ### Evolving schemas without downtime: expand and contract
 Renaming `full_name` to `first_name` and `last_name` with services deployed independently:
 1. **Expand:** add the new nullable columns; deploy code that writes both.
@@ -282,6 +326,25 @@ Renaming `full_name` to `first_name` and `last_name` with services deployed inde
 4. **Contract:** stop writing the old column, then drop it in a later release.
 
 Never combine a destructive migration with the deploy that stops using the column; rollbacks then break.
+
+**How it flows — expand and contract migration**
+
+```mermaid
+flowchart LR
+  A["Expand<br/>add nullable first_name, last_name"]:::step --> B["Deploy v2<br/>writes old and new columns"]:::step
+  B --> C["Backfill<br/>1,000 rows per batch, pause"]:::data
+  C --> D["Deploy v3<br/>reads new columns"]:::step
+  D --> V{"Metrics clean?<br/>no mismatches"}:::logic
+  V -->|no| RB["Roll back to v2<br/>old column still valid"]:::warn
+  V -->|yes| E["Stop writing full_name<br/>release N+1"]:::step
+  E --> F["Contract<br/>drop full_name"]:::output
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Every intermediate release works with both the old and new schema, so any step can be rolled back. The destructive drop comes last, in a separate release.
 
 ### Choosing a data store: decision guide
 | Requirement | Prefer | Avoid |

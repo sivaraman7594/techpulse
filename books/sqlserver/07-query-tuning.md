@@ -19,6 +19,26 @@ A predicate is **SARGable** (Search ARGument able) when the engine can use an in
 
 **Implicit conversion** is a hidden sargability killer. When two types differ, the one with lower precedence is converted. If the column is `varchar` and the parameter `nvarchar` (the default for many ORMs, such as .NET strings), the *column* is converted for every row, and the index cannot seek (with a SQL collation). Match parameter types to column types exactly.
 
+**How it flows — why a function on a column kills the seek**
+
+```mermaid
+flowchart TD
+  A["Predicate<br/>WHERE YEAR(OrderDate) = 2026"]:::input --> B{"Is the indexed column bare?"}:::logic
+  B -->|no, wrapped in function or converted| C["Index sorted by raw OrderDate<br/>not by YEAR of it"]:::warn
+  C --> D["Evaluate function on every row<br/>Index Scan, millions of reads"]:::warn
+  B -->|yes| E["Rewrite as range<br/>OrderDate >= 2026-01-01 AND < 2027-01-01"]:::step
+  E --> F["Seek to first key, walk leaf pages<br/>until range ends"]:::data
+  F --> G["Few reads, same rows"]:::output
+  D -.->|rewrite the predicate| E
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Because the index is ordered by the stored value, only a predicate on that raw value can be seeked; move the math to the other side of the comparison.
+
 Other patterns:
 - `OR` across different columns often yields scans; consider `UNION ALL` of two seekable queries.
 - Leading wildcards in `LIKE` cannot seek.
@@ -51,6 +71,30 @@ Options, from least to most invasive:
 
 Don't confuse sniffing with stale statistics or with plan cache eviction; confirm by comparing plans for good and bad parameter values.
 
+**How it flows — handling a parameter sniffing problem**
+
+```mermaid
+flowchart TD
+  A["Procedure sometimes fast,<br/>sometimes slow"]:::input --> B["Compare plans for good<br/>and bad parameter values"]:::step
+  B --> C{"Different plans, skewed data?"}:::logic
+  C -->|no| D["Look at stale stats or<br/>cache eviction instead"]:::step
+  C -->|yes, sniffing| E{"Compat level 160+?"}:::logic
+  E -->|yes| F["Parameter Sensitive Plan<br/>variants per value bucket"]:::data
+  E -->|no| G["OPTION RECOMPILE or OPTIMIZE FOR<br/>or split into branches"]:::data
+  F --> H{"Still regressing?"}:::logic
+  G --> H
+  H -->|yes| I["Query Store force good plan<br/>or Query Store hint"]:::warn
+  H -->|no| J["Stable performance"]:::output
+  I --> J
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+First prove the problem is sniffing, then pick the least invasive fix; forcing a plan is the safety net, not the design.
+
 ## Query Store
 **Query Store** records queries, plans, runtime statistics and wait stats per time interval inside the user database, persisted across restarts. It is on by default for new databases in SQL Server 2022 and Azure SQL, with capture mode Auto and read-only replica support in 2022.
 
@@ -60,6 +104,27 @@ ALTER DATABASE Shop SET QUERY_STORE = ON
    MAX_STORAGE_SIZE_MB = 2048, INTERVAL_LENGTH_MINUTES = 30,
    WAIT_STATS_CAPTURE_MODE = ON);
 ```
+
+**How it flows — Query Store capture to action**
+
+```mermaid
+flowchart LR
+  A["Query executes<br/>plan compiled and run"]:::input --> B["Query Store capture<br/>query, plan, runtime stats, waits"]:::step
+  B --> C["In-memory buffer<br/>flushed every interval"]:::data
+  C --> D["Persisted in user database<br/>survives restart"]:::data
+  D --> E["Reports and catalog views<br/>Regressed, Top Resource Consumers"]:::logic
+  E --> F{"Plan regression?"}:::logic
+  F -->|yes| G["sp_query_store_force_plan<br/>or automatic FORCE_LAST_GOOD_PLAN"]:::warn
+  F -->|no| H["Keep monitoring"]:::output
+  G --> I["Next compile reuses good plan"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Every execution is recorded per time interval, so a slower new plan can be spotted against its history and the earlier plan pinned.
 
 Use the SSMS reports: **Top Resource Consuming Queries**, **Regressed Queries**, **Queries With Forced Plans**, **Tracked Queries** and **Query Wait Statistics**. Or query the catalog views `sys.query_store_query`, `sys.query_store_plan`, `sys.query_store_runtime_stats`.
 

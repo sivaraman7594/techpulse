@@ -50,6 +50,26 @@ app.Use(async (ctx, next) =>
 
 ASP.NET Core middleware, Express.js, Java servlet filters and Python WSGI/ASGI middleware are all chains. In a classic chain exactly one handler handles; in a pipeline variant every stage does some work and calls next. **Pitfalls:** the request may fall off the end unhandled, and order matters (authentication before authorisation), so document it. Debugging long chains benefits from logging at each step.
 
+**How it flows — middleware chain**
+
+```mermaid
+flowchart LR
+  RQ["HTTP request<br/>GET /orders"]:::input --> L["Logging<br/>start timer, call next"]:::step
+  L --> A{"Auth handler<br/>user authenticated?"}:::logic
+  A -->|no| R401["401 Unauthorized<br/>chain stops"]:::warn
+  A -->|yes| V{"Validation<br/>request well formed?"}:::logic
+  V -->|no| R400["400 Bad Request<br/>chain stops"]:::warn
+  V -->|yes| EP["Endpoint handler<br/>builds the response"]:::data
+  EP --> RS["Response flows back<br/>through Logging"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each handler either short-circuits with a response or calls `next`, so order decides which checks run first.
+
 ## Mediator
 **Intent:** define an object that encapsulates how a set of objects interact, promoting loose coupling by preventing them from referring to each other explicitly.
 
@@ -76,6 +96,24 @@ class Dialog:                                   # mediator
 ```
 
 Components know only the mediator; the mediator knows all components. In application code this appears as an in-process request dispatcher: .NET's MediatR (now a commercial licence for new major versions, so many teams use alternatives such as Mediator source generators or hand-rolled dispatchers) routes a command or query object to its handler. Air traffic control is the usual analogy: planes talk to the tower, not each other.
+
+**How it flows — Mediator coordinating a dialog**
+
+```mermaid
+flowchart LR
+  U["User ticks 'I agree'"]:::input --> CB["Checkbox<br/>fires toggled event"]:::step
+  CB --> M["Dialog (mediator)<br/>notify(sender, event)"]:::logic
+  M --> D{"Sender is agree<br/>and event is toggled?"}:::logic
+  D -->|yes| B["submit.enabled = agree.checked<br/>mediator updates the button"]:::data
+  D -->|other event| N["Ignore or route elsewhere"]:::step
+  B --> UI["Submit button enabled<br/>checkbox never knew the button"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Components report events to the mediator, which holds all the coordination rules and pushes changes to the other components.
 
 **Trade-off:** the mediator can turn into an overgrown god object. Mediator centralises two-way coordination, while Observer distributes one-way notification. Be wary of using an in-process mediator purely as indirection: it can hide the call graph and make navigation in the IDE harder.
 
@@ -142,7 +180,27 @@ public record Num(int Value) : IExpr { public T Accept<T>(IVisitor<T> v) => v.Vi
 public record Add(IExpr L, IExpr R) : IExpr { public T Accept<T>(IVisitor<T> v) => v.VisitAdd(this); }
 ```
 
-The technique is **double dispatch**: `accept` selects the node type, then the visitor method selects the operation. **Trade-off:** adding a new *operation* is easy (a new visitor), but adding a new *element type* forces changes to every visitor. This is the expression problem. Modern languages offer alternatives: C# `switch` expressions with pattern matching over records, Python 3.10 `match` statements, and sealed class hierarchies with exhaustive checks, which achieve similar results with less ceremony.
+The technique is **double dispatch**: `accept` selects the node type, then the visitor method selects the operation. **Trade-off:** adding a new *operation* is easy (a new visitor), but adding a new *element type* forces changes to every visitor. This is the expression problem.
+
+**How it flows — Visitor double dispatch**
+
+```mermaid
+flowchart LR
+  C["Client<br/>expr.Accept(evalVisitor)"]:::input --> D1["Dispatch 1: node type<br/>runtime picks Add.Accept"]:::logic
+  D1 --> CB["Add.Accept calls<br/>v.VisitAdd(this)"]:::step
+  CB --> D2["Dispatch 2: visitor type<br/>runtime picks EvalVisitor.VisitAdd"]:::logic
+  D2 --> REC["Accept on L and R children<br/>recursion down the tree"]:::step
+  REC --> RES["Combine child results<br/>L + R"]:::data
+  RES --> OUT["Number returned<br/>Add class has no eval code"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Two virtual calls in a row pick the code by both node type and operation type, which is how new operations are added without editing the nodes.
+
+Modern languages offer alternatives: C# `switch` expressions with pattern matching over records, Python 3.10 `match` statements, and sealed class hierarchies with exhaustive checks, which achieve similar results with less ceremony.
 
 ```python
 def evaluate(e):

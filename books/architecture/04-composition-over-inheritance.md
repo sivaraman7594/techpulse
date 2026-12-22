@@ -36,8 +36,47 @@ classDiagram
 
 The first diagram bakes behaviour into the hierarchy. The second assigns it to a replaceable part.
 
+**How it flows — class explosion versus composition**
+
+```mermaid
+flowchart LR
+  REQ["New dimension<br/>urgent and scheduled variants"]:::input --> Q{"Model with<br/>inheritance or composition?"}:::logic
+  Q -->|inheritance| INH["Subclass per combination<br/>UrgentEmail, ScheduledSms, UrgentScheduledEmail"]:::warn
+  INH --> NM["N x M classes<br/>grows with every dimension"]:::warn
+  Q -->|composition| CMP["Separate parts<br/>Channel and Policy objects"]:::step
+  CMP --> NP["N + M classes<br/>mix at construction time"]:::data
+  NP --> RUN["Notifier(channel, policy)<br/>swap parts at runtime, fake in tests"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Each independent axis of variation becomes its own object, so the class count adds up instead of multiplying.
+
 ## Problems with inheritance
 **Tight coupling to the parent.** A subclass depends on the parent's implementation, not just its interface. This is the fragile base class problem: a change inside the parent, even a correct one, can break subclasses. Joshua Bloch's classic example is an `InstrumentedHashSet` that counts additions by overriding `add` and `addAll`; because `HashSet.addAll` internally calls `add`, items are counted twice.
+
+**How it flows — the fragile base class bug**
+
+```mermaid
+flowchart LR
+  C["Client<br/>addAll([a, b, c])"]:::input --> IH["InstrumentedHashSet.addAll<br/>count += 3"]:::step
+  IH --> SA["super.addAll<br/>HashSet implementation"]:::logic
+  SA --> LP["Loop over items<br/>calls this.add(x)"]:::logic
+  LP --> OV["Overridden add<br/>count += 1 per item"]:::warn
+  OV --> BAD["count is 6, not 3<br/>double counting"]:::warn
+  IH -.->|composition fix| FW["Wrap a Set and forward<br/>count only in own methods"]:::data
+  FW --> OKK["count is 3<br/>independent of parent internals"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+The subclass silently depends on how the parent implements `addAll`; a wrapper that forwards calls depends only on the public interface.
 
 **Class explosion.** Suppose you model notifications with `EmailNotification`, `SmsNotification`, and now want urgent and scheduled variants of each: `UrgentEmail`, `ScheduledSms`, `UrgentScheduledEmail`. Each new dimension multiplies subclasses.
 
@@ -108,6 +147,27 @@ Inheritance remains the better tool when:
 - There is a true, stable is-a relationship in the domain, and subclasses honour the parent's contract completely.
 - The framework requires it: controllers, UI widgets, test base classes, exception hierarchies.
 - The base class is designed for extension (documented hooks, template method) and is not changing often.
+
+**How it flows — choosing between inheritance and composition**
+
+```mermaid
+flowchart TD
+  S["Need to reuse or vary behaviour"]:::input --> Q1{"True, stable is-a?<br/>subclass honours full contract"}:::logic
+  Q1 -->|no| COMP["Use composition<br/>hold a collaborator, delegate"]:::data
+  Q1 -->|yes| Q2{"Parent designed for extension<br/>or framework requires it?"}:::logic
+  Q2 -->|no| COMP
+  Q2 -->|yes| Q3{"Behaviour must change<br/>at runtime or in many combinations?"}:::logic
+  Q3 -->|yes| COMP
+  Q3 -->|no| INH["Use inheritance<br/>template method, framework base class"]:::step
+  COMP --> R["Strategy, decorator, state<br/>pick by intent"]:::output
+  INH --> R2["Keep hierarchy shallow<br/>one or two levels"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+```
+Composition is the default; inheritance is chosen only when every test on the path says yes.
 - Sharing implementation among a small, closed set of types, where a sealed or abstract base keeps it controlled.
 
 Guidelines to keep inheritance safe: prefer abstract base classes or interfaces over concrete parents; keep hierarchies shallow, two levels at most; mark classes `sealed` (C#) or `final` (Java) unless extension is a designed feature; do not override concrete methods carelessly; and never inherit just to reuse code.

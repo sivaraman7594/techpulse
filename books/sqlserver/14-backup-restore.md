@@ -96,6 +96,25 @@ Back up **master**, **msdb** and **model** regularly (tempdb is never backed up)
 ## Verification and integrity
 Backups can contain corruption if the source was corrupt. Run `DBCC CHECKDB` regularly (weekly or against a restored copy), keep `PAGE_VERIFY = CHECKSUM` on, and alert on error 823, 824 and 825 and on severity 24 errors. Test restores automatically: restore to a scratch server, run `CHECKDB`, validate row counts. A backup never restored is a hope, not a backup.
 
+**How it flows — proving a backup is restorable**
+
+```mermaid
+flowchart LR
+  A["BACKUP WITH CHECKSUM<br/>pages validated on read"]:::step --> B["Copy off-site or immutable<br/>different failure domain"]:::data
+  B --> C["Scheduled restore<br/>to scratch server"]:::step
+  C --> D["DBCC CHECKDB<br/>on restored copy"]:::logic
+  D --> E{"Clean and row counts match?"}:::logic
+  E -->|yes| F["Backup proven<br/>record RTO achieved"]:::output
+  E -->|no| G["Alert 823 824 825<br/>investigate source and chain"]:::warn
+  G --> A
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+A backup counts only after an actual restore plus CHECKDB succeeds. Failures loop back to fixing the source and taking a fresh backup.
+
 ```sql
 DBCC CHECKDB (Shop) WITH NO_INFOMSGS, ALL_ERRORMSGS;
 ```
@@ -162,6 +181,29 @@ Each log's `first_lsn` must equal the previous log's `last_lsn` (or fall inside 
 
 Find the restore plan automatically by joining `restorehistory`, or use the rule: latest full before the target, latest differential after that full and before the target, then all logs from it up to the first one that contains the target time.
 
+**How it flows — choosing the restore plan**
+
+```mermaid
+flowchart LR
+  A["Target time<br/>09:12 today"]:::input --> B["Pick full<br/>latest before target"]:::step
+  B --> C{"Diff exists after<br/>full and before target?"}:::logic
+  C -->|yes| D["Restore full + latest diff<br/>WITH NORECOVERY"]:::step
+  C -->|no| E["Restore full only<br/>WITH NORECOVERY"]:::step
+  D --> F["Apply logs in LSN order<br/>first_lsn = prior last_lsn"]:::data
+  E --> F
+  F --> G{"Gap or missing log?"}:::logic
+  G -->|yes| H["Stop at last good log<br/>accept the data loss"]:::warn
+  G -->|no| I["Last log with STOPAT<br/>then WITH RECOVERY"]:::step
+  I --> J["Database online<br/>at 09:12"]:::output
+  classDef input fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Start from the target time, take the newest full before it, add the newest differential if one fits, then replay unbroken logs. A gap in the LSN chain forces you to stop early and accept the loss.
+
 ### Log truncation and why the log will not shrink
 Under FULL, the log only truncates after a log backup. Ask the server why:
 
@@ -176,7 +218,32 @@ Sales FULL                 AVAILABILITY_REPLICA
 Hr    SIMPLE               NOTHING
 ```
 
-`LOG_BACKUP` means take one; `ACTIVE_TRANSACTION` means a long transaction; `AVAILABILITY_REPLICA` a lagging secondary; `REPLICATION` an unread log reader. After the cause is fixed, shrink once to a sane size rather than repeatedly, because a regrowth causes many VLFs (virtual log files). Check with `sys.dm_db_log_info(DB_ID())`; above a few hundred VLFs recovery and backups slow noticeably. Grow in fixed chunks of 4 to 8 GB (each growth over 64 MB creates 16 VLFs; 2022 improved this for small growths).
+`LOG_BACKUP` means take one; `ACTIVE_TRANSACTION` means a long transaction; `AVAILABILITY_REPLICA` a lagging secondary; `REPLICATION` an unread log reader.
+
+**How it flows — why the log will not truncate**
+
+```mermaid
+flowchart TD
+  A["Log keeps growing"]:::warn --> B["Query sys.databases<br/>log_reuse_wait_desc"]:::step
+  B --> C{"Wait reason?"}:::logic
+  C -->|LOG_BACKUP| D["Run BACKUP LOG<br/>schedule every 5-15 min"]:::step
+  C -->|ACTIVE_TRANSACTION| E["Find long transaction<br/>commit or kill it"]:::step
+  C -->|AVAILABILITY_REPLICA| F["Fix lagging or suspended<br/>secondary"]:::step
+  C -->|REPLICATION| G["Restart log reader<br/>agent"]:::step
+  D --> H["Log space marked reusable<br/>VLFs inactive"]:::data
+  E --> H
+  F --> H
+  G --> H
+  H --> I["Shrink once to sane size<br/>grow in 4-8 GB chunks"]:::output
+  classDef step fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef logic fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef output fill:#fce7f3,stroke:#db2777,color:#831843
+  classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+```
+Read the wait reason first, fix that specific cause, and only then shrink the file once. Shrinking before the cause is fixed just causes regrowth and many VLFs.
+
+After the cause is fixed, shrink once to a sane size rather than repeatedly, because a regrowth causes many VLFs (virtual log files). Check with `sys.dm_db_log_info(DB_ID())`; above a few hundred VLFs recovery and backups slow noticeably. Grow in fixed chunks of 4 to 8 GB (each growth over 64 MB creates 16 VLFs; 2022 improved this for small growths).
 
 ### BULK_LOGGED, tail-log and the STOPAT edge cases
 `BULK_LOGGED` minimally logs bulk operations (index rebuilds, `SELECT INTO`, bulk insert). A log backup containing a minimally logged operation cannot be restored to a point in time within that backup, only to its end. Practice: switch to BULK_LOGGED only for the maintenance window, back up the log before and after, and never leave it that way.
