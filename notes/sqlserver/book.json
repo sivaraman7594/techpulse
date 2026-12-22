@@ -1,0 +1,132 @@
+{
+  "id": "sqlserver",
+  "title": "SQL Server",
+  "subtitle": "T-SQL concepts, keywords and functions, interview Q&A, query practice banks with output, and business scenarios",
+  "parts": [
+    {
+      "title": "Fundamentals, Keywords & Functions",
+      "chapters": [
+        {
+          "file": "001-sql-server-full-details-claude.md",
+          "title": "SQL Server Complete Guide — Keys, Indexes, Isolation Levels & Plans (Claude)",
+          "mins": 28
+        },
+        {
+          "file": "020-sql-server-keywords-and-query-info.md",
+          "title": "T-SQL Keywords with Examples — Commonly Used & Reserved Keywords",
+          "mins": 10
+        },
+        {
+          "file": "006-sql-server-second-set.md",
+          "title": "T-SQL Reserved Keywords — Full List for SQL Server 2022 and 2025",
+          "mins": 17
+        },
+        {
+          "file": "009-built-in-functions-in-sql-server.md",
+          "title": "Built-in Functions in SQL Server — String, Date, Aggregate & STUFF Examples",
+          "mins": 30
+        }
+      ]
+    },
+    {
+      "title": "Interview Q&A",
+      "chapters": [
+        {
+          "file": "003-interview-q-a-in-sql-server.md",
+          "title": "SQL Server Interview Q&A — Basics, DDL/DML, Joins, Indexes & Transactions",
+          "mins": 16
+        },
+        {
+          "file": "004-interview-set-2.md",
+          "title": "SQL Server Interview Set 2 — Joins, Indexes, Triggers, ACID, CTEs & Normalization",
+          "mins": 16
+        },
+        {
+          "file": "005-interview-set-3.md",
+          "title": "SQL Server Interview Set 3 — MERGE, Locking, Window Functions, JSON & Partitioning",
+          "mins": 15
+        }
+      ]
+    },
+    {
+      "title": "Query Practice with Output",
+      "chapters": [
+        {
+          "file": "010-complete-sql-server-interview-query-guide-full-que.md",
+          "title": "SQL Server Query Guide — Low to High Level Question Bank with One Schema (Claude)",
+          "mins": 19
+        },
+        {
+          "file": "018-sql-server-complete-interview-guide-every-query-wi.md",
+          "title": "SQL Server Joins Guide — Every Query with Sample Data and Output (Claude)",
+          "mins": 20
+        },
+        {
+          "file": "002-sql-with-output.md",
+          "title": "SQL Queries with Output — Joins, Aggregation, Window Functions, CTEs & JSON",
+          "mins": 13
+        },
+        {
+          "file": "013-sql-query-set-3-core-scenarios.md",
+          "title": "SQL Practice Setup — Three Core Scenario Tables and Sample Queries",
+          "mins": 10
+        }
+      ]
+    },
+    {
+      "title": "Large Query Banks",
+      "chapters": [
+        {
+          "file": "011-massive-sql-server-interview-query-bank-all-topics.md",
+          "title": "Massive SQL Server Query Bank — 100+ Queries Across Five Schemas (Claude)",
+          "mins": 28
+        },
+        {
+          "file": "014-sql-query-set-1-100-ddl-dml-advanced-joins-window.md",
+          "title": "SQL Query Set 1–100 — DDL, DML, Joins, Window Functions & Stored Procedures",
+          "mins": 23
+        },
+        {
+          "file": "015-sql-query-set-101-150-advanced-transactions-xml-js.md",
+          "title": "SQL Query Set 101–150 — Transactions, XML/JSON, Security, Triggers & Cursors",
+          "mins": 16
+        },
+        {
+          "file": "016-sql-query-set-151-205-sql-agent-jobs-temporal-tabl.md",
+          "title": "SQL Query Set 151–205 — Agent Jobs, Temporal Tables, CDC, Full-Text & Query Store",
+          "mins": 18
+        },
+        {
+          "file": "017-sql-query-set-206-250-complex-business-logic-finan.md",
+          "title": "SQL Query Set 206–250 — Business Logic, Finance, Inventory & Performance Quick Wins",
+          "mins": 16
+        },
+        {
+          "file": "019-sql-server-interview-query-bank-299-queries-comple.md",
+          "title": "SQL Server Query Bank — 299+ Queries with Complete Coverage (Claude)",
+          "mins": 55
+        }
+      ]
+    },
+    {
+      "title": "Business Scenarios",
+      "chapters": [
+        {
+          "file": "012-sql-query-business-scenario-with-output.md",
+          "title": "SQL Business Scenario Queries with Output — HR, Finance, Sales & Inventory",
+          "mins": 12
+        },
+        {
+          "file": "007-sql-business-complex-scenario-50-set.md",
+          "title": "SQL Business & Complex Scenarios — 50 Queries with Output Across Industries",
+          "mins": 24
+        },
+        {
+          "file": "008-sql-business-scenario-with-output-set-2.md",
+          "title": "SQL Business Scenarios with Output Set 2 — Retail, Support, Finance & Projects",
+          "mins": 14
+        }
+      ]
+    }
+  ]
+}

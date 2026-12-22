@@ -1,0 +1,67 @@
+{
+  "id": "coding",
+  "title": "C# & LINQ Coding",
+  "subtitle": "Hands-on coding practice in C# and .NET, LINQ query and string banks, and number and string problem sets",
+  "parts": [
+    {
+      "title": "Coding Interview Preparation",
+      "chapters": [
+        {
+          "file": "003-complete-coding-interview-preparation-net-angular.md",
+          "title": "Coding Interview Preparation — C#/.NET, Angular & React, Basics to Advanced (Claude)",
+          "mins": 25
+        },
+        {
+          "file": "008-massive-net-core-coding-interview-bank-simple-to-a.md",
+          "title": "Massive .NET Core Coding Interview Bank — 200+ Items from Simple to Advanced (Claude)",
+          "mins": 39
+        }
+      ]
+    },
+    {
+      "title": "LINQ Guide & Query Banks",
+      "chapters": [
+        {
+          "file": "006-linq-linq-all-details-claude.md",
+          "title": "LINQ Complete Guide — Operators, Joins, Grouping & Sample Code (Claude)",
+          "mins": 17
+        },
+        {
+          "file": "009-massive-linq-query-bank-200-scenarios-matches-your.md",
+          "title": "Massive LINQ Query Bank — 200+ Scenarios Mirroring the SQL Query Bank (Claude)",
+          "mins": 35
+        },
+        {
+          "file": "007-linq-string-operations-general-programming-bank-20.md",
+          "title": "LINQ String Operations & General Programming Bank — 200+ Scenarios (Claude)",
+          "mins": 34
+        }
+      ]
+    },
+    {
+      "title": "Number & String Problems",
+      "chapters": [
+        {
+          "file": "001-net-coding-interview-practice-string-problems-beyo.md",
+          "title": ".NET String Problems & More — 100+ Practice Problems with Arrays & Recursion (Claude)",
+          "mins": 36
+        },
+        {
+          "file": "002-complete-c-number-string-operations-without-linq-3.md",
+          "title": "C# Number & String Operations Without LINQ — 300+ Examples (Deepseek)",
+          "mins": 53
+        },
+        {
+          "file": "004-complete-guide-to-number-string-operations-with-li.md",
+          "title": "Number & String Operations with LINQ — 300+ Examples (Deepseek)",
+          "mins": 29
+        },
+        {
+          "file": "005-complete-number-string-programming-guide-300-probl.md",
+          "title": "Number & String Programming Guide — 300+ Problems with Output, C# and LINQ (Claude)",
+          "mins": 43
+        }
+      ]
+    }
+  ]
+}
